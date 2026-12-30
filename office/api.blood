@@ -10,7 +10,7 @@ priv const R_FEED: u32 = 2
 priv const R_POST: u32 = 3
 priv const R_FILE: u32 = 4
 
-@derive(std.Json) priv struct Say { to: str, text: str }
+@derive(std.Json) priv struct Say { to: str, text: str, spoken: bool = false }
 @derive(std.Json) priv struct Meet { text: str, who: Vec<str>, rounds: u64 = 1 }
 @derive(std.Json) priv struct Who { who: str }
 @derive(std.Json) priv struct Fire { who: str, why: str = "" }
@@ -81,7 +81,7 @@ priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Pr
     match name {
         "say" => {
             let m = std.json.decode_bytes<Say>(body) ?? return bad
-            Room.say(m.to, m.text)
+            Room.say(m.to, m.text, m.spoken)
         }
         "meet" => { let m = std.json.decode_bytes<Meet>(body) ?? return bad; Room.meet(m.text, m.who, m.rounds) }
         "wrap" => { Room.wrap_up(); "" }

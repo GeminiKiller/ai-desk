@@ -2,6 +2,7 @@
 // password or a key: signing in happens in the AI company's own window.
 import { el, icon, copyText } from './kit.js';
 import { resetDialog } from './board.js';
+import { canHear, voiceDialog } from './voice.js';
 
 export const brainName = (b) => ({ claude: 'Claude', chatgpt: 'ChatGPT', command: 'your own program', practice: 'practice mode' }[b] ?? b);
 
@@ -130,7 +131,9 @@ export function settingsDialog(app) {
     el('label', { class: 'field' }, el('span', {}, 'What the team calls you'), name),
     !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
     el('label', { class: 'field' }, el('span', {}, 'Most answers in 24 hours'), limit, el('small', {}, `Keeps the team from using up your AI plan. ${used} so far in the last 24 hours. Practice mode does not count.`)),
-    el('div', { class: 'row' }, el('button', { type: 'button', class: 'risky', on: { click: () => resetDialog(app) } }, 'Reset the office')),
+    el('div', { class: 'row' },
+      el('button', { type: 'button', class: 'risky', on: { click: () => resetDialog(app) } }, 'Reset the office'),
+      canHear && el('button', { type: 'button', on: { click: () => voiceDialog(app) } }, icon('mic'), 'Voice settings')),
     wrong,
     el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main' }, 'Save'))));
 }

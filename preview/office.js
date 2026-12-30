@@ -391,7 +391,7 @@
 
   // Each call returns what went wrong, or nothing.
   const calls = {
-    say({ to, text }) {
+    say({ to, text, spoken }) {
       const words = text.trim();
       if (!words) return 'Write something first.';
       if (words.length > 20000) return 'That message is too long for the preview.';
@@ -399,7 +399,7 @@
         if (!person(to)) return 'Nobody here by that name.';
         if (!fits(costs(to))) return overLimit();
         say(to, 'you', words, 'say');
-        queue(to, words, 'ask');
+        queue(to, spoken ? `${words}\n\n(I said this aloud, and your answer is read out to me. So talk: a few short sentences, without lists, headings or links. If I ask for something to keep, such as a letter, write that out in full as usual. A computer wrote down my words and may have misheard some. If something makes no sense, say what you took it to mean.)` : words, 'ask');
         return '';
       }
       const m = s.meeting;

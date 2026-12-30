@@ -9,7 +9,7 @@ pub shareable service Room {
     /// The office as JSON.
     fn view() -> str;
     /// Files a message from the person at the page. Returns what went wrong, or nothing.
-    fn say(to: str, text: str) -> str;
+    fn say(to: str, text: str, spoken: bool) -> str;
     /// Calls people to the meeting room to answer or to discuss. Returns what went wrong, or nothing.
     fn meet(text: str, who: Vec<str>, rounds: u64) -> str;
     /// Goes to the notes as soon as the one who is speaking has finished.
@@ -54,12 +54,12 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn view() -> str { state.with { mut s => s.view() } }
 
-    fn say(to: str, text: str) -> str {
+    fn say(to: str, text: str, spoken: bool) -> str {
         let words = text.trim().clone()
         if words.is_empty() { return "Write something first." }
         if words.len() > MAX_TEXT { return "That message is too long. Put it in a file in the shared folder instead." }
         let at = now_ms()
-        let (trouble, lines) = state.with { mut s => s.take_message(to, words, at) }
+        let (trouble, lines) = state.with { mut s => s.take_message(to, words, spoken, at) }
         file_lines(dir, lines)
         publish(state)
         trouble
@@ -490,7 +490,7 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
 }
 
 /// Files a message and queues the replies it needs.
-pub fn State.take_message(mut s: State, to: str, text: str, at: u64) -> (str, Vec<(str, Line)>) {
+pub fn State.take_message(mut s: State, to: str, text: str, spoken: bool, at: u64) -> (str, Vec<(str, Line)>) {
     let lines: Vec<(str, Line)> = []
     if to == "all" {
         let trouble = s.speak_up()
@@ -501,7 +501,7 @@ pub fn State.take_message(mut s: State, to: str, text: str, at: u64) -> (str, Ve
     let c = s.person(to) ?? return ("Nobody here by that name.", lines)
     if !s.fits(if s.costs(c) { 1 } else { 0 }, at) { return (s.over_limit(), lines) }
     lines.push((to.clone(), s.say(to, "you", text, "say", at)))
-    let _ = s.queue(to, text, .Ask, 0)
+    let _ = s.queue(to, if spoken { spoken_text(text) } else { text }, .Ask, 0)
     ("", lines)
 }
 

@@ -6,7 +6,8 @@ import { Chat } from './chat.js';
 import { hireDialog } from './hire.js';
 import { welcomeDialog, settingsDialog, brainName } from './connect.js';
 import { boardDialog } from './board.js';
-import { handbookDialog } from './handbook.js';
+import { handbookDialog, sopDialog } from './handbook.js';
+import { talk, closeCard, voiceDialog } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
@@ -18,7 +19,7 @@ export const app = {
   open: null,
   call: (name, body) => call(name, body).catch((e) => { note(e.message, true); throw e; }),
   quiet: (name, body) => { call(name, body).catch((e) => note(e.message, true)); },
-  note, face, show, hire, connect, settings, dialog,
+  note, face, show, hire, connect, settings, dialog, go,
   person: (id) => app.state.team.find((p) => p.id === id),
   // Also people who no longer work here, for what they said when they did.
   known: (id) => app.person(id) ?? app.state.bench.find((p) => p.id === id),
@@ -408,6 +409,7 @@ let ending = null;
 
 function dialog(build, { wide = false, closed } = {}) {
   const d = $('dialog');
+  closeCard();
   ending?.();
   d.className = wide ? 'wide' : '';
   const shut = () => d.close();
@@ -440,16 +442,23 @@ function note(text, bad = false) {
 }
 
 $('brain').addEventListener('click', settings);
-$('bar').addEventListener('click', (e) => {
-  const what = e.target.closest('button')?.dataset.do;
+// Opens a part of the office, for the buttons and for people who speak.
+function go(what) {
+  if (what === 'talk') talk(app);
   if (what === 'meet') chat.show('all');
   if (what === 'hire') hire();
   if (what === 'book') handbookDialog(app);
+  if (what === 'sop') sopDialog(app);
   if (what === 'board') boardDialog(app);
   if (what === 'settings') settings();
-  if (what === 'folder') { app.quiet('folder'); note(`Opening ${app.state.folder}`); }
-});
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('dialog').open && app.open) chat.close(); });
+  if (what === 'voice') voiceDialog(app);
+  if (what === 'folder') {
+    if (app.state.preview) note('The preview has no shared folder.');
+    else { app.quiet('folder'); note(`Opening ${app.state.folder}`); }
+  }
+}
+$('bar').addEventListener('click', (e) => go(e.target.closest('button')?.dataset.do));
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('dialog').open && !closeCard() && app.open) chat.close(); });
 document.addEventListener('visibilitychange', () => { if (app.open && app.open !== 'all') show(app.open); });
 
 start();

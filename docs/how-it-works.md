@@ -17,6 +17,7 @@ flowchart LR
 | `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
+| `tests/` | Checks what the office makes of spoken words: `node tests/orders.mjs`. |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
 | `.office/` | Made when you first start: settings, chats, the office log and which conversation belongs to whom. |
 
@@ -47,6 +48,17 @@ To put out a new version, [make a release](https://github.com/GeminiKiller/ai-de
 3. The worker starts the AI in the shared folder, with a briefing: who they are, the company handbook, the notice board, who else is there, their skills.
 4. Words appear as they arrive. The office passes them on over a news feed (server-sent events).
 5. If the reply ends with lines such as `@otto: check the prices` or `@dot and @marlo: do this`, those people get a job each, at most three. When the last one has answered, the first person gets all the answers and finishes the reply. The people who were asked cannot pass work on again, so a question can't go round for ever.
+
+## Speaking, step by step
+
+1. You press "Talk" or the microphone in a chat. The first time, the office asks where your voice may go, and does not listen before you have chosen.
+2. The browser listens and hands the page text ([Web Speech API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API)). For "only this computer" the page sets `processLocally`, which means the browser must do it there or not at all ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/processLocally), "Value"). It never falls back to the speech service by itself. After 1.8 seconds without a new word it stops.
+3. `web/orders.js` works out what you meant: a message for someone, a meeting, or something to open. Names are compared by sound, so "Marlow" and "Becks" find Marlo and Bex. If it is not clear who a sentence is for, the page asks. In someone's chat everything is for that person, except stopping, "open", "go to" or "talk to" and a name, and "close the chat". These phrases are in English. Messages can be in any language your browser knows.
+4. The words appear in the box and go out 2.6 seconds later, unless you press a key or click. A new meeting always waits for your click, because it can take many answers from your plan.
+5. The message carries a note for the AI that it was spoken: answer in a few sentences, and expect a misheard word.
+6. The answer is read aloud with a voice that lives on this computer, if there is one for your language (`localService`, [MDN](https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesisVoice/localService)).
+
+No spoken sentence can fire anyone, or reset or clear anything. The page does not even open those windows. Your choices are kept in the browser, not in the office.
 
 ## A meeting, step by step
 

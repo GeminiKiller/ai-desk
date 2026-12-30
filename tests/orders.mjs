@@ -1,0 +1,53 @@
+// Checks what the office makes of spoken words.  usage: node tests/orders.mjs
+import { order, best } from '../web/orders.js';
+
+const team = [
+  ['marlo', 'Marlo', 'Office manager'], ['bex', 'Bex', 'Builder'], ['otto', 'Otto', 'Checker'], ['saga', 'Saga', 'Researcher'], ['pim', 'Pim', 'Designer'],
+  ['dot', 'Dot', 'Writer'], ['iqbal', 'Iqbal', 'Numbers person'], ['wen', 'Wen', 'Customer care'], ['mary-ann', 'Mary Ann', 'Planner'], ['zoe', 'Zoë', 'Teacher'],
+].map(([id, name, role]) => ({ id, name, role }));
+const short = (o) => [o.do, o.what, o.to?.id, o.text].filter((x) => x !== undefined).join(' | ');
+
+const cases = {
+  // Talking to someone
+  'Marlo, what should we do first today?': 'talk | marlo | What should we do first today?',
+  'hey Marlow can you plan the week': 'talk | marlo | Can you plan the week',
+  'Becks fix the web page': 'talk | bex | Fix the web page',
+  'ask Ik ball to add up the takings': 'talk | iqbal | Add up the takings',
+  'tell Dot that the shop is closed on Monday': 'talk | dot | The shop is closed on Monday',
+  'ask auto to check the contract': 'talk | otto | Check the contract',
+  'Talk to Pam.': 'talk | pim | ',
+  'ask the writer to shorten this': 'talk | dot | Shorten this',
+  'Mary Ann, are we ready?': 'talk | mary-ann | Are we ready?',
+  'Zoe explain this to me': 'talk | zoe | Explain this to me',
+  'Hi Saga': 'talk | saga | ',
+  // Ordinary words that sound like a name
+  'when do we open on Monday': 'unsure | when do we open on Monday',
+  'date the contract for Friday': 'unsure | date the contract for Friday',
+  'Marlo is late again': 'unsure | Marlo is late again',
+  // Opening things
+  'open the handbook': 'open | book', 'Show me the SOPs, please.': 'open | book', 'notice board': 'open | board', 'can you open settings': 'open | settings',
+  'go to the meeting room': 'open | meet', 'hire someone new': 'open | hire', 'add a co-worker': 'open | hire', 'voice settings': 'open | voice', 'write an SOP': 'open | sop', 'close the chat': 'close',
+  // Meetings
+  'call a meeting about raising our prices': 'meet | Raising our prices', 'Start a team meeting to discuss the open day': 'meet | The open day', 'everyone, what went wrong this week?': 'meet | What went wrong this week?', 'call a meeting': 'meet | ',
+  // Never by voice
+  'fire Dot': 'never | fire | dot', 'fire marlow.': 'never | fire | marlo', 'reset the office': 'never | reset', 'delete everything': 'never | reset', 'clear the meeting room': 'never | reset', 'fire up the oven at five': 'unsure | fire up the oven at five',
+  // Stopping
+  'stop': 'stop', 'Never mind.': 'stop', "that's all, thanks": 'stop', 'stop the delivery on Friday': 'unsure | stop the delivery on Friday', '  ': 'nothing',
+};
+// What you say in someone's chat is for them, unless you clearly ask to go somewhere else.
+const chat = {
+  'ask Dot to write a poem': 'say | ask Dot to write a poem', 'Dot should write it': 'say | Dot should write it', 'fire Dot': 'say | fire Dot', 'call a meeting about prices': 'say | call a meeting about prices', 'write an SOP': 'say | write an SOP', 'find someone new': 'say | find someone new',
+  'settings': 'say | settings', 'handbook': 'say | handbook', 'open the handbook': 'open | book', 'talk to Dot': 'talk | dot | ', 'talk to Dot about the menu': 'say | talk to Dot about the menu', 'go to Pim': 'talk | pim | ', 'close the chat': 'close', 'stop': 'stop',
+};
+
+let bad = 0;
+const check = (said, got, want) => { if (got !== want) { bad++; console.log(`WRONG  ${JSON.stringify(said)}\n  got   ${got}\n  want  ${want}`); } };
+for (const [said, want] of Object.entries(cases)) check(said, short(order(said, team)), want);
+for (const [said, want] of Object.entries(chat)) check(said, short(order(said, team, { strict: true })), want);
+check('readings', short(best(['more low what is next', 'Marlow what is next'], team)), 'talk | marlo | What is next');
+check('readings', short(best(['when do we open', 'Wen do we open'], team)), 'unsure | when do we open');
+const twins = [{ id: 'jon', name: 'Jon', role: 'A' }, { id: 'john', name: 'Jan', role: 'B' }];
+check('twins', short(order('hey Jen are you there', twins)), 'unsure | hey Jen are you there');
+const total = Object.keys(cases).length + Object.keys(chat).length + 3;
+console.log(bad ? `${bad} of ${total} wrong` : `${total} spoken lines understood`);
+process.exit(bad ? 1 : 0);

@@ -1,0 +1,111 @@
+// What someone means when they speak: a message for a co-worker, or something the office should
+// open. It only reads text, so tests/orders.mjs can check it without a microphone.
+//
+// Speaking can never fire anyone, or reset or clear anything. Computers mishear, and those things
+// need a click.
+
+const plain = (t) => t.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/['’]/g, '');
+const tokens = (t) => [...t.matchAll(/[\p{L}\p{N}\p{M}'’&-]+/gu)].map((m) => ({ word: plain(m[0]), end: m.index + m[0].length, at: m.index }));
+const upper = (t) => t.slice(0, 1).toUpperCase() + t.slice(1);
+
+// How a name sounds, roughly: "Marlo" and "Marlow", "Bex" and "Becks", "Iqbal" and "Ik ball" agree.
+const sound = (t) => plain(t).replace(/[^a-z]/g, '')
+  .replace(/x/g, 'ks').replace(/ck|q|c(?=[^eih]|$)/g, 'k').replace(/ph/g, 'f').replace(/z/g, 's').replace(/^wh/, 'w')
+  .replace(/^[aeiouy]+/, 'a').replace(/(?<=.)[aeiouyhw]/g, '').replace(/(.)\1+/g, '$1');
+
+// Words that sound like a name but usually start an ordinary sentence.
+const COMMON = new Set('a all am an and any are as at auto be been but by can check could data date day did do does done draw find for from get give go got had has have he help her him his how i if in is it its lets like list look made make many may me men more most must my need new no not now of on one or our out over own pay pen plan please put read say see send set she should so some take tell ten than thank that the their them then there these they this those to too two up us use wait want was we well were what when where which who why will win with won would write yes yet you your'.split(' '));
+
+// Who is meant by the words from `i` on. Gives the person and how many words the name took.
+function named(words, i, team, sure) {
+  let best = null;
+  for (let n = 1; n <= 3 && i + n <= words.length; n++) {
+    const said = words.slice(i, i + n).map((w) => w.word), whole = said.join(' '), joined = said.join('');
+    for (const p of team) {
+      const name = plain(p.name).trim(), id = plain(p.id);
+      let score = whole === name || joined === name.replace(/[^\p{L}\p{N}]/gu, '') || whole === id ? 4 : whole === plain(p.role) && sure ? 3 : 0;
+      if (!score && (sure || !COMMON.has(said[0]))) {
+        const key = sound(name);
+        if (key.length > 1 && key === sound(joined) && Math.abs(joined.length - name.length) < 4) score = 1 + (joined[0] === name[0] ? 0.5 : 0) - Math.abs(joined.length - name.length) / 10;
+      }
+      // Of two that fit equally well, neither is taken.
+      if (score && (!best || score > best.score || (score === best.score && n > best.n))) best = { p, n, score, tie: false };
+      else if (score && best.p !== p && score === best.score && n === best.n) best.tie = true;
+    }
+  }
+  return best && !best.tie ? best : null;
+}
+
+const POLITE = /^(?:(?:um+|uh+|ok|okay|so|well|now|please|hey|hi|hello|can you|could you|would you|will you|i want to|i would like to|id like to|lets|let us)\b[\s,.]*)+/;
+const TAIL = /[\s,]*(?:please|now|for me|thanks|thank you)?[\s.!?]*$/;
+const STOP = /^(?:stop|cancel|never ?mind|forget it|be quiet|quiet|stop (?:listening|talking|reading)|thats (?:all|it)|(?:no )?thanks thats all|thank you thats all|goodbye|bye)$/;
+const THINGS = [
+  [/^(?:company )?(?:handbook|hand book)$/, 'book'], [/^(?:sops?|s o ps?|procedures?|standard operating procedures?)$/, 'book'],
+  [/^(?:new|add) (?:sop|s o p|procedure)$/, 'sop'],
+  [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'],
+  [/^(?:shared )?(?:folder|files)$/, 'folder'], [/^(?:meeting ?room|meeting)$/, 'meet'],
+];
+
+// `strict` is for speaking to someone in particular: there only plain requests to open something
+// or to go to someone else count, and all the rest is for the person you are talking to.
+export function order(said, team, { strict = false } = {}) {
+  const text = said.replace(/\s+/g, ' ').trim();
+  if (!text) return { do: 'nothing' };
+  const low = plain(text).replace(TAIL, '').replace(/[,.!?]/g, '');
+  if (STOP.test(low)) return { do: 'stop' };
+  const core = low.replace(POLITE, '').trim();
+  const asks = core.match(/^(open(?: up)?|show(?: me)?|go to|take me to|bring up|switch to|look at)\s+(.+)$/);
+  const thing = (asks ? asks[2] : strict ? '' : core).replace(/^(?:the|our|my|a|an)\s+/, '');
+  for (const [about, what] of THINGS) if (about.test(thing)) return { do: 'open', what };
+  if (/^(?:close|leave|go back|back)(?: (?:the|this))?(?: (?:chat|window|panel|to the office))?$/.test(core)) return { do: 'close' };
+  if (!strict && /^(?:add|hire|get|find) (?:(?:a|an|another|someone|somebody)\s?)?(?:new\s?)?(?:co ?-?workers?|colleagues?|person|people|staff|team member|employee)?$/.test(core) && !/^(?:get|find|add)$/.test(core)) return { do: 'open', what: 'hire' };
+  if (!strict && /^(?:write|make|add|create) (?:a|an|another) (?:new )?(?:sop|s o p)$/.test(core)) return { do: 'open', what: 'sop' };
+
+  const words = tokens(text);
+  const rest = (n) => text.slice(words[n - 1]?.end ?? 0).replace(/^[\s,.:;!?-]+/, '');
+  let i = 0;
+  while (i < words.length && /^(um+|uh+|ok|okay|so|please)$/.test(words[i].word)) i++;
+  const w = (n) => words[i + n]?.word ?? '';
+
+  if (/^(?:fire|dismiss|sack|reset|clear|delete|erase|wipe)$/.test(w(0)) && !strict) {
+    const who = named(words, i + 1, team, true);
+    if (/^(?:fire|dismiss|sack)$/.test(w(0)) && who && i + 1 + who.n === words.length) return { do: 'never', what: 'fire', to: who.p };
+    if (/\b(?:office|everything|everyone|everybody|chats?|meeting ?room|handbook|team|sops?|log|notices?)$/.test(core)) return { do: 'never', what: 'reset' };
+  }
+
+  if (!strict) {
+    const meeting = core.match(/^(?:call|start|hold|have|set up|begin|open|get|make)\s+(?:(?:a|an|the|another|our)\s+)?(?:team |quick |new )*meeting(?: room)?\b/);
+    if (meeting) {
+      const at = words.findIndex((x) => /^meeting(room)?$/.test(x.word)) + (words.some((x) => x.word === 'room') && /meeting room/.test(core) ? 2 : 1);
+      return { do: 'meet', text: upper(rest(at).replace(/^(?:about|on|to discuss|to talk about|to decide|for|regarding)\s+/i, '')) };
+    }
+    if (/^(?:everyone|everybody|team)$/.test(w(0)) && words.length > i + 2) return { do: 'meet', text: upper(rest(i + 1)) };
+  }
+
+  // "Marlo, ...", "hey Marlo ...", "ask Marlo to ...", "talk to Marlo".
+  const greet = /^(?:hey|hi|hello)$/.test(w(0)) ? 1 : 0;
+  let from = i + greet, verb = '';
+  const lead = words.slice(from, from + 3).map((x) => x.word).join(' ').match(/^(?:can i |i want to )?(ask|tell|(?:talk|speak|chat) (?:to|with)|go to|write to|message|call|open|get|switch to)(?= |$)/);
+  if (lead) { verb = lead[1]; from += verb.split(' ').length; }
+  if (/^(?:the|our|my)$/.test(words[from]?.word) && verb) from++;
+  if (strict && (!verb || /^(?:ask|tell|call|get|message|write to|open)$/.test(verb))) return { do: 'say', text };
+  const who = from < words.length ? named(words, from, team, !!verb || !!greet) : null;
+  if (who) {
+    const after = from + who.n;
+    if (after >= words.length) return { do: 'talk', to: who.p, text: '' };
+    if (strict) return { do: 'say', text };
+    // "Marlo is late" talks about Marlo, not to them.
+    if (!verb && !greet && /^(?:is|was|has|had|said|says|did|does|will|and|or|s)$/.test(words[after].word)) return { do: 'unsure', text };
+    const job = rest(after).replace(verb === 'ask' || verb === 'get' ? /^(?:to|please)\s+/i : verb === 'tell' ? /^(?:to|that)\s+/i : /^(?:and (?:ask|tell) (?:them|him|her) (?:to|that)?)\s*/i, '');
+    return { do: 'talk', to: who.p, text: upper(job) };
+  }
+  return { do: strict ? 'say' : 'unsure', text };
+}
+
+// Speech programs offer a few readings of what they heard. Takes the first one that makes sense.
+// A question stays a question: "when do we open" is not for a co-worker called Wen.
+export function best(readings, team, options) {
+  const all = readings.map((r) => order(r, team, options)), first = all[0] ?? { do: 'nothing' };
+  if (first.do !== 'unsure' || /^(?:when|what|who|why|how|where|which)\b/i.test(first.text)) return first;
+  return all.find((o) => o.do === 'talk' || o.do === 'open') ?? first;
+}

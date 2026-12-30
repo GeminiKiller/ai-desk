@@ -33,6 +33,7 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 ## What you can do
 
 - **Talk to one person.** Click them, or pick them from the list.
+- **Speak instead of typing.** Press "Talk" and say "Marlo, what should we do first?", "Call a meeting about our prices" or "Open the handbook". Each chat has a microphone too. You see your words before they go out, and people read their answer aloud when you asked by voice. Your voice can't fire anyone, or reset or clear anything, because computers mishear.
 - **Give the team a job.** Ask Marlo, the office manager. Marlo passes the parts to the right people and brings the results back.
 - **Call a meeting.** Pick who comes in and say what it is about. They walk into the meeting room, sit down and talk it through: they react to each other, and whoever is asked something goes next. You can speak up while they talk. At the end one of them writes down what was decided and who does what, and the whole team remembers it. For something small, choose "One answer each".
 - **Tell them how your company works.** The handbook says what the company does and holds your SOPs (standard operating procedures: one job, step by step). The team reads it before each answer, follows the steps, and tells you when a request goes against them. An SOP can be for everyone or for the people you pick. Paste it, bring in a Word file, or let Marlo ask you questions and write it. On the wall, every SOP is a binder on the shelf.
@@ -73,6 +74,13 @@ Each co-worker is one text file, so you can send a friend yours. See [Making co-
 
 **The handbook leaves your computer.** It goes along with every answer to the AI you chose, like your messages do. Keep passwords and private details of customers or staff out of it.
 
+**Your voice may leave your computer.** The browser turns speech into text, and AI Desk only gets the text. The office asks you to choose before it listens for the first time:
+
+- *Only this computer.* Works in Chrome 139 or newer ([release notes](https://developer.chrome.com/release-notes/139#on-device_web_speech_api), "On-device Web Speech API") and in Firefox 160 or newer ([release notes](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/160)), both on a computer and not for every language. In December 2026 Edge had it only in its test versions ([Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/web-platform/speech-recognition-api#availability-of-the-local-speech-recognition-model), "Availability of the local speech recognition model").
+- *Your browser's speech service.* On some browsers "your audio is sent to a web service" ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition), first note). Edge sends it to Microsoft ([Edge privacy](https://learn.microsoft.com/en-us/legal/microsoft-edge/privacy#speech-recognition), "Speech recognition"). Safari needs Siri turned on ([WebKit](https://webkit.org/blog/11648/new-webkit-features-in-safari-14-1/), on speech recognition).
+
+It never listens all the time. It starts when you press the button and stops when you are quiet. Only if you tick "Then listen again" does it open again by itself after an answer.
+
 **It uses up your AI plan.** Every reply is a message on your own plan. A job for Marlo that involves two others takes four replies. A meeting of seven people who each speak twice takes up to 15: 7 x 2, and one for the notes. The meeting room shows the number before you start. You can set the most answers in 24 hours under Settings.
 
 **Your own computer, your own account.** What the companies' rules say today:
@@ -93,7 +101,7 @@ So do not put AI Desk on a server for other people, or sell access to it, with e
 
 If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
 
-**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers, and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, and people answer in practice mode, get hired and fired, and survive a reset. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
+**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers, and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, and people answer in practice mode, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
 
 ## For developers
 

@@ -95,6 +95,11 @@ pub fn handoff_text(from: Coworker, ask: str) -> str {
     "${from.name} (${from.role}) asks you: $ask\n\nReply to ${from.name}. Keep it to what they asked for. You cannot pass this on to anyone else."
 }
 
+/// A message that was spoken. The answer is read aloud, and some words may have been misheard.
+pub fn spoken_text(text: str) -> str {
+    "$text\n\n(I said this aloud, and your answer is read out to me. So talk: a few short sentences, without lists, headings or links. If I ask for something to keep, such as a letter, write that out in full as usual. A computer wrote down my words and may have misheard some. If something makes no sense, say what you took it to mean.)"
+}
+
 /// What the person who handed work out hears once everyone has answered.
 pub fn wrap_up(answers: Vec<(str, str)>) -> str {
     let parts: Vec<str> = []
@@ -152,6 +157,16 @@ test "handoff lines are found, and ordinary text is left alone" {
     let both = handoffs("@bex, @otto: look\n@otto and @bex: again", "marlo", team)
     assert both == [Handoff { to: "bex", ask: "look" }, Handoff { to: "otto", ask: "look" }]
     assert handoffs("@otto **@bex**: look", "bex", team).len() == 1
+}
+
+test "a spoken message asks for a spoken answer, and the chat keeps only the words" {
+    let s = State.new("/office")
+    s.team = crew()
+    let (trouble, lines) = s.take_message(s.team[0].id, "What next?", true, 1)
+    assert trouble == "" && lines[0].1.text == "What next?"
+    assert s.waiting[0].text.starts_with("What next?") && s.waiting[0].text.contains("read out to me")
+    let _ = s.take_message(s.team[0].id, "And then?", false, 2)
+    assert s.waiting[1].text == "And then?"
 }
 
 test "the briefing holds the persona, the team and only their own skills" {

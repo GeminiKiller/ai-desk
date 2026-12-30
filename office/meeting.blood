@@ -308,7 +308,7 @@ test "people speak in turn, whoever is asked goes next, and the manager writes t
     let (third, _) = speak(mut s, "Then Friday.")
     assert third == "bob"
     // Round two. What you say in between reaches the next speaker.
-    let (said, _) = s.take_message("all", "Friday is a holiday", 6)
+    let (said, _) = s.take_message("all", "Friday is a holiday", false, 6)
     assert said == ""
     let (_, job) = speak(mut s, "PASS")
     assert job.text.contains("Friday is a holiday")
@@ -412,7 +412,7 @@ test "a meeting needs a question and enough people" {
     assert !s.call_meeting(" ", ["ann", "bob"], 2, 1).0.is_empty()
     assert !s.call_meeting("Lunch?", ["ann"], 2, 1).0.is_empty()
     assert !s.call_meeting("Lunch?", ["ghost"], 1, 1).0.is_empty()
-    assert !s.take_message("all", "Anyone?", 1).0.is_empty()
+    assert !s.take_message("all", "Anyone?", false, 1).0.is_empty()
     assert s.call_meeting("Lunch?", ["ann"], 1, 1).0.is_empty()
     assert !s.call_meeting("Again?", ["ann", "bob"], 2, 1).0.is_empty()
 }

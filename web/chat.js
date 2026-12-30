@@ -1,5 +1,6 @@
 // The chat panel: one conversation at a time, with a co-worker or in the meeting room.
 import { el, icon, prose, plain, copyReply, handoff, withoutHandoffs } from './kit.js';
+import { canHear, voice, voiceDialog, listen, listening, doneTalking, stopListening, speak, hush, obey } from './voice.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
 import { brainName } from './connect.js';
@@ -29,12 +30,16 @@ export class Chat {
     this.away = new Set();
     this.way = Number(localStorage.getItem('way')) || 2;
     this.aloud = localStorage.getItem('aloud') === 'yes';
+    // Who you last spoke to with your voice. They answer aloud.
+    this.byVoice = null;
+    document.addEventListener('speaking', (e) => { this.reading = e.detail; this.#soon(); });
   }
 
   get person() { return this.app.person(this.app.open); }
 
   show(id) {
     if (this.app.open === id) { this.box?.focus(); return; }
+    this.#quiet();
     this.app.open = id;
     this.root.hidden = false;
     this.#build();
@@ -57,7 +62,7 @@ export class Chat {
     this.app.open = null;
     this.root.hidden = true;
     document.body.classList.remove('talking');
-    speechSynthesis?.cancel();
+    this.#quiet();
     this.app.moved();
     document.querySelector(`#cards [data-id="${was}"] button`)?.focus({ preventScroll: true });
   }
@@ -66,17 +71,19 @@ export class Chat {
   refresh() { if (this.app.open) { const at = document.activeElement === this.box; this.#build(); if (at) this.box.focus(); } }
 
   #build() {
+    this.#hold();
     const { app } = this, all = app.open === 'all', p = this.person;
     const name = all ? 'the meeting room' : p.name;
     this.log = el('div', { class: 'log', role: 'log', 'aria-label': `Chat with ${name}`, tabIndex: 0 });
     this.box = el('textarea', {
       rows: 1, placeholder: `Write to ${name}`, 'aria-label': `Message to ${name}`, value: this.typed.get(app.open) ?? '',
       on: {
-        input: () => { this.typed.set(app.open, this.box.value); this.#grow(); },
+        input: () => { this.#hold(); this.typed.set(app.open, this.box.value); this.#grow(); },
         keydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#send(); } },
       },
     });
     this.button = el('button', { type: 'button', class: 'send', on: { click: () => (this.waiting && !this.box.value.trim() ? app.quiet('stop', { who: app.open }) : this.#send()) } });
+    this.mic = canHear && el('button', { type: 'button', class: 'mic', on: { click: () => this.hear() } }, icon('mic'));
     this.root.replaceChildren(
       el('header', {},
         all ? this.pics = el('span', { class: 'pic many' }) : el('span', { class: 'pic' }, app.face(p, 128)),
@@ -85,13 +92,81 @@ export class Chat {
         el('button', { type: 'button', class: 'round', 'aria-label': 'Close the chat', on: { click: () => this.close() } }, icon('close'))),
       this.log,
       this.tray = el('div', { class: 'tray', hidden: !all }),
-      el('form', { on: { submit: (e) => { e.preventDefault(); this.#send(); } } },
-        el('div', { class: 'write' }, this.box, this.button),
+      el('form', { on: { submit: (e) => { e.preventDefault(); this.#send(); }, pointerdown: (e) => { if (!this.button.contains(e.target)) this.#hold(); }, keydown: () => this.#hold() } },
+        el('div', { class: 'write' }, this.box, this.mic, this.button),
+        this.soon = el('p', { class: 'soon', role: 'status', hidden: true }),
         this.foot = el('small', {}, !all && this.#foot())));
     this.#fill();
     if (all) this.meeting();
     this.#grow();
     this.busy(app.open);
+    this.#soon();
+  }
+
+  // Listens, and puts what you say in the box. `again` is for when it goes on by itself.
+  hear(again = false) {
+    const { app } = this, to = app.open;
+    if (listening()) { doneTalking(); return; }
+    if (!canHear || this.box.disabled) return;
+    if (!voice.where) { voiceDialog(app, () => this.hear()); return; }
+    this.#hold();
+    const before = this.box.value.trim(), box = this.box;
+    const put = (text) => { this.typed.set(to, text); if (app.open === to) { this.box.value = text; this.#grow(); } };
+    listen({
+      names: app.state.team.map((p) => p.name), patience: again ? 6000 : undefined,
+      words: (t) => put(`${before} ${t}`.trim()),
+      done: (readings, why) => {
+        this.#soon();
+        if (why) app.note(why, true);
+        if (app.open !== to || this.box !== box && !this.box) return;
+        if (!readings.length) { put(before); if (!why && !again) app.note('I did not hear anything.'); return; }
+        // After words you typed, all of it belongs to the message.
+        if (before) { this.spoken(`${before} ${readings[0]}`); return; }
+        put('');
+        const o = obey(app, readings, to);
+        if (o.do === 'say') this.spoken(o.text);
+      },
+    });
+    this.#soon();
+  }
+
+  // A message that was spoken. It goes out by itself after a moment, unless you touch it. A new
+  // meeting always waits for you, because it can take many answers from your plan.
+  spoken(text) {
+    const { app } = this, to = app.open;
+    this.box.value = text;
+    this.typed.set(to, text);
+    this.#grow();
+    this.box.focus({ preventScroll: true });
+    this.voiced = true;
+    if (voice.send && !(to === 'all' && !app.state.meeting)) this.going = setTimeout(() => { this.going = 0; if (app.open === to) this.#send(); }, 2600);
+    this.#soon();
+  }
+
+  // Keeps a spoken message from going out.
+  #hold() {
+    if (!this.going) return;
+    clearTimeout(this.going);
+    this.going = 0;
+    this.#soon();
+  }
+
+  #quiet() { this.#hold(); stopListening(); hush(); this.byVoice = null; this.voiced = false; }
+
+  // The line under the box: whether it listens, sends or reads.
+  #soon() {
+    if (!this.soon || !this.app.open) return;
+    const on = listening(), what = on ? 'Listening. It stops when you are quiet.' : this.going ? 'Sending it in a moment.' : this.reading ? `${this.person?.name ?? 'Someone'} is talking.` : '';
+    const stop = on ? ['Done', doneTalking] : this.going ? ['Wait, let me change it', () => this.box.focus()] : ['Stop', hush];
+    this.soon.hidden = !what;
+    this.soon.replaceChildren(...(what ? [el('span', {}, what), el('button', { type: 'button', class: 'link', on: { click: stop[1] } }, stop[0])] : []));
+    this.foot.hidden = !!what || (this.app.open === 'all' && !!this.app.state.meeting);
+    this.root.querySelector('.write').classList.toggle('going', !!this.going);
+    if (!this.mic) return;
+    this.mic.classList.toggle('on', on);
+    this.mic.setAttribute('aria-pressed', on);
+    this.mic.title = on ? 'Stop listening' : 'Speak';
+    this.mic.setAttribute('aria-label', this.mic.title);
   }
 
   #foot() {
@@ -117,9 +192,10 @@ export class Chat {
     this.box.placeholder = !m ? 'What is the meeting about?' : busy ? 'Wait until they are done' : 'Say something, and the next one hears it';
     this.box.disabled = busy;
     this.button.disabled = busy;
+    if (this.mic) this.mic.disabled = busy;
     this.tray.replaceChildren(...(m ? this.#floor(m, now) : this.#invite()));
     this.foot.replaceChildren(...(m ? [] : [this.#price()].flat()));
-    this.foot.hidden = !!m;
+    this.#soon();
     for (const p of app.state.team) if (m?.now.includes(p.id)) this.draft(p.id);
     if (!m) { this.live?.remove(); this.live = null; }
     this.busy('all');
@@ -185,8 +261,8 @@ export class Chat {
     const voice = (item) => 'speechSynthesis' in window && item('voice', this.aloud ? 'Stop reading replies aloud' : 'Read replies aloud', () => {
       this.aloud = !this.aloud;
       localStorage.setItem('aloud', this.aloud ? 'yes' : 'no');
-      if (this.aloud) this.#speak(p, `Hi, it's ${p.name}. I'll read my replies to you.`); else speechSynthesis.cancel();
       this.#build();
+      if (this.aloud) speak(p, `Hi, it's ${p.name}. I'll read my replies to you.`); else hush();
     });
     return this.#more(p.name, (item) => [
       item('edit', `Change ${p.name}`, () => hireDialog(app, { edit: p })),
@@ -295,7 +371,9 @@ export class Chat {
     this.log.append(this.#entry(l));
     if (this.live) this.log.append(this.live);
     if (near || l.who === 'you') this.log.scrollTop = this.log.scrollHeight;
-    if (this.aloud && l.kind === 'say' && l.who === chat) this.#speak(this.person, plain(withoutHandoffs(l.text)));
+    const asked = this.byVoice === chat;
+    // While teammates work on it, the last word is still to come.
+    if (l.kind === 'say' && l.who === chat && !listening() && (this.aloud || (asked && voice.back))) speak(this.person, l.text, () => { if (asked && voice.again && withoutHandoffs(l.text) === l.text && this.app.open === chat && !this.box.value && !document.hidden) this.hear(true); });
   }
 
   // Whose words are on their way in this chat. In a quick round there are too many to show.
@@ -355,21 +433,19 @@ export class Chat {
     const { app } = this, text = this.box.value.trim(), to = app.open;
     if (!text) { this.box.focus(); return; }
     if (to === 'all' && !app.state.meeting && !this.guests.length) { app.note('Choose who comes in first.'); return; }
+    const spoken = this.voiced;
+    this.#hold();
+    stopListening();
+    this.voiced = false;
+    this.byVoice = spoken ? to : null;
     this.box.value = '';
     this.typed.delete(to);
     this.#grow();
-    speechSynthesis?.cancel();
+    hush();
     const call = to === 'all' && !app.state.meeting;
     // Once people are in the room, what they say matters more than who was called.
     if (call) this.planning = undefined;
-    try { await (call ? app.call('meet', { text, who: this.guests.map((p) => p.id), rounds: this.guests.length < 2 ? 1 : this.way }) : app.call('say', { to, text })); }
+    try { await (call ? app.call('meet', { text, who: this.guests.map((p) => p.id), rounds: this.guests.length < 2 ? 1 : this.way }) : app.call('say', { to, text, spoken })); }
     catch { if (app.open === to && !this.box.value) { this.box.value = text; this.#grow(); } this.typed.set(to, text); }
-  }
-
-  #speak(p, text) {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.slice(0, 1200));
-    u.pitch = p.pitch; u.rate = p.rate;
-    speechSynthesis.speak(u);
   }
 }

@@ -29,7 +29,7 @@ wait_for '"name":"Marlo"'
 curl -fsS "$at/" | grep -q '<title>'
 curl -fsS "$at/office.wasm" -o office.wasm && cmp office.wasm web/office.wasm
 post settings '{"brain":"practice","boss":"Kim","welcomed":true}'
-post say '{"to":"dot","text":"Hello"}'
+post say '{"to":"dot","text":"Hello","spoken":true}'
 wait_for 'practice mode'
 post hire '{"person":{"id":"","name":"Zoë","role":"Tester","about":"Tests things.","brain":"","model":"","access":"read","web":false,"skills":["break-it"],"desk":99,"looks":{"hair":1,"hairColor":2826784,"skin":9067068,"top":14375490,"bottom":2375774,"wears":0,"wearColor":2306093,"keepsake":1},"pitch":1,"rate":1,"ask":[],"persona":"You test things."},"replacing":false}'
 wait_for '"name":"Zoë"'
