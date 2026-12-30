@@ -191,14 +191,14 @@ priv fn wear(mut m: Mesh, item: u64) {
         2 => {
             m.paint(WHITE, MAT_CLOTH)
             m.blob(0.0, 0.03, -0.004, HEAD_R * 1.12, HEAD_R * 1.10, HEAD_R * 1.08, 32) { d =>
-                std.f32.lerp(0.8, head_shape(d), std.f32.smoothstep(0.24, 0.34, d.y))
+                std.f32.lerp(0.68, head_shape(d), std.f32.smoothstep(0.24, 0.34, d.y))
             }
             m.blob(0.0, 0.088, 0.185, 0.135, 0.013, 0.125, 24) { d => boxy(d, 2.6) }
         }
         3 => {
             m.paint(WHITE, MAT_WEAVE)
             m.blob(0.0, 0.03, -0.012, HEAD_R * 1.13, HEAD_R * 1.16, HEAD_R * 1.10, 32) { d =>
-                std.f32.lerp(0.8, head_shape(d), std.f32.smoothstep(0.16, 0.24, d.y))
+                std.f32.lerp(0.68, head_shape(d), std.f32.smoothstep(0.16, 0.24, d.y))
             }
             m.ball(0.0, 0.285, -0.012, 0.045, 0.045, 0.045, 14)
         }

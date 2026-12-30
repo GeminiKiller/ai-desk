@@ -61,6 +61,12 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
     s.cat(stage.cat, stage.time)
 }
 
+/// Just one person, for a portrait.
+pub fn Sheet.pose_for(mut s: Sheet, p: Person) {
+    s.items.clear()
+    s.person(p)
+}
+
 /// The wall clock shows the hour that also sets the sun.
 priv fn Sheet.clock(mut s: Sheet, hour: f32) {
     let hub = mul(move_to(v3(-ROOM_X + 0.145, 2.35, CLOCK_Z)), math.Mat4.from_rotation_y(std.f32.HALF_PI))

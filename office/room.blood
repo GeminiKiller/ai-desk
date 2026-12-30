@@ -180,7 +180,8 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
         let plan = Plan {
             brain,
             command: s.settings.command.clone(),
-            folder: s.folder(),
+            // Someone who may only talk works in an empty room.
+            folder: if c.access == "talk" { std.path.join(s.dir, ".office/empty") } else { s.folder() },
             briefing: briefing(c, s.team, s.skills, s.settings.boss),
             session,
             recent: s.recent(c.id),
@@ -344,7 +345,9 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     }
     let more = false
     for j in s.waiting { if j.who == job.who { more = true } }
-    s.set_doing(job.who, if more { THINKING } else if !trouble.is_empty() { STUCK } else if stopped { IDLE } else { READY }, "")
+    // What was said at the table has been heard already.
+    let heard = stopped || job.kind is .Standup
+    s.set_doing(job.who, if more { THINKING } else if !trouble.is_empty() { STUCK } else if heard { IDLE } else { READY }, "")
     out
 }
 

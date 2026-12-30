@@ -1,0 +1,412 @@
+// The page: keeps a copy of the office's state, draws it, and turns clicks into calls.
+import { loadWorld, DESKS, HIT, DOING } from './world.js';
+import { Renderer } from './gl.js';
+import { el, icon, call } from './kit.js';
+import { Chat } from './chat.js';
+import { hireDialog } from './hire.js';
+import { welcomeDialog, settingsDialog, brainName } from './connect.js';
+
+const $ = (id) => document.getElementById(id);
+const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const narrow = matchMedia('(max-width: 820px)');
+
+export const app = {
+  state: null,
+  open: null,
+  call: (name, body) => call(name, body).catch((e) => { note(e.message, true); throw e; }),
+  quiet: (name, body) => { call(name, body).catch((e) => note(e.message, true)); },
+  note, face, show, hire, connect, settings, dialog,
+  person: (id) => app.state.team.find((p) => p.id === id),
+  status: (id) => (app.state.status[id] ??= { doing: 0, draft: '', step: '' }),
+  preview: null,
+};
+
+let world = null, renderer = null, chat = null;
+const seated = new Map();   // desk -> what is drawn there
+const faces = new Map();    // look -> portrait canvas
+const cards = new Map();    // id -> roster parts
+const tags = new Map();     // id -> name tag parts
+const said = new Map();     // id -> { text, until } for bubbles after a reply
+
+// Starting up
+
+async function start() {
+  try {
+    world = await loadWorld('office.wasm');
+    renderer = new Renderer($('view'), world);
+  } catch (e) {
+    // The team still works without the 3D view.
+    world = renderer = null;
+    document.body.classList.add('flat');
+    note(`${e.message} You can still talk to everyone from the list.`, true);
+  }
+  chat = new Chat(app, $('chat'));
+  await listen();
+  if (renderer) { controls(); requestAnimationFrame(frame); }
+  if (!app.state.settings.welcomed) welcomeDialog(app);
+}
+
+// Opens the feed first and reads the state second, so nothing that happens in between is lost.
+function listen() {
+  return new Promise((ready) => {
+    const feed = new EventSource('/api/feed');
+    let early = [], live = false;
+    const load = async () => {
+      live = false; early = [];
+      const reply = await fetch('/api/state').catch(() => null);
+      if (!reply?.ok) { setTimeout(load, 1000); return; }
+      take(await reply.json());
+      live = true;
+      for (const e of early) hear(e);
+      $('closed').hidden = true;
+      ready();
+    };
+    app.reload = load;
+    feed.onopen = load;
+    feed.onmessage = (m) => { const e = JSON.parse(m.data); if (live) hear(e); else early.push(e); };
+    feed.onerror = () => { if (app.state) $('closed').hidden = false; };
+  });
+}
+
+function hear(e) {
+  const s = app.state;
+  if (e.seq <= s.seq) return;
+  s.seq = e.seq;
+  if (e.kind === 'text') {
+    app.status(e.who).draft += e.text;
+    chat.draft(e.who);
+  } else if (e.kind === 'fresh') {
+    app.status(e.who).draft = '';
+    chat.draft(e.who);
+  } else if (e.kind === 'doing') {
+    const st = app.status(e.who);
+    st.doing = e.doing; st.step = e.step;
+    if (e.doing <= DOING.thinking) st.draft = '';
+    show(e.who);
+    chat.busy(e.who);
+  } else if (e.kind === 'line') {
+    (s.chats[e.chat] ??= []).push(e.line);
+    if (e.line.who === e.chat || e.chat === 'all') {
+      app.status(e.line.who).draft = '';
+      if (e.line.kind === 'say') said.set(e.line.who, { text: e.line.text, until: performance.now() + 9000 });
+    }
+    chat.line(e.chat, e.line);
+  } else if (e.kind === 'cleared') {
+    delete s.chats[e.who];
+    chat.cleared(e.who);
+  } else if (e.kind === 'visit') {
+    const from = app.person(e.who), to = app.person(e.to);
+    if (from && to) world?.visit(from.desk, to.desk);
+  } else if (e.kind === 'meet') {
+    s.meeting = e.on;
+    world?.meet(e.on);
+  } else if (e.kind === 'team') app.reload();
+}
+
+function take(s) {
+  const first = !app.state;
+  app.state = s;
+  s.team = s.team.filter((p) => p.desk < DESKS);
+  s.team.sort((a, b) => a.name.localeCompare(b.name));
+  const here = new Set();
+  for (const p of s.team) {
+    here.add(p.desk);
+    const look = JSON.stringify([p.id, p.looks]);
+    if (seated.get(p.desk) !== look) {
+      const known = [...seated.values()].some((v) => JSON.parse(v)[0] === p.id);
+      seated.set(p.desk, look);
+      world?.add(p.desk, p.looks, !first && !known);
+    }
+    world?.doing(p.desk, app.status(p.id).doing);
+  }
+  for (const desk of seated.keys()) if (!here.has(desk)) { seated.delete(desk); world?.dismiss(desk); }
+  if (first && s.meeting) world?.meet(true);
+  roster();
+  plate();
+  if (app.open && app.open !== 'all' && !app.person(app.open)) chat.close();
+  chat.refresh();
+  document.dispatchEvent(new CustomEvent('office', { detail: s }));
+}
+
+// The list on the left
+
+function roster() {
+  const list = $('cards');
+  for (const [id, c] of cards) if (!app.person(id)) { c.root.remove(); cards.delete(id); tags.get(id)?.root.remove(); tags.delete(id); }
+  for (const p of app.state.team) {
+    let c = cards.get(p.id);
+    if (!c) {
+      const pic = el('span', { class: 'pic' }), name = el('b'), role = el('i'), stamp = el('em');
+      const button = el('button', { type: 'button', on: { click: () => chat.show(p.id) } }, pic, el('span', { class: 'who' }, name, role), stamp);
+      c = { root: el('li', { data: { id: p.id } }, button), button, pic, name, role, stamp };
+      cards.set(p.id, c);
+      const tag = { name: el('b'), say: el('p') };
+      tag.root = el('div', { class: 'tag', on: { click: () => chat.show(p.id) } }, tag.say, tag.name);
+      $('tags').append(tag.root);
+      tags.set(p.id, tag);
+    }
+    c.pic.replaceChildren(face(p));
+    c.name.textContent = tags.get(p.id).name.textContent = p.name;
+    c.role.textContent = p.role;
+    list.append(c.root);
+    show(p.id);
+  }
+}
+
+const WORDS = ['', 'Thinking', 'Working', 'Replying', 'Has an answer', 'Needs a look'];
+
+function show(id) {
+  const c = cards.get(id), st = app.status(id);
+  if (!c) return;
+  const p = app.person(id), mine = app.open === id && !document.hidden;
+  if (mine && (st.doing === DOING.ready || st.doing === DOING.stuck)) { st.doing = 0; app.quiet('seen', { who: id }); }
+  c.stamp.textContent = WORDS[st.doing];
+  c.root.dataset.doing = st.doing;
+  c.button.setAttribute('aria-current', app.open === id);
+  c.button.title = st.step || '';
+  world?.doing(p.desk, st.doing);
+  const waiting = app.state.team.filter((q) => app.status(q.id).doing === DOING.ready).length;
+  document.title = waiting ? `(${waiting}) Deskmates` : 'Deskmates';
+}
+
+function plate() {
+  const s = app.state, b = $('brain');
+  b.dataset.on = s.using !== 'practice';
+  b.textContent = !s.tools.looked && s.using === 'practice' ? 'Looking for your AI' : s.using === 'practice' ? 'Practice mode. Connect an AI' : `Using ${brainName(s.using)}`;
+}
+
+function face(p, size = 112) {
+  const look = p.looks, key = JSON.stringify(look);
+  let master = faces.get(key);
+  if (!master) {
+    master = el('canvas', { width: 224, height: 224 });
+    const back = BACKDROPS[(look.top + look.hair * 7 + look.keepsake * 3) % BACKDROPS.length];
+    if (renderer) {
+      renderer.portrait(master, look, back, { t: 1, tall: 0.72 });
+      draw(0);
+    } else {
+      const g = master.getContext('2d');
+      g.fillStyle = `#${look.top.toString(16).padStart(6, '0')}`;
+      g.fillRect(0, 0, 224, 224);
+      g.fillStyle = '#fff';
+      g.font = '600 112px "Barlow Condensed"';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText((p.name ?? '?').slice(0, 1).toUpperCase(), 112, 118);
+    }
+    faces.set(key, master);
+  }
+  const c = el('canvas', { width: size, height: size, 'aria-hidden': 'true' });
+  c.getContext('2d').drawImage(master, 0, 0, size, size);
+  return c;
+}
+
+// Drawing
+
+const glows = { level: new Float32Array(DESKS), at: new Float32Array(DESKS * 3) };
+for (let i = 0; i < DESKS; i++) {
+  // The laptop screens, from desk_place in world/cast.blood.
+  const row = Math.floor(i / 6), pair = Math.floor((i % 6) / 2), side = i % 2 ? 1 : -1, lean = [0.1, 0, -0.1][pair];
+  const x = -6 + pair * 4.15 + row * 0.35 + side * 0.86 * Math.cos(lean), z = -2.55 + row * 4 - side * 0.86 * Math.sin(lean), yaw = lean - side * 0.05;
+  glows.at.set([x + Math.sin(yaw) * 0.02, 0.86, z + Math.cos(yaw) * 0.02], i * 3);
+}
+
+const hour = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
+let last = 0, still = 0;
+
+function draw(dt) {
+  if (!world) return;
+  world.frame(dt, hour(), renderer.aspect);
+  for (const p of app.state?.team ?? []) glows.level[p.desk] = { 1: 0.7, 2: 1, 3: 0.8 }[app.status(p.id).doing] ?? 0.45;
+  for (let i = 0; i < DESKS; i++) if (!seated.has(i)) glows.level[i] = 0;
+  renderer.draw(glows);
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const ms = now - last;
+  // With reduced motion on, things jump to where they are going and the picture refreshes slowly.
+  if (calm.matches && !app.preview && ms < 400) return;
+  last = now;
+  if (calm.matches) for (let i = 0; i < 24; i++) world.frame(0.1, hour(), renderer.aspect);
+  if (app.preview) app.preview(renderer, now / 1000);
+  draw(Math.min(ms / 1000, 0.1));
+  if (still > 20) renderer.pace(ms); else still++;
+  label(now);
+  hover();
+}
+
+function label(now) {
+  const a = world.anchors, w = innerWidth, h = innerHeight, left = narrow.matches ? -60 : 250;
+  // Long bubbles only fit while few people speak at once.
+  const crowd = app.open === 'all' || app.state.team.filter((p) => app.status(p.id).draft || (said.get(p.id)?.until ?? 0) > now).length > 3;
+  for (const p of app.state.team) {
+    const t = tags.get(p.id), i = p.desk * 4, st = app.status(p.id);
+    const x = (a[i] * 0.5 + 0.5) * w, y = (0.5 - a[i + 1] * 0.5) * h, far = a[i + 2];
+    const off = far < 0 || !a[i + 3] || x < left || x > w + 60 || y < -20 || y > h + 60;
+    t.root.hidden = off;
+    if (off) continue;
+    t.root.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    t.root.style.zIndex = Math.round(1000 - far * 10);
+    t.root.dataset.doing = st.doing;
+    const done = said.get(p.id);
+    let text = '';
+    if (app.open !== p.id) {
+      if (st.draft) text = crowd ? '…' : tail(st.draft);
+      else if (st.doing === DOING.working) text = st.step || 'Working';
+      else if (st.doing === DOING.thinking) text = '…';
+      else if (!crowd && done && done.until > now) text = headOf(done.text);
+      else if (st.doing === DOING.ready) text = '!';
+      else if (st.doing === DOING.stuck) text = '?';
+    }
+    if (t.text !== text) { t.text = text; t.say.textContent = text; t.say.hidden = !text; }
+  }
+}
+
+const bare = (s) => s.replace(/^\s*@[\w-]+:.*$/gm, '').replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
+const tail = (s) => { const t = bare(s.slice(-240)); return t.length > 64 ? `… ${t.slice(-64).replace(/^\S*\s/, '')}` : t || '…'; };
+const headOf = (s) => { const t = bare(s.slice(0, 400)); return t.length > 84 ? `${t.slice(0, 84).replace(/\s\S*$/, '')} …` : t; };
+
+// Moving round the room
+
+let pointer = null, over = HIT.none;
+
+function controls() {
+  const v = $('view'), down = new Map();
+  let moved = 0, gap = 0;
+  const spot = (e) => [e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2];
+  v.addEventListener('pointerdown', (e) => {
+    v.setPointerCapture(e.pointerId);
+    down.set(e.pointerId, [e.clientX, e.clientY]);
+    if (down.size === 1) moved = 0;
+    gap = 0;
+  });
+  v.addEventListener('pointermove', (e) => {
+    pointer = e.pointerType === 'mouse' ? spot(e) : null;
+    const was = down.get(e.pointerId);
+    if (!was) return;
+    const dx = e.clientX - was[0], dy = e.clientY - was[1];
+    moved += Math.abs(dx) + Math.abs(dy);
+    down.set(e.pointerId, [e.clientX, e.clientY]);
+    if (moved < 6) return;
+    if (down.size === 2) {
+      const [a, b] = [...down.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (gap) world.zoom(gap / d);
+      gap = d;
+      world.pan(dx / innerHeight / 2, dy / innerHeight / 2);
+    } else if (e.buttons & 2 || e.shiftKey) world.pan(dx / innerHeight, dy / innerHeight);
+    else world.orbit(dx * 0.005, dy * 0.004);
+    lost(true);
+  });
+  const up = (e) => {
+    const was = down.delete(e.pointerId);
+    if (was && e.type === 'pointerup' && moved < 6 && e.button === 0) press(world.pick(...spot(e)));
+  };
+  v.addEventListener('pointerup', up);
+  v.addEventListener('pointercancel', up);
+  v.addEventListener('pointerleave', () => { pointer = null; });
+  v.addEventListener('contextmenu', (e) => e.preventDefault());
+  v.addEventListener('dblclick', () => { if (over === HIT.none) lost(false); });
+  v.addEventListener('wheel', (e) => { e.preventDefault(); world.zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.0022)); lost(true); }, { passive: false });
+  addEventListener('resize', inset);
+  inset();
+}
+
+const back = el('button', { type: 'button', id: 'back', hidden: true, on: { click: () => lost(false) } }, 'Reset the view');
+document.body.append(back);
+
+const look = () => world?.focus(app.open === 'all' ? HIT.table : app.open ? app.person(app.open).desk : null);
+
+// Shows a way back once someone has moved the camera, or takes it.
+function lost(yes) {
+  back.hidden = !yes;
+  if (!yes) look();
+}
+
+function press(hit) {
+  if (hit < DESKS) { const p = app.state.team.find((q) => q.desk === hit); if (p) chat.show(p.id); }
+  else if (hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS) hire(hit - HIT.freeDesk);
+  else if (hit === HIT.table) chat.show('all');
+  else if (hit === HIT.cat) { world.pet(); note('Kopi, the office cat. No skills. Very good at naps.'); }
+}
+
+const hint = el('div', { id: 'hint', hidden: true });
+document.body.append(hint);
+
+function hover() {
+  const hit = pointer ? world.pick(...pointer) : HIT.none;
+  if (hit !== over) {
+    over = hit;
+    const p = app.state.team.find((q) => q.desk === hit);
+    const text = p ? `Talk to ${p.name}` : hit === HIT.table ? 'Ask everyone' : hit === HIT.cat ? 'Kopi' : hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS ? 'Free desk: add a co-worker' : '';
+    hint.textContent = text;
+    hint.hidden = !text;
+    $('view').style.cursor = text ? 'pointer' : '';
+  }
+  if (!hint.hidden && pointer) hint.style.transform = `translate(${(pointer[0] + 1) / 2 * innerWidth + 14}px, ${(1 - pointer[1]) / 2 * innerHeight + 16}px)`;
+}
+
+// Slides the office out from under the panels.
+export function inset() {
+  if (!world) return;
+  const w = innerWidth, h = innerHeight, panel = app.open ? $('chat').getBoundingClientRect() : null;
+  if (narrow.matches) { world.inset(0, panel ? (h - panel.top) / h - 0.1 : -0.02, 1); return; }
+  const left = $('rack').getBoundingClientRect().right, right = panel ? w - panel.left : 0;
+  world.inset((left - right) / w, 0.02, (w - left - right) / w);
+}
+app.moved = () => {
+  back.hidden = true;
+  inset();
+  look();
+  for (const id of cards.keys()) show(id);
+};
+
+// Windows and messages
+
+let ending = null;
+
+function dialog(build, { wide = false, closed } = {}) {
+  const d = $('dialog');
+  ending?.();
+  d.className = wide ? 'wide' : '';
+  const shut = () => d.close();
+  d.replaceChildren(build(shut), el('button', { type: 'button', class: 'shut', 'aria-label': 'Close', on: { click: shut } }, icon('close')));
+  ending = () => { ending = null; app.preview = null; closed?.(); };
+  d.onclose = () => ending?.();
+  if (!d.open) d.showModal();
+  // Start at the heading, so that nothing looks pressed and a phone keeps its keyboard down.
+  const top = d.querySelector('[autofocus]') ?? d.querySelector('h2');
+  if (top.tagName === 'H2') top.tabIndex = -1;
+  top.focus({ preventScroll: true });
+  d.scrollTop = 0;
+  return d;
+}
+
+function hire(desk) {
+  if (app.state.team.length >= DESKS) { note('All twelve desks are taken. Someone has to leave first.', true); return; }
+  hireDialog(app, { desk: typeof desk === 'number' ? desk : undefined });
+}
+function connect() { settingsDialog(app); }
+function settings() { settingsDialog(app); }
+
+let hush = 0;
+function note(text, bad = false) {
+  const n = $('note');
+  n.textContent = text;
+  n.className = bad ? 'on bad' : 'on';
+  clearTimeout(hush);
+  hush = setTimeout(() => { n.className = ''; }, 3500 + text.length * 45);
+}
+
+$('brain').addEventListener('click', settings);
+$('bar').addEventListener('click', (e) => {
+  const what = e.target.closest('button')?.dataset.do;
+  if (what === 'everyone') chat.show('all');
+  if (what === 'hire') hire();
+  if (what === 'settings') settings();
+  if (what === 'folder') { app.quiet('folder'); note(`Opening ${app.state.folder}`); }
+});
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('dialog').open && app.open) chat.close(); });
+document.addEventListener('visibilitychange', () => { if (app.open && app.open !== 'all') show(app.open); });
+
+start();

@@ -15,6 +15,10 @@ pub struct View {
     /// Shifts the picture away from panels that cover part of the page, in clip space.
     priv shift: math.Vec2,
     priv to_shift: math.Vec2,
+    /// How much of the page's width the panels leave free, 0 to 1.
+    pub room: f32,
+    /// Looking at the meeting table.
+    pub at_table: bool,
     pub aspect: f32,
     pub clip: math.Mat4,
     pub eye: math.Vec3,
@@ -24,7 +28,7 @@ pub fn View.new() -> View {
     let v = View {
         yaw: 1.05, pitch: 0.95, dist: 46.0, aim: v3(0.0, 0.4, 0.0),
         to_yaw: 0.0, to_pitch: 0.0, to_dist: 0.0, to_aim: v3(0.0, 0.0, 0.0),
-        shift: math.Vec2 {}, to_shift: math.Vec2 {},
+        shift: math.Vec2 {}, to_shift: math.Vec2 {}, room: 1.0, at_table: false,
         aspect: 1.6, clip: math.Mat4 {}, eye: v3(0.0, 0.0, 0.0),
     }
     v.home()
@@ -33,11 +37,21 @@ pub fn View.new() -> View {
 
 /// The whole floor, from the corner that has no walls.
 pub fn View.home(mut v: View) {
+    v.at_table = false
     v.to_yaw = 0.42
     v.to_pitch = 0.66
     // A tall window needs more distance to fit the same width.
-    v.to_dist = std.f32.clamp(47.0 / std.f32.max(v.aspect, 0.35), 28.0, 64.0)
-    v.to_aim = v3(-0.2, 0.2, 0.10)
+    v.to_dist = std.f32.clamp(53.0 / std.f32.max(v.aspect * v.room, 0.35), 30.0, 66.0)
+    v.to_aim = v3(0.2, 0.2, 0.25)
+}
+
+/// Close enough to the meeting table to see everyone round it.
+pub fn View.gather(mut v: View) {
+    v.at_table = true
+    v.to_yaw = 0.30
+    v.to_pitch = 0.50
+    v.to_dist = std.f32.clamp(11.0 / std.f32.max(v.aspect * v.room, 0.4), 9.0, 20.0)
+    v.to_aim = v3(MEET_X, 0.75, MEET_Z)
 }
 
 pub fn View.orbit(mut v: View, dx: f32, dy: f32) {
@@ -58,14 +72,32 @@ pub fn View.pan(mut v: View, dx: f32, dy: f32) {
     )
 }
 
-pub fn View.inset(mut v: View, x: f32, y: f32) { v.to_shift = math.Vec2 { x, y } }
+pub fn View.inset(mut v: View, x: f32, y: f32, room: f32) {
+    v.to_shift = math.Vec2 { x, y }
+    v.room = std.f32.clamp(room, 0.2, 1.0)
+}
 
 /// Pulls up a chair in front of `p`.
 pub fn View.sit_with(mut v: View, p: Person) {
+    v.at_table = false
     v.to_yaw = p.yaw + (if p.desk % 2 == 0 { 0.38 } else { -0.38 })
     v.to_yaw = v.yaw + turn_between(v.yaw, v.to_yaw)
     v.to_pitch = 0.36
-    v.to_dist = std.f32.clamp(5.2 / std.f32.max(v.aspect, 0.4), 4.6, 8.5)
+    v.to_dist = std.f32.clamp(5.2 / std.f32.max(v.aspect * v.room, 0.4), 4.6, 8.5)
+}
+
+/// Stands in front of someone at the origin who faces the breeze blocks, with `tall` metres in view.
+pub fn View.frame_person(mut v: View, aim: math.Vec3, tall: f32, aspect: f32) {
+    v.aspect = aspect
+    v.yaw = std.f32.PI - 0.20
+    v.pitch = 0.10
+    v.dist = tall * 0.5 / std.f32.tan(FOV * 0.5)
+    v.aim = aim
+    v.to_yaw = v.yaw
+    v.to_pitch = v.pitch
+    v.to_dist = v.dist
+    v.to_aim = v.aim
+    v.step(0.0, .None)
 }
 
 pub fn View.step(mut v: View, dt: f32, follow: Option<math.Vec3>) {

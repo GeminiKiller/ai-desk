@@ -125,20 +125,22 @@ pub struct Codex {
     pub lost_thread: bool,
     model: str,
     folder: str,
-    sandbox: str,
+    access: str,
+    home: str,
     web: bool,
     briefing: str,
     ask: str,
 }
 
-pub fn Codex.new(c: Coworker, folder: str, briefing: str, ask: str, session: str) -> Codex {
+pub fn Codex.new(c: Coworker, home: str, folder: str, briefing: str, ask: str, session: str) -> Codex {
     Codex {
         answer: Answer { session: session.clone() },
         stage: .Hello,
         lost_thread: false,
         model: c.model.clone(),
         folder: folder.clone(),
-        sandbox: match c.access { "write" => "workspace-write", "full" => "danger-full-access", _ => "read-only" },
+        access: c.access.clone(),
+        home: home.clone(),
         web: c.web,
         briefing: briefing.clone(),
         ask: ask.clone(),
@@ -152,17 +154,32 @@ pub fn Codex.hello(c: Codex) -> str {
     "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"deskmates\",\"title\":\"Deskmates\",\"version\":\"0.1.0\"}}}\n"
 }
 
+/// Codex's own read-only mode stops changes but lets commands read the whole disk. A permission
+/// profile keeps them to the shared folder and the system files that commands need to run.
+/// `home` is where Codex itself is installed, because its sandbox starts Codex again inside.
+priv fn codex_limits(access: str, home: str) -> (str, str) {
+    if access == "full" { return ("\"sandbox\":\"danger-full-access\",", "") }
+    let folder = if access == "write" { "write" } else { "read" }
+    let own = if home.is_empty() { "" } else { ",${js(home)}:\"read\"" }
+    ("", ",\"default_permissions\":\"deskmates\",\"permissions\":{\"deskmates\":{\"filesystem\":{\":minimal\":\"read\",\":workspace_roots\":{\".\":\"$folder\"}$own}}}")
+}
+
 /// Opens the saved conversation, or a new one.
 priv fn Codex.open_thread(mut c: Codex) -> str {
     c.stage = .Thread
     let model = if c.model.is_empty() { "" } else { "\"model\":${js(c.model)}," }
     let search = if c.web { "live" } else { "disabled" }
-    let common = "$model\"cwd\":${js(c.folder)},\"approvalPolicy\":\"never\",\"sandbox\":${js(c.sandbox)},\"config\":{\"web_search\":${js(search)}},\"developerInstructions\":${js(c.briefing)}"
+    let (sandbox, profile) = codex_limits(c.access, c.home)
+    let common = "$model\"cwd\":${js(c.folder)},\"approvalPolicy\":\"never\",$sandbox\"config\":{\"web_search\":${js(search)}$profile},\"developerInstructions\":${js(c.briefing)}"
     if c.answer.session.is_empty() {
         "{\"id\":2,\"method\":\"thread/start\",\"params\":{$common}}\n"
     } else {
         "{\"id\":2,\"method\":\"thread/resume\",\"params\":{\"threadId\":${js(c.answer.session)},\"excludeTurns\":true,$common}}\n"
     }
+}
+
+priv fn active_profile(started: std.json.Cursor) -> str fails { std.json.Bad } {
+    started.field("activePermissionProfile")?.str_or("id", "")?
 }
 
 /// Takes one line from the server. Returns what to send back and what to show.
@@ -192,7 +209,16 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
         }
         if id == 1 { return "{\"method\":\"initialized\"}\n${c.open_thread()}" }
         if id == 2 {
-            c.answer.session = root.field("result")?.field("thread")?.str_or("id", "")?
+            let got = root.field("result")?
+            // Nothing is asked until Codex confirms the limits, so a version that doesn't know them
+            // can't quietly run without any.
+            if c.access != "full" && (active_profile(got) ?? "") != "deskmates" {
+                c.answer.trouble = "Codex did not confirm that it will stay inside the shared folder, so nothing was sent. It is probably an older version. Install the newest one from Settings, then try again."
+                c.answer.done = true
+                c.stage = .Done
+                return ""
+            }
+            c.answer.session = got.field("thread")?.str_or("id", "")?
             c.stage = .Turn
             return "{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":${js(c.answer.session)},\"input\":[{\"type\":\"text\",\"text\":${js(c.ask)}}]}}\n"
         }
@@ -268,11 +294,11 @@ test "a signed-out Claude says what to do" {
 
 test "the talk with Codex goes hello, thread, turn, reply" {
     let bex = Coworker.parse("bex", "---\naccess: write\n---\n")
-    let c = Codex.new(bex, "/work", "You are Bex.", "Hi \"there\"", "")
+    let c = Codex.new(bex, "/opt/codex", "/work", "You are Bex.", "Hi \"there\"", "")
     assert c.hello().contains("initialize")
     let (open, _) = c.line("{\"id\":1,\"result\":{}}")
-    assert open.contains("initialized") && open.contains("thread/start") && open.contains("workspace-write")
-    let (turn, _) = c.line("{\"id\":2,\"result\":{\"thread\":{\"id\":\"t9\"}}}")
+    assert open.contains("initialized") && open.contains("thread/start") && open.contains("\"write\"") && open.contains("/opt/codex")
+    let (turn, _) = c.line("{\"id\":2,\"result\":{\"thread\":{\"id\":\"t9\"},\"activePermissionProfile\":{\"id\":\"deskmates\"}}}")
     assert turn.contains("turn/start") && turn.contains("t9") && turn.contains("Hi \\\"there\\\"")
     let (_, beats) = c.line("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"Yo\"}}")
     assert beats == [Beat.Text { text: "Yo" }]
@@ -282,8 +308,17 @@ test "the talk with Codex goes hello, thread, turn, reply" {
     assert c.answer.done && c.answer.text == "Yo" && c.answer.session == "t9"
 }
 
+test "Codex gets no message until it confirms the limits" {
+    for reply in ["{}", "{\"activePermissionProfile\":null}", "{\"activePermissionProfile\":{\"id\":\":workspace\"}}"] {
+        let c = Codex.new(Coworker.parse("bex", ""), "", "/work", "", "Hi", "")
+        let _ = c.line("{\"id\":1,\"result\":{}}")
+        let (send, _) = c.line("{\"id\":2,\"result\":$reply}")
+        assert send.is_empty() && c.answer.done && c.answer.trouble.contains("shared folder")
+    }
+}
+
 test "a lost Codex conversation starts over" {
-    let c = Codex.new(Coworker.parse("bex", ""), "/work", "", "Hi", "old")
+    let c = Codex.new(Coworker.parse("bex", ""), "", "/work", "", "Hi", "old")
     let (open, _) = c.line("{\"id\":1,\"result\":{}}")
     assert open.contains("thread/resume") && open.contains("old")
     let (again, _) = c.line("{\"id\":2,\"error\":{\"code\":-1,\"message\":\"no rollout found\"}}")

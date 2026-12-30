@@ -57,11 +57,12 @@ pub fn office_meet(h: u64, on: bool) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.meet(on) }
 }
 
-/// Pulls the camera up to a desk, or back out when `desk` is not one.
+/// Pulls the camera up to a desk or the meeting table, or back out when `desk` is neither.
 @export("office_focus")
 pub fn office_focus(h: u64, desk: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
         o.stage.picked = std.num.min(desk, DESKS)
+        if desk == HIT_TABLE { o.view.gather(); return () }
         if desk < DESKS && o.stage.people[desk.to_u64()].here {
             o.view.sit_with(o.stage.people[desk.to_u64()])
         } else {
@@ -92,8 +93,11 @@ pub fn office_pan(h: u64, dx: f32, dy: f32) {
 }
 
 @export("office_inset")
-pub fn office_inset(h: u64, x: f32, y: f32) {
-    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.view.inset(x, y) }
+pub fn office_inset(h: u64, x: f32, y: f32, room: f32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        o.view.inset(x, y, room)
+        if o.stage.picked == DESKS { if o.view.at_table { o.view.gather() } else { o.view.home() } }
+    }
 }
 
 @export("office_pick")
@@ -109,7 +113,7 @@ pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut
         o.hour = hour
         if std.f32.abs(o.view.aspect - aspect) > 0.05 && o.stage.picked == DESKS {
             o.view.aspect = aspect
-            o.view.home()
+            if o.view.at_table { o.view.gather() } else { o.view.home() }
         }
         o.view.aspect = std.f32.max(aspect, 0.2)
         let eye = Spot.new(o.view.eye.x, o.view.eye.z)
@@ -129,6 +133,40 @@ pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut
     (batch.data.len() / INSTANCE_FLOATS).to_u32()
 }
 
+/// A portrait: one person in front of a plain `backdrop`, lit from the front. `tall` is how much of
+/// them shows, in metres from the top of the head, and `part` how much of the picture's height gets
+/// used. Fills the same lists as a frame does.
+@export("office_portrait")
+pub fn office_portrait(look: [u32], backdrop: u32, t: f32, turn: f32, tall: f32, part: f32, aspect: f32, mut out: [f32], mut counts: [u32], mut scene: [f32]) -> u32 {
+    if look.len() < 8 { return 0 }
+    let l = Look { hair: look[0], hair_rgb: look[1], skin: look[2], top: look[3], bottom: look[4], wears: look[5], wear_rgb: look[6], keepsake: look[7] }
+    // Facing the breeze blocks, which is where the light comes from.
+    let p = Person.sitter(move l, t, std.f32.PI + turn)
+    let sheet = Sheet.new()
+    sheet.pose_for(p)
+    let batch = sheet.batch()
+    let head = p.head_at()
+    let view = View.new()
+    view.frame_person(v3(0.0, head.y + 0.36 - tall * 0.5, 0.0), tall / std.f32.max(part, 0.05), aspect)
+    let light = light_at(9.4)
+    light.sun = math.Vec3.scale(light.sun, 0.58)
+    light.sky = math.Vec3.scale(light.sky, 0.80)
+    light.near = paint(backdrop, 1.25)
+    light.far = paint(backdrop, 0.92)
+    let v = scene_floats(view, light, t)
+    if out.len() < batch.data.len() || counts.len() < batch.counts.len() || !copy_out(v, mut scene) { return 0 }
+    for i in 0..batch.data.len() { out[i] = batch.data[i] }
+    for i in 0..batch.counts.len() { counts[i] = batch.counts[i] }
+    (batch.data.len() / INSTANCE_FLOATS).to_u32()
+}
+
+/// A page colour as light, `k` times as bright.
+priv fn paint(rgb: u32, k: f32) -> math.Vec3 {
+    math.Vec3.scale(v3(channel(rgb >> 16), channel(rgb >> 8), channel(rgb)), k)
+}
+
+priv fn channel(c: u32) -> f32 { std.f32.pow((c & 255).to_f32() / 255.0, 2.2) }
+
 priv fn put(mut out: Vec<f32>, v: math.Vec3) { out.push(v.x); out.push(v.y); out.push(v.z) }
 
 priv fn put_mat(mut out: Vec<f32>, m: math.Mat4) {
@@ -147,23 +185,26 @@ priv fn copy_out(from: Vec<f32>, mut out: [f32]) -> bool {
 @export("office_scene")
 pub fn office_scene(h: u64, mut out: [f32]) -> bool {
     let all = std.hot.try_with_box<Office, Vec<f32>>(h) { o =>
-        let l = light_at(o.hour)
-        let v: Vec<f32> = []
-        put_mat(mut v, o.view.clip)
-        put_mat(mut v, l.clip)
-        put(mut v, o.view.eye)
-        put(mut v, l.dir)
-        put(mut v, l.sun)
-        put(mut v, l.sky)
-        put(mut v, l.ground)
-        put(mut v, l.far)
-        put(mut v, l.near)
-        v.push(l.lamps)
-        v.push(o.stage.time)
-        v.push(o.view.dist)
-        v
+        scene_floats(o.view, light_at(o.hour), o.stage.time)
     } ?? return false
     copy_out(all, mut out)
+}
+
+priv fn scene_floats(view: View, l: Light, time: f32) -> Vec<f32> {
+    let v: Vec<f32> = []
+    put_mat(mut v, view.clip)
+    put_mat(mut v, l.clip)
+    put(mut v, view.eye)
+    put(mut v, l.dir)
+    put(mut v, l.sun)
+    put(mut v, l.sky)
+    put(mut v, l.ground)
+    put(mut v, l.far)
+    put(mut v, l.near)
+    v.push(l.lamps)
+    v.push(time)
+    v.push(view.dist)
+    v
 }
 
 /// Where labels go, four floats each: clip-space `x, y`, distance, and 1 if someone is there.

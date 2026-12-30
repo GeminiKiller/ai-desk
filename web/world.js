@@ -67,8 +67,18 @@ class World {
   get scene() { return this.#f32(this.pScene, 56); }
   get anchors() { return this.#f32(this.pAnchors, (DESKS + 1) * 4); }
 
-  add(desk, look, arriving) {
+  #look(look) {
     this.#u32(this.pLook, 8).set([look.hair, look.hairColor, look.skin, look.top, look.bottom, look.wears, look.wearColor, look.keepsake]);
+  }
+
+  // Fills the frame lists with one person instead of the office. The next frame() puts it back.
+  portrait(look, backdrop, { t = 0, turn = 0, tall = 0.62, part = 1, aspect = 1 } = {}) {
+    this.#look(look);
+    this.total = this.w.office_portrait(this.pLook, 8, backdrop, t, turn, tall, part, aspect, this.pInst, MAX_INSTANCES * INSTANCE_FLOATS, this.pCounts, PARTS, this.pScene, 56);
+  }
+
+  add(desk, look, arriving) {
+    this.#look(look);
     this.w.office_add(this.h, desk, this.pLook, 8, arriving ? 1 : 0);
   }
   dismiss(desk) { this.w.office_dismiss(this.h, desk); }
@@ -80,6 +90,7 @@ class World {
   orbit(dx, dy) { this.w.office_orbit(this.h, dx, dy); }
   zoom(by) { this.w.office_zoom(this.h, by); }
   pan(dx, dy) { this.w.office_pan(this.h, dx, dy); }
-  inset(x, y) { this.w.office_inset(this.h, x, y); }
+  // Moves the picture out from under the panels. `room` is the part of the width they leave free.
+  inset(x, y, room) { this.w.office_inset(this.h, x, y, room); }
   pick(x, y) { return this.w.office_pick(this.h, x, y) >>> 0; }
 }

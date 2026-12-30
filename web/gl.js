@@ -297,6 +297,8 @@ const LAMPS = [
   [1.2, 2.75, 2.2, 5.0],
 ];
 
+const NO_GLOW = { level: new Float32Array(12), at: new Float32Array(36) };
+
 export class Renderer {
   constructor(canvas, world) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
@@ -509,6 +511,16 @@ export class Renderer {
     this.#bind(1, this.screenTex[2], m.uAo);
     this.#scene(true);
     gl.bindVertexArray(null);
+  }
+
+  // Draws one person and copies the middle of the picture to a small canvas. It borrows the office's
+  // own canvas, so draw the office again straight after, before the browser shows anything.
+  portrait(to, look, backdrop, options) {
+    this.#resize();
+    const shape = to.width / to.height, h = Math.min(this.h, this.w / shape), w = h * shape;
+    this.world.portrait(look, backdrop, { ...options, part: h / this.h, aspect: this.w / this.h });
+    this.draw(NO_GLOW);
+    to.getContext('2d').drawImage(this.canvas, (this.w - w) / 2, (this.h - h) / 2, w, h, 0, 0, to.width, to.height);
   }
 
   #bind(unit, tex, at) {

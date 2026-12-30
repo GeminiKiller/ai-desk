@@ -88,9 +88,13 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn hire(who: Coworker, replacing: bool) -> str {
         let c = who.clone()
+        if c.name.trim().is_empty() { return "Give them a name." }
         c.id = if replacing { slug(c.id) } else { slug(c.name) }
-        if c.name.trim().is_empty() || c.id.is_empty() { return "Give them a name with at least one letter or number." }
+        // A name in another alphabet leaves nothing for a file name.
+        if c.id.is_empty() { c.id = "mate-${now_ms() % 1_000_000}" }
         if c.id == "all" || c.id == "you" { return "That name is taken by the office itself. Pick another." }
+        // Going through the file format means that the office holds exactly what the file will say.
+        c = Coworker.parse(c.id, c.to_file())
         let trouble = state.with { mut s => s.seat(mut c, replacing) }
         if !trouble.is_empty() { return trouble }
         let path = std.path.join(dir, "team/${c.id}.md")
@@ -122,7 +126,8 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
     fn teach(skill: Skill) -> str {
         let k = skill.clone()
         k.id = slug(k.name)
-        if k.id.is_empty() { return "Give the skill a name with at least one letter or number." }
+        if k.name.trim().is_empty() { return "Give the skill a name." }
+        if k.id.is_empty() { k.id = "skill-${now_ms() % 1_000_000}" }
         if k.body.trim().is_empty() { return "Write down how the skill is done, step by step." }
         let folder = std.path.join(dir, "skills/${k.id}")
         let path = std.path.join(folder, "SKILL.md")
@@ -247,7 +252,7 @@ priv fn locked_office(dir: str) -> std.sync.Mutex<State> needs { std.sys.Fs } {
 
 /// Reads the office folder. Missing or damaged files leave the office with less, never closed.
 priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
-    for sub in ["team", "skills", "bench", "shared", ".office/chats"] {
+    for sub in ["team", "skills", "bench", "shared", ".office/chats", ".office/empty"] {
         let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, sub))
     }
     let s = State.new(dir)

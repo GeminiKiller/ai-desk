@@ -92,6 +92,7 @@ pub fn look_for_tools() -> Tools needs { std.sys.Env, std.sys.Fs, std.sys.Proces
         for flag in ["--restricted", "--permission-prompts", "--system-prompt-snapshot", "--strict-mcp-config"] {
             if help.contains(flag) { t.flags.push(flag.clone()) }
         }
+        if t.claude_ready && !t.flags.contains("--restricted") { t.claude_note = "${t.claude_note} This version is too old to open files safely, so the team can only talk. Update it with: claude update" }
     }
     if !t.codex.is_empty() {
         let (text, ok) = ask_program(t.codex, ["login", "status"])
@@ -112,6 +113,8 @@ pub fn claude_args(c: Coworker, flags: Vec<str>, briefing: str, session: str) ->
         "full" => ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
         _ => ["Read", "Glob", "Grep"],
     }
+    // An older Claude Code can't be kept inside the shared folder, so it gets no file tools at all.
+    if !flags.contains("--restricted") && c.access != "full" { tools.clear() }
     if c.web { tools.push("WebSearch") }
     args.push("--tools")
     args.push(std.text.join(tools, ","))
@@ -184,13 +187,22 @@ pub fn ask_claude(job: Job, c: Coworker, tools: Tools, folder: str, briefing: st
     a
 }
 
+/// The folder that holds Codex's own files. The npm package spreads them over a few folders.
+priv fn codex_home(program: str) -> str needs { std.sys.Fs } {
+    let whole: Option<str> = try std.sys.Fs.resolve(program)
+    let path = whole ?? program.clone()
+    let npm = "/node_modules/@openai/"
+    let at = path.find(npm) ?? return std.path.parent(path) ?? ""
+    path[0..at + npm.len() - 1].clone()
+}
+
 /// One reply from ChatGPT, through Codex.
 pub fn ask_codex(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, session: str) -> Answer
-    needs { Room, std.sys.Clock, std.sys.Env, std.sys.Process }
+    needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let cmd = command_for(tools.codex, ["app-server"])
     cmd.cwd = folder.clone()
-    let talk = Codex.new(c, folder, briefing, job.text, session)
+    let talk = Codex.new(c, codex_home(tools.codex), folder, briefing, job.text, session)
     let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Codex did not start. The computer said: $e", done: true } }
     let _: Option<()> = try p.io.write_all(std.bytes.of_str(talk.hello()))
     let until = std.sys.Clock.now() + PATIENCE_NS
@@ -323,6 +335,8 @@ test "Claude gets only the tools the co-worker may use" {
     let odd = claude_args(Coworker.parse("a", "---\naccess: everything please\n---\n"), all, "hi", "")
     assert odd.contains("Read,Glob,Grep")
     for a in write { assert !a.contains("dangerously") }
+    let old = claude_args(Coworker.parse("a", "---\naccess: write\n---\n"), [], "hi", "")
+    assert !old.contains("--allowedTools") && old.contains("")
 }
 
 test "colour codes are removed" {

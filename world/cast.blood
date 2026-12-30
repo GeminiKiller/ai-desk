@@ -188,6 +188,22 @@ priv fn Person.new(desk: u32, move look: Look) -> Person {
     }
 }
 
+/// Someone standing still for a photo, `t` seconds in, turned by `yaw`.
+pub fn Person.sitter(move look: Look, t: f32, yaw: f32) -> Person {
+    let p = Person.new(0, move look)
+    p.here = true
+    p.at = Spot.new(0.0, 0.0)
+    p.yaw = yaw
+    p.stance = .Standing
+    p.sit = 0.0
+    p.clock = t
+    p.blink = 1.0 + std.f32.rem_euclid(t, 4.0)
+    p.pose = p.target_pose(.None)
+    p.pose.head = v3(-0.02, 0.0, std.f32.sin(t * 0.7) * 0.05 + 0.04)
+    p.pose.face = v3(0.35, 0.0, 0.0)
+    p
+}
+
 /// Seats a new person at `desk`, or has them walk in through the door.
 pub fn Stage.add(mut s: Stage, desk: u32, move look: Look, arriving: bool) {
     if desk >= DESKS { return }
