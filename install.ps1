@@ -17,8 +17,18 @@ function Install-Deskmates {
         Write-Host 'Getting Deskmates.'
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         try {
-            Invoke-WebRequest -UseBasicParsing "$from/$file" -OutFile (Join-Path $work $file)
-            Invoke-WebRequest -UseBasicParsing "$from/SHA256SUMS.txt" -OutFile (Join-Path $work 'sums')
+            try { Invoke-WebRequest -UseBasicParsing "$from/$file" -OutFile (Join-Path $work $file) } catch {
+                # A new version can be out before its file for Windows is. Then take the newest one that has it.
+                if ($env:DESKMATES_FROM) { throw }
+                $all = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=20"
+                $older = $all.assets | Where-Object { $_.name -eq $file } | Select-Object -First 1
+                $from = $older.browser_download_url -replace '/[^/]*$', ''
+                Invoke-WebRequest -UseBasicParsing "$from/$file" -OutFile (Join-Path $work $file)
+                Write-Host 'The newest version is not ready for Windows yet, so you get the one before it.'
+            }
+            # Version 1.0.0 has one list for all systems.
+            try { Invoke-WebRequest -UseBasicParsing "$from/$file.sha256" -OutFile (Join-Path $work 'sums') }
+            catch { Invoke-WebRequest -UseBasicParsing "$from/SHA256SUMS.txt" -OutFile (Join-Path $work 'sums') }
         } catch { Write-Host "The download did not work. Check that you are online, then try again."; return }
 
         # The file has to be the one that was published, or nothing is installed.

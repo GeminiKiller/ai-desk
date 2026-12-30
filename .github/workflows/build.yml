@@ -12,11 +12,16 @@ permissions:
 env:
   BLOOD_VERSION: 0.0.26
 
+# A tag such as v1.0.0 publishes the downloads that install.sh and install.ps1 fetch. Making a
+# release on GitHub makes the tag too. Each system adds its own download once its own build has
+# passed, so nobody waits for a machine that is busy.
 jobs:
   build:
     name: ${{ matrix.kind }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 30
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +32,8 @@ jobs:
           - { kind: mac, on: macos-15, target: aarch64-apple-darwin, cpu: "" }
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Get what Blood needs
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q clang lld musl-dev
@@ -57,6 +64,11 @@ jobs:
           name: ${{ matrix.kind }}
           path: dist/deskmates-*
           if-no-files-found: error
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: install/publish.sh "${{ matrix.kind }}"
 
   # Blood calls its Windows support experimental, so a problem here does not hold up the others.
   windows:
@@ -64,8 +76,12 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     continue-on-error: true
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Get Blood
         shell: pwsh
         run: |
@@ -94,27 +110,9 @@ jobs:
           name: windows-x64
           path: dist/deskmates-*
           if-no-files-found: error
-
-  # A tag such as v1.0.0 publishes the downloads that install.sh and install.ps1 fetch. Making a
-  # release on GitHub makes the tag too, and then the downloads are added to that release.
-  publish:
-    if: ${{ !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
-    needs: [build, windows]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
       - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          cd dist
-          sha256sum deskmates-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Deskmates ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber ./*
+        run: install/publish.sh windows-x64

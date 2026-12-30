@@ -28,11 +28,21 @@ file="deskmates-$kind.tar.gz"
 from="${DESKMATES_FROM:-https://github.com/$repo/releases/latest/download}"
 
 say "Getting Deskmates."
-curl -fsSL "$from/$file" -o "$work/$file" || stop "The download did not work. Check that you are online, then try again."
-curl -fsSL "$from/SHA256SUMS.txt" -o "$work/sums" || stop "The download did not work. Check that you are online, then try again."
+offline="The download did not work. Check that you are online, then try again."
+get() { curl -fsSL "$from/$1" -o "$work/$1" 2>/dev/null; }
+if ! get "$file"; then
+  # A new version can be out before its file for this kind of computer is. Then take the newest one that has it.
+  [ -z "${DESKMATES_FROM:-}" ] || stop "$offline"
+  from="$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=20" 2>/dev/null | tr ',' '\n' | sed -n "s#.*\"browser_download_url\": *\"\(.*\)/$file\".*#\1#p" | head -n 1)"
+  if [ -z "$from" ] || ! get "$file"; then stop "$offline"; fi
+  say "The newest version is not ready for this kind of computer yet, so you get the one before it."
+fi
+# Version 1.0.0 has one list for all systems.
+sums="$file.sha256"
+get "$sums" || { sums=SHA256SUMS.txt; get "$sums"; } || stop "$offline"
 
 # The file has to be the one that was published, or nothing is installed.
-want="$(awk -v f="$file" '$2 == f { print $1 }' "$work/sums")"
+want="$(awk -v f="$file" '$2 == f { print $1 }' "$work/$sums")"
 if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$work/$file" | cut -d' ' -f1)"; else got="$(shasum -a 256 "$work/$file" | cut -d' ' -f1)"; fi
 [ -n "$want" ] && [ "$want" = "$got" ] || stop "The download is damaged, so nothing was installed. Please try again."
 

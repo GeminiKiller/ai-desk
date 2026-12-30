@@ -7,7 +7,7 @@
 @font-face { font-family: "Barlow Condensed"; font-weight: 700; font-display: swap; src: url(fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); }
 
 :root {
-  --ink: #16302b; --soft: #48655e; --deep: #1d4a40; --jade: #2f7d6b; --custard: #e7c25a; --coral: #c9472f;
+  --ink: #16302b; --soft: #48655e; --deep: #1d4a40; --jade: #2f7d6b; --custard: #e7c25a; --coral: #c9472f; --danger: #a5361d; --blush: #fbe4dd;
   --sheet: #f4f8f5; --wash: #e2ece6; --line: #c3d4cb; --card: #fdfefd;
   --sign: "Barlow Condensed", "Arial Narrow", sans-serif;
   --gap: 14px;
@@ -84,14 +84,17 @@ h2:focus { outline: 0; box-shadow: none; }
 .round:hover { background: #ffffff22; }
 .menu { position: relative; }
 .menu div { position: absolute; right: 0; top: 46px; z-index: 5; width: 230px; padding: 6px; border-radius: 8px; background: var(--card); color: var(--ink); box-shadow: 0 8px 28px #16302b40; }
-.menu div button { display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 5px; background: none; text-align: left; }
+.menu div button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px 12px; border: 0; border-radius: 5px; background: none; text-align: left; } .menu div svg { flex: none; color: var(--soft); }
 .menu div button:hover { background: var(--wash); }
+/* The one you cannot simply click again stands apart: last, under a line, in red. */
+.menu div .fire { position: relative; margin-top: 13px; color: var(--danger); font-weight: 600; } .menu div .fire svg { color: inherit; } .menu div .fire:hover { background: var(--blush); }
+.menu div .fire::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; height: 1px; background: var(--line); }
 .log { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px 10px; display: flex; flex-direction: column; gap: 14px; }
 .log > :first-child { margin-top: auto; }
 .msg { max-width: 100%; overflow-wrap: anywhere; }
 .msg.you { align-self: flex-end; max-width: 86%; padding: 9px 13px; border-radius: 14px 14px 3px 14px; background: var(--jade); color: #fff; }
 .msg.you a { color: inherit; }
-.msg.trouble { padding: 10px 13px; border-radius: 6px; background: #fbe4dd; color: #6e2413; }
+.msg.trouble { padding: 10px 13px; border-radius: 6px; background: var(--blush); color: #6e2413; }
 .msg.pass { display: flex; gap: 9px; padding: 9px 11px; border-radius: 6px; background: var(--wash); }
 .msg.pass canvas, .slip canvas, .team summary canvas { width: 28px; height: 28px; border-radius: 4px; flex: none; }
 .msg.from { display: flex; gap: 10px; } .msg.from > canvas { width: 36px; height: 36px; border-radius: 4px; flex: none; } .msg.from > div { min-width: 0; } .msg.from > div > b { font: 600 18px/1.1 var(--sign); }
@@ -159,10 +162,10 @@ fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 9px; min-width:
 .newskill { display: grid; gap: 12px; padding: 15px; border-radius: 8px; background: var(--wash); justify-items: start; } .newskill .field { width: 100%; }
 .person { grid-template-columns: 220px minmax(0, 1fr); gap: 28px; align-items: start; } .person aside { position: sticky; top: 26px; display: grid; gap: 8px; } .person aside canvas { width: 220px; height: 310px; border-radius: 8px; background: #b7d3c4; } .flat .person aside canvas { display: none; }
 .fields { display: grid; gap: 20px; }
-.wrong { padding: 10px 13px; border-radius: 6px; background: #fbe4dd; color: #6e2413; }
+.wrong { padding: 10px 13px; border-radius: 6px; background: var(--blush); color: #6e2413; }
 
-.sheet .main.danger { background: #a5361d; } .sheet .main.danger:hover { background: #8d2d18; } .sheet .main.danger:disabled { background: var(--soft); }
-.sheet .row button.risky:not(.main) { background: none; color: #a5361d; box-shadow: inset 0 0 0 1.5px #a5361d; } .sheet .row button.risky:not(.main):hover { background: #fbe4dd; }
+.sheet .main.danger { background: var(--danger); } .sheet .main.danger:hover { background: #8d2d18; } .sheet .main.danger:disabled { background: var(--soft); }
+.sheet .row button.risky:not(.main) { background: none; color: var(--danger); box-shadow: inset 0 0 0 1.5px var(--danger); } .sheet .row button.risky:not(.main):hover { background: var(--blush); }
 .careful { padding: 12px 15px; border-radius: 6px; background: #f6e9bf; } .careful b { display: block; font: 600 18px/1.3 var(--sign); }
 .history { padding: 0; list-style: none; display: grid; gap: 12px; } .history li { position: relative; padding-left: 24px; } .history li::before { content: ""; position: absolute; left: 2px; top: 27px; width: 11px; height: 11px; border-radius: 50%; background: var(--pin, var(--soft)); } .history b { display: block; font-weight: 600; line-height: 1.3; } .history time { font-size: 14px; color: var(--soft); } .history p { line-height: 1.35; overflow-wrap: anywhere; }
 .history [data-kind=hired] { --pin: var(--jade); } .history [data-kind=fired], .history [data-kind=reset] { --pin: var(--coral); } .history [data-kind=notice], .history [data-kind=skill] { --pin: var(--custard); }

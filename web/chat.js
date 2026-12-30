@@ -85,8 +85,8 @@ export class Chat {
   #menu(p) {
     const { app } = this;
     const shut = () => { menu.open = false; };
-    const item = (text, fn) => el('button', { type: 'button', on: { click: () => { shut(); fn(); } } }, text);
-    const voice = 'speechSynthesis' in window && item(this.aloud ? 'Stop reading replies aloud' : 'Read replies aloud', () => {
+    const item = (sign, text, fn, kind) => el('button', { type: 'button', class: kind, on: { click: () => { shut(); fn(); } } }, icon(sign), text);
+    const voice = 'speechSynthesis' in window && item('voice', this.aloud ? 'Stop reading replies aloud' : 'Read replies aloud', () => {
       this.aloud = !this.aloud;
       localStorage.setItem('aloud', this.aloud ? 'yes' : 'no');
       if (this.aloud) this.#speak(p, `Hi, it's ${p.name}. I'll read my replies to you.`); else speechSynthesis.cancel();
@@ -95,11 +95,11 @@ export class Chat {
     const menu = el('details', { class: 'menu', on: { focusout: (e) => { if (!menu.contains(e.relatedTarget)) shut(); } } },
       el('summary', { class: 'round', 'aria-label': `More about ${p.name}` }, icon('more')),
       el('div', {},
-        item(`Change ${p.name}`, () => hireDialog(app, { edit: p })),
+        item('edit', `Change ${p.name}`, () => hireDialog(app, { edit: p })),
         voice,
-        item('Start a new chat', () => this.#ask(`Start a new chat with ${p.name}?`, `${p.name} forgets this conversation.${app.state.preview ? '' : ' A copy stays in the office folder, under .office/chats.'}`, 'Start a new chat', () => app.quiet('fresh', { who: p.id }))),
-        !app.state.preview && item('Save this chat as a file', () => this.#save(p)),
-        item(`Fire ${p.name}`, () => fireDialog(app, p))));
+        item('chat', 'Start a new chat', () => this.#ask(`Start a new chat with ${p.name}?`, `${p.name} forgets this conversation.${app.state.preview ? '' : ' A copy stays in the office folder, under .office/chats.'}`, 'Start a new chat', () => app.quiet('fresh', { who: p.id }))),
+        !app.state.preview && item('save', 'Save this chat as a file', () => this.#save(p)),
+        item('box', `Fire ${p.name}`, () => fireDialog(app, p), 'fire')));
     return menu;
   }
 
