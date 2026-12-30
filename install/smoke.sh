@@ -13,7 +13,10 @@ cd "$place"
 office=$!
 trap 'kill "$office" 2>/dev/null || true; cat log.txt' EXIT
 
-post() { curl -fsS -X POST -H 'X-Office: 1' -H 'Content-Type: application/json' -d "$2" "$at/api/$1"; }
+# The text goes in on standard input, because Windows changes letters such as "ë" on a command line.
+post() {
+  printf '%s' "$2" | curl -sS --fail-with-body -X POST -H 'X-Office: 1' -H 'Content-Type: application/json' --data-binary @- "$at/api/$1" || { echo " (while asking for: $1)"; exit 1; }
+}
 wait_for() {
   n=0
   until curl -fsS "$at/api/state" 2>/dev/null | grep -q "$1"; do
