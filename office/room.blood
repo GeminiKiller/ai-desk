@@ -314,9 +314,11 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     if !a.session.is_empty() { s.remember(job.who, brain, a.session) }
     let trouble = if stopped { "" } else { a.trouble }
     let text = a.text.trim().clone()
-    if !text.is_empty() { out.push((job.who.clone(), s.say(job.who, job.who, text, "say", at))) }
-    if !trouble.is_empty() { out.push((job.who.clone(), s.say(job.who, job.who, trouble, "trouble", at))) }
-    if stopped && text.is_empty() { out.push((job.who.clone(), s.say(job.who, job.who, "Stopped.", "trouble", at))) }
+    // An answer given at the meeting table goes in the chat with everyone, which has the question.
+    let chat = if job.kind is .Standup { "all" } else { job.who.clone() }
+    if !text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, text, "say", at))) }
+    if !trouble.is_empty() { out.push((chat.clone(), s.say(chat, job.who, trouble, "trouble", at))) }
+    if stopped && text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, "Stopped.", "trouble", at))) }
 
     if job.kind is .Ask && !stopped && trouble.is_empty() {
         let given = handoffs(text, job.who, s.team)
@@ -337,7 +339,6 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
         let still: Vec<u64> = []
         for id in s.standing { if id != job.id { still.push(id) } }
         s.standing = still
-        out.push(("all", s.say("all", job.who, if text.is_empty() { trouble } else { text }, if text.is_empty() { "trouble" } else { "say" }, at)))
         if s.standing.len() == 0 && s.meeting {
             s.meeting = false
             s.tell("\"kind\":\"meet\",\"on\":false")
@@ -386,7 +387,7 @@ pub fn State.view(s: State) -> str {
     for c in s.chats { chats.push("${js(c.who)}:${std.json.encode<Vec<Line>>(c.lines)}") }
     let brains: Vec<str> = []
     for c in s.team { brains.push("${js(c.id)}:${js(s.brain_for(c))}") }
-    let system = match std.path.host_flavor() { .Windows => "windows", _ => if std.path.host_flavor() is .Posix && s.dir.starts_with("/Users/") { "mac" } else { "linux" } }
+    let system = system_name()
     let nobody = Coworker.parse("nobody", "")
     "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting},\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
 }

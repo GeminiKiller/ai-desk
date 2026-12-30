@@ -263,11 +263,14 @@ pub fn sign_in_to_chatgpt(codex: str) needs { Room, std.sys.Clock, std.sys.Env, 
     io.abort()
 }
 
+/// `mac`, `windows` or `linux`, which decides the instructions on the page.
+pub fn system_name() -> str {
+    match std.os.target() { .MacOs => "mac", .Windows => "windows", _ => "linux" }
+}
+
 /// Opens a folder or a web address the way a double click would.
 pub fn open_for_user(what: str) needs { std.sys.Process, std.sys.Env } {
-    let cmd = if std.path.host_flavor() is .Windows { std.sys.command("explorer.exe") }
-        else if (std.sys.Env.var("HOME") ?? "").starts_with("/Users/") { std.sys.command("/usr/bin/open") }
-        else { std.sys.command("xdg-open") }
+    let cmd = std.sys.command(match system_name() { "windows" => "explorer.exe", "mac" => "/usr/bin/open", _ => "xdg-open" })
     cmd.args = [what.clone()]
     cmd.stdout = .Null
     cmd.stderr = .Null
