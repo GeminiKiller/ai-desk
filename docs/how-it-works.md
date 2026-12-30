@@ -1,0 +1,64 @@
+# How it works
+
+```mermaid
+flowchart LR
+  page["The page<br/>WebGL, plain JavaScript"] -- "calls" --> office
+  office["office/<br/>server in Blood"] -- "news feed" --> page
+  world["world/<br/>3D office in Blood, as WebAssembly"] --- page
+  office -- "one process per reply" --> claude["Claude Code"]
+  office --> codex["Codex app-server"]
+  office --> other["your own command"]
+```
+
+| Folder | What is in it |
+| --- | --- |
+| `world/` | The 3D office: shapes, light, people, walking, the cat. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
+| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, the rest is chat and forms. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `live` keeps the files, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
+| `.office/` | Made when you first start: settings, chats and which conversation belongs to whom. Delete it to start afresh. |
+
+The people, the furniture and the room are made of shapes described in code. There are no model files, no pictures and no assets from elsewhere, apart from the typeface.
+
+## Building
+
+You need Blood 0.0.26, Clang 16 or newer and, for the 3D part, `wasm-ld` (in the `lld` package on Ubuntu and Debian).
+
+```sh
+blood test
+blood build office.main -o deskmates --release
+blood build world --emit cdylib --target wasm32-unknown-unknown -o web/office.wasm
+```
+
+`install/smoke.sh ./deskmates` starts the program on a copy of the files and checks that people answer. `web/office.wasm` is kept in the repository so that the page works without that last build.
+
+A tag such as `v1.0.0` makes the [build](../.github/workflows/build.yml) publish the downloads that `install.sh` and `install.ps1` fetch.
+
+## A reply, step by step
+
+1. The page sends your message. The office files it and puts a job in the queue.
+2. One of four workers takes it. A person has one job at a time, and others carry on.
+3. The worker starts the AI in the shared folder, with a briefing: who they are, their skills, who else is there.
+4. Words appear as they arrive. The office passes them on over a news feed (server-sent events).
+5. If the reply ends with lines such as `@otto: check the prices`, those people get a job each, at most three. When the last one has answered, the first person gets all the answers and finishes the reply. The people who were asked cannot pass work on again, so a question can't go round for ever.
+
+## The AIs
+
+**Claude** runs as `claude -p` with streaming output ([Run Claude Code programmatically](https://code.claude.com/docs/en/headless)). Your own settings, hooks and connected servers are left out: `--restricted` also keeps the file tools in the shared folder ([CLI reference](https://code.claude.com/docs/en/cli-reference), `--restricted`). A conversation carries on with `--resume`. If `ANTHROPIC_API_KEY` is set, Claude Code may bill that key and not your plan ([Authentication](https://code.claude.com/docs/en/authentication)); the page says which one is in use.
+
+**ChatGPT** runs through `codex app-server`, the interface OpenAI describes for "a deep integration inside your own product" ([Codex app-server](https://learn.chatgpt.com/docs/app-server.md), first paragraph). What a person may reach is set as a permission profile ([Permissions](https://learn.chatgpt.com/docs/permissions.md)). OpenAI marks those as beta, and older versions ignore them, so the office waits for Codex to confirm the profile by name before it sends your message.
+
+**Another program** gets the briefing, the chat so far and the message on standard input. Whatever it prints is the answer.
+
+To add one more, write a function like `ask_command` in `office/brains.blood` that takes a job and returns an `Answer`, and give it a name in `State.brain_for` (`office/room.blood`), in `work` (`office/main.blood`) and on the page (`web/connect.js`).
+
+## Security
+
+- **Only this computer.** The server listens on 127.0.0.1 and nowhere else.
+- **Only its own page.** Any website you visit can try to reach a program on your computer. So each request has to name the office's own address, and each change has to carry a header that a foreign page can't send. Both are checked in `office/api.blood`.
+- **No secrets.** The office never reads, stores or passes on a password, key or token. Claude Code and Codex keep their own.
+- **Answers are treated as untrusted text.** The page never puts them in as HTML, and it loads nothing from the internet.
+- **Limits.** `talk`, `read` and `write` were checked by having a co-worker try to break out, on Linux: Claude Code refused files outside the shared folder, and Codex's sandbox did the same for its commands. That was one version of each. It is a good fence and not a guarantee, so keep secrets out of the shared folder.
+- **A known gap.** A file in the shared folder, or a web page a co-worker reads, can contain instructions meant for the AI. With `full` access, that could do real harm. That is why nobody in the box has it.
+
+Found a hole? Please report it privately, under Security on the repository page.

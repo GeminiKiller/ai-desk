@@ -254,6 +254,14 @@ pub fn Stage.meet(mut s: Stage, on: bool) {
     }
 }
 
+/// You are talking to this person, so they come back from wherever they were idling.
+pub fn Stage.attend(mut s: Stage, desk: u32) {
+    s.picked = std.num.min(desk, DESKS)
+    if desk >= DESKS { return }
+    let p = s.people[desk.to_u64()]
+    if p.here && p.doing == 0 && (p.errand is .Kopi | .Window | .Plant | .Visit) { s.send(desk, .Desk) }
+}
+
 priv fn Stage.send(mut s: Stage, desk: u32, errand: Errand) {
     if desk >= DESKS { return }
     let goal: Spot = match errand {
@@ -293,6 +301,8 @@ pub fn Stage.step(mut s: Stage, dt: f32, eye: Spot) {
         let gaze = s.gaze_for(s.people[at], eye)
         let next = s.people[at].step(dt, gaze, mut s.dice)
         if s.people[at].gone { s.people[at].here = false }
+        // Nobody walks off while you are talking to them.
+        if s.picked == i { continue }
         if next is .Some(errand) {
             let pick: Errand = match errand {
                 .Visit { .. } => match (s.neighbour(i)) { .Some(who) => Errand.Visit { who }, .None => Errand.Kopi }
@@ -608,6 +618,17 @@ test "work calls people back from the kopi counter" {
     run(mut s, 4)
     s.set_doing(3, DOING_THINK)
     assert s.people[3].errand is .Desk
+}
+
+test "the person you talk to stays at their desk" {
+    let s = Stage.new()
+    s.add(2, Look.plain(), false)
+    s.send(2, Errand.Kopi)
+    run(mut s, 3)
+    assert s.people[2].stance is .Walking
+    s.attend(2)
+    run(mut s, 20)
+    for _ in 0..240 { run(mut s, 1); assert s.people[2].stance is .Seated }
 }
 
 test "turns take the short way round" {

@@ -1,1 +1,101 @@
-# ai-desk
+# Deskmates
+
+A small 3D office for AI co-workers, on your own computer. You see them at their desks, click one, and talk. Need someone new? Give them a name, a job and a few skills, and they walk in through the door.
+
+![The office, seen from above, with seven co-workers at their desks](docs/pictures/office.jpg)
+
+## Get it
+
+**Mac** (Apple chip, macOS 15 or newer) **or Linux.** Open the Terminal app, paste this line and press Return:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/OWNER/deskmates/main/install.sh | sh
+```
+
+**Windows** (experimental). Open PowerShell, paste this line and press Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/OWNER/deskmates/main/install.ps1 | iex
+```
+
+The office opens in your browser. Nothing else to install, and no account to make. Run the same line again to update; your team and files stay as they are.
+
+You can look around straight away in practice mode, where everyone follows a script. For real answers, the office asks you one question the first time: which AI should the team think with?
+
+| Choose | You need |
+| --- | --- |
+| **Claude** | A paid Claude plan or a Claude Console account. The free plan does not include Claude Code, the program that does the work ([Claude Code setup](https://code.claude.com/docs/en/setup)). |
+| **ChatGPT** | A ChatGPT account, or an OpenAI API key ([Codex authentication](https://learn.chatgpt.com/docs/auth.md), first list). |
+| **Another program** | Any command that reads a question and prints an answer, such as `ollama run llama3.2` for an AI that works offline. |
+
+If a program is missing, the office shows the one line to copy. You sign in on Anthropic's or OpenAI's own page, so the office never sees your password.
+
+## What you can do
+
+- **Talk to one person.** Click them, or pick them from the list.
+- **Give the team a job.** Ask Marlo, the office manager. Marlo passes the parts to the right people and brings the results back.
+- **Ask everyone.** They gather round the table, and each gives a short answer.
+- **Share files.** Put them in the shared folder. You choose, for each person, whether they may read or change what is in it.
+- **Add co-workers.** Five are ready to start, or make your own, looks included. You can also write new skills.
+
+![Marlo at a desk, passing parts of a job to Dot and Iqbal](docs/pictures/talk.jpg)
+
+## The team
+
+| At their desks | Job | Good at |
+| --- | --- | --- |
+| Marlo | Office manager | Splitting up a job and bringing it back finished |
+| Bex | Builder | Code, web pages and formulas, in small steps |
+| Otto | Checker | Finding what could go wrong before it does |
+| Saga | Researcher | Finding things out, with the links |
+| Pim | Designer | Pages, slides, signs and colours |
+| Dot | Writer | Emails, posts and speeches, mostly by cutting |
+| Iqbal | Numbers person | Budgets, prices and "out of how many?" |
+
+Ready to start: **Wen** (customer care), **Rafa** (marketer), **Juno** (planner), **Tunde** (teacher) and **Mika** (small-print reader).
+
+Each co-worker is one text file, so you can send a friend yours. See [Making co-workers](docs/co-workers.md).
+
+![The whole team round the meeting table](docs/pictures/meeting.jpg)
+
+## Good to know first
+
+**Answers can be wrong.** They come from an AI. Check anything that matters.
+
+**It uses up your AI plan.** Every reply is a message on your own plan. A job for Marlo that involves two others takes four replies, and "Ask everyone" takes one for each person.
+
+**Your own computer, your own account.** What the companies' rules say today:
+
+- *Claude.* Anthropic does not let other developers offer Claude.ai login in their apps or route requests through a plan "on behalf of their users". It also says this does not stop you "signing in to the unmodified Claude Code binary with their own Claude subscription", which is how Deskmates works: it starts the Claude Code you installed. Plan limits "assume ordinary, individual usage". Source: [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), "Authentication and credential use" and "Acceptable use".
+- *ChatGPT.* Deskmates talks to the Codex you installed through its app-server. OpenAI says a "local or open-source application" that already uses this sign-in may continue, recommends the newer [Sign in with ChatGPT](https://developers.openai.com/siwc), and says it "has never been permitted for commercial or hosted services". Source: [Codex app-server](https://learn.chatgpt.com/docs/app-server.md), "Auth endpoints".
+
+So do not put Deskmates on a server for other people, or sell access to it, with either kind of plan. This is my reading of those pages and not legal advice, and the rules can change.
+
+**What your co-workers can reach.** Nobody starts with more than the shared folder.
+
+| Setting | Claude | ChatGPT |
+| --- | --- | --- |
+| Only talk | No file tools | An empty folder |
+| Read the shared folder | Reading, in that folder only | The same, enforced by Codex's sandbox |
+| Read and change files there | Changing too, in that folder only | The same |
+| Run programs | **Nearly anything you can do, without asking** | **The same** |
+
+If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
+
+**What has been tested.** Linux on ordinary PCs, with real Claude answers, and with the real Codex program against a stand-in model. A signed-in ChatGPT account, Mac and Windows have not been tried by hand yet. If you do, please [say how it went](https://github.com/OWNER/deskmates/issues).
+
+## For developers
+
+Deskmates is written in [Blood](https://github.com/anomalyco/blood): the server, and the 3D world, which runs in the browser as WebAssembly. There is no JavaScript framework and no build step for the page.
+
+```sh
+curl -fsSL https://blood-lang.org/install.sh | sh
+git clone https://github.com/OWNER/deskmates && cd deskmates
+blood test
+blood build office.main -o deskmates --release
+./deskmates
+```
+
+[How it works](docs/how-it-works.md) covers the parts, adding another AI, and the security model.
+
+Deskmates is an independent project, not made or endorsed by Anthropic or OpenAI. [MIT licence](LICENSE). Work by others is listed in [NOTICES.txt](NOTICES.txt).

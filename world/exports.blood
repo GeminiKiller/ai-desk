@@ -61,7 +61,7 @@ pub fn office_meet(h: u64, on: bool) {
 @export("office_focus")
 pub fn office_focus(h: u64, desk: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
-        o.stage.picked = std.num.min(desk, DESKS)
+        o.stage.attend(desk)
         if desk == HIT_TABLE { o.view.gather(); return () }
         if desk < DESKS && o.stage.people[desk.to_u64()].here {
             o.view.sit_with(o.stage.people[desk.to_u64()])

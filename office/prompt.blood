@@ -22,7 +22,7 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, boss: str)
     if others.len() > 0 {
         out = "${out}\n# Your teammates\n\n${std.text.join(others, "\n")}\n\n"
         out = "${out}To hand a teammate a piece of work, end your reply with a line that starts with their @id, like this:\n\n@${first_other(c, team)}: what you need, with everything they need to know\n\n"
-        out = "${out}They cannot see this chat, so put the facts in the line itself. Hand over only work that suits them better than you, to at most $MAX_HANDOFFS people. Their answers come back to you before you finish.\n"
+        out = "${out}They cannot see this chat, so put the facts in the line itself. Hand over only work that suits them better than you, to at most $MAX_HANDOFFS people. Their answers come back to you before you finish. When you mention a teammate, use their name or \"they\".\n"
     }
     let mine: Vec<str> = []
     for s in skills { if c.skills.contains(s.id) { mine.push("## ${s.name}\n\n${s.body}") } }

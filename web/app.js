@@ -244,8 +244,9 @@ function frame(now) {
 
 function label(now) {
   const a = world.anchors, w = innerWidth, h = innerHeight, left = narrow.matches ? -60 : 250;
-  // Long bubbles only fit while few people speak at once.
-  const crowd = app.open === 'all' || app.state.team.filter((p) => app.status(p.id).draft || (said.get(p.id)?.until ?? 0) > now).length > 3;
+  // Long bubbles only fit while few people speak at once, so of the finished ones only the newest shows.
+  const newest = [...said].filter(([, l]) => l.until > now).sort((a, b) => b[1].until - a[1].until)[0]?.[0];
+  const crowd = app.open === 'all' || app.state.team.filter((p) => app.status(p.id).draft).length > 2;
   for (const p of app.state.team) {
     const t = tags.get(p.id), i = p.desk * 4, st = app.status(p.id);
     const x = (a[i] * 0.5 + 0.5) * w, y = (0.5 - a[i + 1] * 0.5) * h, far = a[i + 2];
@@ -261,7 +262,7 @@ function label(now) {
       if (st.draft) text = crowd ? '…' : tail(st.draft);
       else if (st.doing === DOING.working) text = st.step || 'Working';
       else if (st.doing === DOING.thinking) text = '…';
-      else if (!crowd && done && done.until > now) text = headOf(done.text);
+      else if (!crowd && p.id === newest) text = headOf(done.text);
       else if (st.doing === DOING.ready) text = '!';
       else if (st.doing === DOING.stuck) text = '?';
     }

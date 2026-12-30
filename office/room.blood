@@ -346,8 +346,9 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     }
     let more = false
     for j in s.waiting { if j.who == job.who { more = true } }
-    // What was said at the table has been heard already.
-    let heard = stopped || job.kind is .Standup
+    // What was said at the table has been heard already, and an answer for a teammate reaches you
+    // through that teammate.
+    let heard = stopped || (job.kind is .Standup | .Handoff)
     s.set_doing(job.who, if more { THINKING } else if !trouble.is_empty() { STUCK } else if heard { IDLE } else { READY }, "")
     out
 }
