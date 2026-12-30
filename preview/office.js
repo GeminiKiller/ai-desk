@@ -4,9 +4,9 @@
 // team follows a script.
 (() => {
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
-  const PARTS = { chats: ['chats'], team: ['team', 'bench', 'skills'], settings: ['settings'] };
-  const WORDS = { chats: 'chats', team: 'team and skills', settings: 'settings and notice' };
-  const fresh = () => ({ chats: {}, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0 } });
+  const PARTS = { chats: ['chats'], team: ['team', 'bench', 'skills'], company: ['about', 'sops'], settings: ['settings'] };
+  const WORDS = { chats: 'chats', team: 'team and skills', company: 'handbook', settings: 'settings and notice' };
+  const fresh = () => ({ chats: {}, about: '', sops: [], settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0 } });
   const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
   const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5;
   const web = window.fetch.bind(window), feeds = new Set();
@@ -15,7 +15,7 @@
   const waiting = [], rounds = [], running = new Map();
 
   // What is kept in this browser between visits.
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, chats: s.chats, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, chats: s.chats, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
   const opened = (async () => {
@@ -132,11 +132,23 @@
       `You are ${p.name}, ${p.role} in a small office. ${p.persona}`,
       `# How this office works\n\nYou are talking with ${boss}, who sees you at your desk in a 3D office and reads your replies in a chat panel. Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. Stay in character without acting it out. No stage directions. If you are unsure, say so. Never say you did, read or tested something unless you did.`,
       `You cannot open or make files. Ask for the text if you need to see something, and put what you make in your reply.${p.web && search ? ' You can search the web.' : ''}`,
+      ...handbook(p, boss),
       s.settings.notice && `# On the notice board\n\n${boss} wrote this for the whole team. Keep to it.\n\n${s.settings.notice}`,
       lastNotes() && `# Notes from the last meeting\n\nThe team decided this. Keep to it, unless ${boss} says something else now.\n\n${lastNotes()}`,
       others.length ? `# Your teammates\n\n${others.map((q) => `- @${q.id}: ${q.name}, ${q.role}. ${q.about}`).join('\n')}\n\nTo hand a teammate a piece of work, end your reply with a line that starts with their @id, like this:\n\n@${others[0].id}: what you need, with everything they need to know\n\nThey cannot see this chat, so put the facts in the line itself. Hand over only work that suits them better than you, to at most ${LIMIT} people. Their answers come back to you before you finish. When you mention a teammate, use their name or "they".` : '',
-      mine.length ? `# Your skills\n\nUse the one that fits. Do not mention that you have a skill file.\n\n${mine.map((k) => `## ${k.name}\n\n${k.body}`).join('\n\n')}` : '',
+      mine.length ? `# Your skills\n\nUse the one that fits. Do not mention that you have a skill file.${s.sops.length ? ' Where a skill and an SOP differ, the SOP counts.' : ''}\n\n${mine.map((k) => `## ${k.name}\n\n${k.body}`).join('\n\n')}` : '',
     ].filter(Boolean).join('\n\n');
+  }
+
+  // What the company does and how, as in office/handbook.blood.
+  function handbook(p, boss) {
+    const who = (x) => s.team.filter((q) => x.who.includes(q.id));
+    const mine = s.sops.filter((x) => !who(x).length || who(x).includes(p)), theirs = s.sops.filter((x) => !mine.includes(x));
+    return [
+      s.about && `# The company\n\nYou all work for the same company. This is what ${boss} wrote about it, so build on it. If you need something about the company that is not written here, say that you do not know it and ask. Never fill it in yourself.\n\n${s.about}`,
+      mine.length && `# How this company does things\n\nThese are the company's standard operating procedures (SOPs). When one fits what you are asked, follow its steps in their order and leave none out. Say in a few words which one you followed. If you cannot do a step from here, say which step is left, and for whom. If ${boss} asks for something that goes against an SOP, say so in one sentence before anything else, and let ${boss} decide. Where an SOP says "the boss", it means ${boss}. If none fits, say so when it matters. Never make one up.\n\n${mine.map((x) => `## ${x.name}\n\n${x.about ? `When: ${x.about}\n\n` : ''}${x.body}`).join('\n\n')}`,
+      theirs.length && `# SOPs that others follow\n\nThis work belongs to the people named here. Do not do it yourself. Hand it to one of them, or say who to ask.\n\n${theirs.map((x) => `- ${x.name}${x.about ? ` (${x.about})` : ''}: ${who(x).map((q) => `@${q.id}`).join(', ')}`).join('\n')}`,
+    ];
   }
 
   async function practise(job, p, show, signal) {
@@ -157,9 +169,9 @@
     let fenced = false;
     for (const line of text.split('\n')) {
       if (/^\s*```/.test(line)) fenced = !fenced;
-      const m = !fenced && line.match(/^\s*(?:[-*]\s+)?\**@([^:*]+?)\**\s*:\**\s*(.+)$/), tag = m && m[1].trim().toLowerCase();
-      const to = m && s.team.find((p) => p.id !== from && (p.id === tag || p.name.toLowerCase() === tag));
-      if (to && out.length < LIMIT && !out.some((h) => h.to === to.id)) out.push({ to: to.id, ask: m[2].trim() });
+      const m = !fenced && line.match(/^\s*(?:[-*]\s+)?\**@([^:]+?)\s*:\**\s*(.+)$/);
+      const names = m ? m[1].replaceAll('*', '').split('@').map((t) => t.trim().toLowerCase().replace(/( and|[,&+/])$/, '').trim()) : [];
+      for (const p of s.team) if (p.id !== from && (names.includes(p.id) || names.includes(p.name.toLowerCase())) && out.length < LIMIT && !out.some((h) => h.to === p.id)) out.push({ to: p.id, ask: m[2].trim() });
     }
     return out;
   }
@@ -372,6 +384,8 @@
     return was;
   }
 
+  const BOOK = 40000, FULL = 'The handbook is full. Everyone reads all of it before each answer, so keep it short.';
+  const bookSize = (about, sops) => new TextEncoder().encode(about + sops.map((x) => x.name + x.about + x.body).join('')).length;
   const slug = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
   const changed = () => { keep(); tell({ kind: 'team' }); return ''; };
 
@@ -466,6 +480,32 @@
       if (s.skills.some((x) => x.id === id)) return 'There is already a skill with that name.';
       s.skills = [...s.skills, { ...k, id }];
       record('skill', '', `New skill: ${k.name}.`);
+      return changed();
+    },
+    about({ text }) {
+      const words = text.trim();
+      if (bookSize(words, s.sops) > BOOK) return FULL;
+      s.about = words;
+      record('handbook', '', words ? 'The handbook says what the company does.' : 'The handbook no longer says what the company does.');
+      return changed();
+    },
+    sop({ sop, replacing }) {
+      if (!sop.name.trim()) return 'Give it a name, such as: Give a refund.';
+      if (!sop.body.trim()) return 'Write down the steps.';
+      const id = replacing ? sop.id : slug(sop.name) || `sop-${Date.now() % 1e6}`, rest = s.sops.filter((x) => x.id !== id), known = rest.length < s.sops.length;
+      if (replacing && !known) return 'This SOP is not in the handbook any more.';
+      if (!replacing && known) return `There is already an SOP called ${sop.name.trim()}.`;
+      const next = [...rest, { ...sop, id, who: sop.who.filter(person) }];
+      if (bookSize(s.about, next) > BOOK) return FULL;
+      s.sops = next;
+      record('handbook', '', replacing ? `SOP changed: ${sop.name}.` : `New SOP: ${sop.name}.`);
+      return changed();
+    },
+    drop({ who }) {
+      const old = s.sops.find((x) => x.id === who);
+      if (!old) return 'This SOP is not in the handbook any more.';
+      s.sops = s.sops.filter((x) => x !== old);
+      record('handbook', '', `SOP taken out: ${old.name}.`);
       return changed();
     },
     settings(m) {

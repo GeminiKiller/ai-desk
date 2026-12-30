@@ -1,9 +1,10 @@
 // The chat panel: one conversation at a time, with a co-worker or in the meeting room.
-import { el, icon, prose, plain, copyReply } from './kit.js';
+import { el, icon, prose, plain, copyReply, handoff, withoutHandoffs } from './kit.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
 import { brainName } from './connect.js';
 import { fireDialog } from './board.js';
+import { sopDialog, sopIn } from './handbook.js';
 
 const REACH = {
   talk: 'can only talk, and sees none of your files',
@@ -40,6 +41,15 @@ export class Chat {
     document.body.classList.add('talking');
     this.app.moved();
     this.box.focus({ preventScroll: true });
+  }
+
+  // Opens the chat with someone, with a message ready to change and send.
+  offer(id, text) {
+    this.show(id);
+    this.box.value = text;
+    this.typed.set(id, text);
+    this.#grow();
+    this.box.focus();
   }
 
   close() {
@@ -237,7 +247,10 @@ export class Chat {
     if (l.kind === 'notes') return this.#notes(l, from, when);
     const room = app.open === 'all', body = el('div', {}, room ? prose(this.names(l.text)) : this.#reply(l.text));
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': `Copy what ${from?.name ?? l.who} said`, on: { click: () => copyReply(room ? this.names(l.text) : l.text, body, copy) } }, 'Copy');
-    if (!room) return el('div', { class: 'msg', title: when }, body, copy);
+    if (!room) {
+      const sop = sopIn(l.text);
+      return el('div', { class: 'msg', title: when }, body, copy, sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'));
+    }
     return el('div', { class: 'msg from', title: when }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, copy));
   }
 
@@ -251,13 +264,7 @@ export class Chat {
   // What a meeting ended with. Each job in it can be given out from here.
   #notes(l, from, when) {
     const { app } = this, text = this.names(l.text);
-    const give = (to, job) => el('button', { type: 'button', class: 'give', on: { click: () => {
-      this.show(to.id);
-      this.box.value = `From the meeting: ${job}`;
-      this.typed.set(to.id, this.box.value);
-      this.#grow();
-      this.box.focus();
-    } } }, `Ask ${to.name} to start`);
+    const give = (to, job) => el('button', { type: 'button', class: 'give', on: { click: () => this.offer(to.id, `From the meeting: ${job}`) } }, `Ask ${to.name} to start`);
     const body = el('div', {}, this.#reply(l.text, (to, job) => el('div', { class: 'slip' }, app.face(to, 56), el('div', {}, el('b', {}, to.name), prose(this.names(job)), give(to, this.names(job))))));
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': 'Copy the notes', on: { click: () => copyReply(text, body, copy) } }, 'Copy the notes');
     return el('div', { class: 'msg notes', title: when }, el('div', { class: 'by' }, from && app.face(from, 72), el('div', {}, el('b', {}, 'Notes from the meeting'), `Written by ${from?.name ?? l.who}`)), body, copy);
@@ -270,9 +277,9 @@ export class Chat {
     const flush = () => { if (part.join('').trim()) out.append(prose(this.app.open === 'all' ? this.names(part.join('\n')) : part.join('\n'))); part = []; };
     for (const line of text.split('\n')) {
       if (/^\s*```/.test(line)) fenced = !fenced;
-      const m = !fenced && line.match(/^\s*(?:[-*]\s+)?\**@([\w-]+)\**\s*:\**\s*(.+)$/);
-      const to = m && this.app.state.team.find((p) => p.id === m[1].toLowerCase() || p.name.toLowerCase() === m[1].toLowerCase());
-      if (to && to.id !== this.app.open) { flush(); out.append(slip(to, m[2])); }
+      const m = !fenced && handoff(line);
+      const to = m ? this.app.state.team.filter((p) => p.id !== this.app.open && (m.names.includes(p.id) || m.names.includes(p.name.toLowerCase()))) : [];
+      if (to.length) { flush(); out.append(...to.map((p) => slip(p, m.job))); }
       else part.push(line);
     }
     flush();
@@ -288,7 +295,7 @@ export class Chat {
     this.log.append(this.#entry(l));
     if (this.live) this.log.append(this.live);
     if (near || l.who === 'you') this.log.scrollTop = this.log.scrollHeight;
-    if (this.aloud && l.kind === 'say' && l.who === chat) this.#speak(this.person, plain(l.text.replace(/^\s*@[\w-]+:.*$/gm, '')));
+    if (this.aloud && l.kind === 'say' && l.who === chat) this.#speak(this.person, plain(withoutHandoffs(l.text)));
   }
 
   // Whose words are on their way in this chat. In a quick round there are too many to show.

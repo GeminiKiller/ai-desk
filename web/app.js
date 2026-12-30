@@ -1,11 +1,12 @@
 // The page: keeps a copy of the office's state, draws it, and turns clicks into calls.
 import { loadWorld, DESKS, HIT, DOING } from './world.js';
 import { Renderer } from './gl.js';
-import { el, icon, call } from './kit.js';
+import { el, icon, call, withoutHandoffs } from './kit.js';
 import { Chat } from './chat.js';
 import { hireDialog } from './hire.js';
 import { welcomeDialog, settingsDialog, brainName } from './connect.js';
 import { boardDialog } from './board.js';
+import { handbookDialog } from './handbook.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
@@ -44,7 +45,7 @@ async function start() {
     document.body.classList.add('flat');
     note(`${e.message} You can still talk to everyone from the list.`, true);
   }
-  chat = new Chat(app, $('chat'));
+  chat = app.chat = new Chat(app, $('chat'));
   await listen();
   if (renderer) { controls(); requestAnimationFrame(frame); }
   if (!app.state.settings.welcomed) welcomeDialog(app);
@@ -128,6 +129,7 @@ function take(s) {
     world?.doing(p.desk, app.status(p.id).doing);
   }
   for (const desk of seated.keys()) if (!here.has(desk)) { seated.delete(desk); world?.dismiss(desk); }
+  world?.binders((s.about ? 1 : 0) + s.sops.length);
   callIn();
   if (first && s.meeting) for (const l of s.chats.all ?? []) if (l.id > s.meeting.from) mark(l);
   document.querySelector('[data-do=folder]').hidden = !!s.preview;
@@ -300,7 +302,7 @@ function label(now) {
 const sign = el('div', { id: 'sign', hidden: true, on: { click: () => chat.show('all') } }, el('b'));
 $('tags').append(sign);
 
-const bare = (s) => chat.names(s.replace(/^\s*@[\w-]+:.*$/gm, '')).replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
+const bare = (s) => chat.names(withoutHandoffs(s)).replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
 const tail = (s) => { const t = bare(s.slice(-240)); return t.length > 64 ? `… ${t.slice(-64).replace(/^\S*\s/, '')}` : t || '…'; };
 const headOf = (s) => { const t = bare(s.slice(0, 400)); return t.length > 84 ? `${t.slice(0, 84).replace(/\s\S*$/, '')} …` : t; };
 
@@ -365,6 +367,7 @@ function press(hit) {
   else if (hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS) hire(hit - HIT.freeDesk);
   else if (hit === HIT.table) chat.show('all');
   else if (hit === HIT.board) boardDialog(app);
+  else if (hit === HIT.shelf) handbookDialog(app);
   else if (hit === HIT.cat) { world.pet(); note('Kopi, the office cat. No skills. Very good at naps.'); }
 }
 
@@ -376,7 +379,7 @@ function hover() {
   if (hit !== over) {
     over = hit;
     const p = app.state.team.find((q) => q.desk === hit);
-    const text = p ? `Talk to ${p.name}` : hit === HIT.table ? 'Meeting room' : hit === HIT.board ? 'Notice board' : hit === HIT.cat ? 'Kopi' : hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS ? 'Free desk: add a co-worker' : '';
+    const text = p ? `Talk to ${p.name}` : hit === HIT.table ? 'Meeting room' : hit === HIT.board ? 'Notice board' : hit === HIT.shelf ? 'Company handbook' : hit === HIT.cat ? 'Kopi' : hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS ? 'Free desk: add a co-worker' : '';
     hint.textContent = text;
     hint.hidden = !text;
     $('view').style.cursor = text ? 'pointer' : '';
@@ -441,6 +444,7 @@ $('bar').addEventListener('click', (e) => {
   const what = e.target.closest('button')?.dataset.do;
   if (what === 'meet') chat.show('all');
   if (what === 'hire') hire();
+  if (what === 'book') handbookDialog(app);
   if (what === 'board') boardDialog(app);
   if (what === 'settings') settings();
   if (what === 'folder') { app.quiet('folder'); note(`Opening ${app.state.folder}`); }

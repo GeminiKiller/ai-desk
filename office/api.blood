@@ -15,6 +15,8 @@ priv const R_FILE: u32 = 4
 @derive(std.Json) priv struct Who { who: str }
 @derive(std.Json) priv struct Fire { who: str, why: str = "" }
 @derive(std.Json) priv struct Reset { parts: Vec<str>, word: str }
+@derive(std.Json) priv struct About { text: str }
+@derive(std.Json) priv struct Write { sop: Sop, replacing: bool = false }
 @derive(std.Json) priv struct Hire { person: Coworker, replacing: bool = false }
 
 pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.SseHub, std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -91,6 +93,9 @@ priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Pr
         "undo" => Room.undo_reset(),
         "hire" => { let m = std.json.decode_bytes<Hire>(body) ?? return bad; Room.hire(m.person, m.replacing) }
         "teach" => { let m = std.json.decode_bytes<Skill>(body) ?? return bad; Room.teach(m) }
+        "about" => { let m = std.json.decode_bytes<About>(body) ?? return bad; Room.describe(m.text) }
+        "sop" => { let m = std.json.decode_bytes<Write>(body) ?? return bad; Room.write_sop(m.sop, m.replacing) }
+        "drop" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.drop_sop(m.who) }
         "settings" => { let m = std.json.decode_bytes<Settings>(body) ?? return bad; Room.settle_in(m) }
         "check" => { Room.look_again(); "" }
         "signin" => { Room.sign_in(); "" }

@@ -39,7 +39,9 @@ pub const PART_DOOR: u64 = 45
 pub const PART_DOOR_GLASS: u64 = 46
 /// A mark on the whiteboard, one metre square before it is scaled.
 pub const PART_MARK: u64 = 47
-pub const PART_COUNT: u64 = 48
+/// A binder of the company handbook, standing with its spine to the room.
+pub const PART_BINDER: u64 = 48
+pub const PART_COUNT: u64 = 49
 
 /// Where one part sits in the shared index buffer.
 @derive(Copy, Eq)
@@ -63,6 +65,7 @@ pub fn build_parts() -> Kit {
 }
 
 priv const WHITE: u32 = 0xffffff
+pub const BINDER_W: f32 = 0.082
 
 priv fn draw_part(mut m: Mesh, part: u64) {
     m.paint(WHITE, MAT_PAINT)
@@ -93,6 +96,7 @@ priv fn draw_part(mut m: Mesh, part: u64) {
         45 => door_steel(mut m)
         46 => door_glass(mut m)
         47 => m.brick(0.0, 0.0, 0.0, 1.0, 1.0, 0.01)
+        48 => binder(mut m)
         _ => keepsake(mut m, part - PART_KEEPSAKE)
     }
 }
@@ -324,6 +328,16 @@ priv fn fan(mut m: Mesh) {
         m.paint(0xdfe8e2, MAT_GLOSS)
         m.block(0.42, 0.0, 0.0, 0.64, 0.012, 0.13, 0.006)
     }
+}
+
+/// The colour of the whole binder comes from outside, so its label is only a lighter shade of it.
+priv fn binder(mut m: Mesh) {
+    m.paint(0xb9b9b9, MAT_PAINT)
+    m.block(0.0, 0.16, 0.0, 0.25, 0.32, BINDER_W, 0.006)
+    m.paint(WHITE, MAT_PAINT)
+    m.brick(0.126, 0.20, 0.0, 0.004, 0.13, BINDER_W * 0.66)
+    m.paint(0x3a3a3a, MAT_PAINT)
+    m.brick(0.127, 0.065, 0.0, 0.004, 0.030, 0.030)
 }
 
 /// An open cardboard box with a plant and a rolled poster sticking out.

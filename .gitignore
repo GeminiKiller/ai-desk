@@ -1,4 +1,5 @@
 /.office/
+/company/
 /dist/
 /bin/
 *.log

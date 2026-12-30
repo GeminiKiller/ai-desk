@@ -98,7 +98,7 @@ priv fn work() needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
         match (Room.next()) {
             .Some(.Reply { job, person, plan }) => {
                 let a = match plan.brain {
-                    "claude" => if plan.tools.claude.is_empty() { missing("Claude Code") } else { ask_claude(job, person, plan.tools, plan.folder, plan.briefing, plan.session) },
+                    "claude" => if plan.tools.claude.is_empty() { missing("Claude Code") } else { ask_claude(job, person, plan.tools, plan.folder, plan.briefing, plan.paper, plan.session) },
                     "chatgpt" => if plan.tools.codex.is_empty() { missing("Codex") } else { ask_codex(job, person, plan.tools, plan.folder, plan.briefing, plan.session) },
                     "command" => ask_command(job, plan.command, plan.folder, plan.briefing, plan.recent),
                     _ => practice(job, person, plan.team, plan.script),

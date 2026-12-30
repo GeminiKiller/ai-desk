@@ -129,6 +129,7 @@ pub const HIT_FREE_DESK: u32 = 100
 pub const HIT_CAT: u32 = 200
 pub const HIT_TABLE: u32 = 201
 pub const HIT_BOARD: u32 = 202
+pub const HIT_SHELF: u32 = 203
 
 priv fn hit_ball(from: math.Vec3, dir: math.Vec3, center: math.Vec3, r: f32) -> f32 {
     let to = math.Vec3.sub(center, from)
@@ -160,6 +161,13 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
         let y = v.eye.y + dir.y * t
         let z = v.eye.z + dir.z * t
         if t > 0.0 && t < best && std.f32.abs(y - BOARD_Y) < 0.56 && std.f32.abs(z - BOARD_Z) < 0.98 { best = t; hit = HIT_BOARD }
+    }
+    if dir.x < -0.001 {
+        // The fronts of the binders on the shelf below it.
+        let t = (0.35 - ROOM_X - v.eye.x) / dir.x
+        let y = v.eye.y + dir.y * t
+        let z = v.eye.z + dir.z * t
+        if t > 0.0 && t < best && y > SHELF_Y - 0.10 && y < SHELF_Y + 0.36 && std.f32.abs(z - BOARD_Z) < SHELF_W * 0.5 { best = t; hit = HIT_SHELF }
     }
     if dir.y < -0.001 {
         let t = (DESK_H - v.eye.y) / dir.y
@@ -256,6 +264,8 @@ test "the pointer finds the person it is over" {
     assert v.pick(s, r.x, r.y) == HIT_TABLE
     let b = v.project(v3(0.13 - ROOM_X, BOARD_Y, BOARD_Z))
     assert v.pick(s, b.x, b.y) == HIT_BOARD
+    let h = v.project(v3(0.35 - ROOM_X, SHELF_Y + 0.12, BOARD_Z))
+    assert v.pick(s, h.x, h.y) == HIT_SHELF
 }
 
 test "the sun is always above the horizon and behind the breeze blocks" {

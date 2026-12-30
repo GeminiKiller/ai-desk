@@ -76,4 +76,38 @@ description: When a recipe has to work the first time.
 3. Look for a step that needs something already hot, cold or rested, and say so at the top.
 ```
 
+A skill is something a person is good at. How *your company* wants a job done is an SOP, and belongs in the handbook below. Where the two differ, the SOP counts.
+
 The layout is the one Claude Code uses for its own skills ([Skills](https://code.claude.com/docs/en/skills)), with `title` added for the page. **Warning:** a co-worker or skill from someone else is a set of instructions for your AI. Read it before you use it.
+
+## The company handbook
+
+The page writes it for you, behind the "Handbook" button. The files are plain text as well. What the company does is in `company/about.md`. Each SOP is a file such as `company/sops/give-a-refund.md`:
+
+```markdown
+---
+name: "Give a refund"
+when: "Someone asks for their money back."
+for: [dot, marlo]
+---
+
+1. Ask for the order number and the date.
+2. Up to 30 days after they bought it: say yes, without asking why.
+3. After 30 days: ask the boss first.
+4. Say when the money arrives.
+```
+
+| Line | What it does |
+| --- | --- |
+| `name` | What it is called |
+| `when` | When the team follows it, in one sentence |
+| `for` | The file names of the people who follow it, without `.md`. Leave it empty for everyone. |
+
+People get their own SOPs in full. Of the others they get the name, the occasion and who does it, so they can pass the work on. If everyone in `for` has left, the whole team follows it, so that it is not forgotten. Use small letters, digits and hyphens in the file name, and start the office again after you change a file by hand.
+
+### What makes a good SOP
+
+- **One job each.** "Give a refund", not "Customer service".
+- **Numbers and names.** "Up to 30 days" and "ask the boss first" can be followed. "Be reasonable" cannot.
+- **Say what to do when it goes wrong.** That is the part people ask about.
+- **Keep it short.** The whole handbook goes along with every answer. It holds 40,000 bytes, about one byte for each letter in English (`MAX_HANDBOOK` in `office/handbook.blood`). Put long documents in the shared folder, and say in the handbook what they are called.

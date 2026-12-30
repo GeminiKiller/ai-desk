@@ -64,6 +64,12 @@ pub fn office_mark(h: u64, desk: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.mark(desk) }
 }
 
+/// How many binders stand on the shelf.
+@export("office_binders")
+pub fn office_binders(h: u64, n: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.binders = n }
+}
+
 /// Pulls the camera up to a desk or the meeting table, or back out when `desk` is neither.
 @export("office_focus")
 pub fn office_focus(h: u64, desk: u32) {

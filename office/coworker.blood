@@ -161,7 +161,7 @@ priv fn questions(f: Front) -> Vec<str> {
 }
 
 /// `code-reviewer` as `Code Reviewer`.
-priv fn title_case(id: str) -> str {
+pub fn title_case(id: str) -> str {
     let out: Vec<str> = []
     for w in id.split("-") {
         if w.is_empty() { continue }

@@ -123,6 +123,8 @@ pub struct Stage {
     pub heard: u32,
     /// The marks on the whiteboard: one for each time someone spoke, in their colour.
     pub marks: Vec<u32>,
+    /// The binders on the shelf: one for each part of the company handbook.
+    pub binders: u32,
     /// How far the meeting room's door is open, 0 to 1.
     pub door: f32,
     /// How far the wall nearest the camera is up, 0 to 1. It sinks while you sit at the table.
@@ -143,6 +145,7 @@ pub fn Stage.new() -> Stage {
         meeting: false,
         heard: DESKS,
         marks: [],
+        binders: 0,
         door: 1.0,
         front: 1.0,
         picked: DESKS,

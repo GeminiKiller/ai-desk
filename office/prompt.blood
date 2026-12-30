@@ -8,8 +8,9 @@ pub const MAX_HANDOFFS: u64 = 3
 @derive(std.Eq, std.Show)
 pub struct Handoff { pub to: str, pub ask: str }
 
-/// The system prompt for `c`: who they are, how the office works, who else is there, their skills.
-pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, boss: str, notice: str, notes: str) -> str {
+/// The system prompt for `c`: who they are, how the office works, the company handbook, who else is
+/// there, their skills.
+pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str) -> str {
     let person = if boss.is_empty() { "the person who runs the office" } else { boss }
     let out = "You are ${c.name}, ${c.role} in a small office. ${c.persona}\n\n# How this office works\n\n"
     out = "${out}You are talking with $person, who sees you at your desk in a 3D office and reads your replies in a chat panel. "
@@ -17,6 +18,7 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, boss: str,
     out = "${out}Stay in character without acting it out. No stage directions. "
     out = "${out}If you are unsure, say so. Never say you did, read or tested something unless you did.\n\n"
     out = "${out}${reach(c)}\n"
+    out = "$out${handbook_text(c, team, about, sops, person)}"
     if !notice.trim().is_empty() { out = "${out}\n# On the notice board\n\n$person wrote this for the whole team. Keep to it.\n\n${notice.trim()}\n" }
     if !notes.is_empty() { out = "${out}\n# Notes from the last meeting\n\nThe team decided this. Keep to it, unless $person says something else now.\n\n$notes\n" }
     let others: Vec<str> = []
@@ -28,7 +30,7 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, boss: str,
     }
     let mine: Vec<str> = []
     for s in skills { if c.skills.contains(s.id) { mine.push("## ${s.name}\n\n${s.body}") } }
-    if mine.len() > 0 { out = "${out}\n# Your skills\n\nUse the one that fits. Do not mention that you have a skill file.\n\n${std.text.join(mine, "\n\n")}\n" }
+    if mine.len() > 0 { out = "${out}\n# Your skills\n\nUse the one that fits. Do not mention that you have a skill file.${if sops.len() > 0 { " Where a skill and an SOP differ, the SOP counts." } else { "" }}\n\n${std.text.join(mine, "\n\n")}\n" }
     out
 }
 
@@ -61,19 +63,29 @@ pub fn handoffs(reply: str, from: str, team: Vec<Coworker>) -> Vec<Handoff> {
         for lead in ["- ", "* ", "**"] { if line.starts_with(lead) { line = line[lead.len()..line.len()].clone() } }
         if !line.starts_with("@") { continue }
         let colon = line.find(":") ?? continue
-        let tag = line[1..colon].clone()
-        let bare = tag.replace("*", "")
-        let who = std.text.ascii_lower_str(bare.trim().clone())
+        let names = called(line[1..colon])
         let ask = line[colon + 1..line.len()].trim().clone()
         if ask.starts_with("**") { ask = ask[2..ask.len()].trim().clone() }
         if ask.is_empty() { continue }
         for t in team {
             if t.desk >= DESKS || t.id == from { continue }
-            if t.id != who && std.text.ascii_lower_str(t.name) != who { continue }
+            if !names.contains(t.id) && !names.contains(std.text.ascii_lower_str(t.name)) { continue }
             let again = false
             for h in out { if h.to == t.id { again = true } }
             if !again && out.len() < MAX_HANDOFFS { out.push(Handoff { to: t.id.clone(), ask: ask.clone() }) }
         }
+    }
+    out
+}
+
+/// The names in `dot`, `dot, @marlo` or `**dot** and @marlo`, in small letters.
+priv fn called(tag: str) -> Vec<str> {
+    let bare = tag.replace("*", "")
+    let out: Vec<str> = []
+    for part in bare.split("@") {
+        let one = std.text.ascii_lower_str(part.trim().clone())
+        for end in [" and", ",", "&", "+", "/"] { if one.ends_with(end) { one = one[0..one.len() - end.len()].trim().clone() } }
+        if !one.is_empty() { out.push(one) }
     }
     out
 }
@@ -137,15 +149,18 @@ test "handoff lines are found, and ordinary text is left alone" {
     let got = handoffs("Sure.\n\n@otto: check the login page\n- **@Otto**: again\n@bex: me\n@nobody: hi\n@ghost: boo\nemail me@otto: no\n```\n@otto: in code\n```", "bex", team)
     assert got == [Handoff { to: "otto", ask: "check the login page" }]
     assert handoffs("**@Otto:** look here", "bex", team).len() == 1
+    let both = handoffs("@bex, @otto: look\n@otto and @bex: again", "marlo", team)
+    assert both == [Handoff { to: "bex", ask: "look" }, Handoff { to: "otto", ask: "look" }]
+    assert handoffs("@otto **@bex**: look", "bex", team).len() == 1
 }
 
 test "the briefing holds the persona, the team and only their own skills" {
     let skills: Vec<Skill> = [Skill.parse("debugging", "---\ntitle: Debugging\n---\nFind the cause."), Skill.parse("other", "Never shown.")]
-    let text = briefing(crew()[0], crew(), skills, "Sam", "We open on Monday.", "Paint it blue.")
-    assert text.contains("You like small changes.")
+    let text = briefing(crew()[0], crew(), skills, "We sell paint.", [], "Sam", "We open on Monday.", "Paint it blue.")
+    assert text.contains("You like small changes.") && text.contains("We sell paint.")
     assert text.contains("@otto: Otto, Tester")
     assert text.contains("Find the cause.") && !text.contains("Never shown.")
     assert text.contains("Sam") && !text.contains("@ghost")
     assert text.contains("We open on Monday.") && text.contains("Paint it blue.")
-    assert !briefing(crew()[0], crew(), skills, "Sam", " ", "").contains("notice board")
+    assert !briefing(crew()[0], crew(), skills, "", [], "Sam", " ", "").contains("notice board")
 }

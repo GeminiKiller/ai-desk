@@ -45,6 +45,9 @@ pub const CLOCK_Z: f32 = 2.6
 /// The middle of the pinboard on the left wall.
 pub const BOARD_Y: f32 = 1.75
 pub const BOARD_Z: f32 = -0.9
+/// The top of the shelf under it, where the company handbook stands.
+pub const SHELF_Y: f32 = 0.80
+pub const SHELF_W: f32 = 1.90
 
 priv fn room(mut m: Mesh) {
     floor(mut m)
@@ -188,6 +191,15 @@ priv fn left_wall(mut m: Mesh) {
         m.brick(x + 0.132, ny, nz, 0.006, 0.26 + (i % 3).to_f32() * 0.05, 0.22)
         m.paint(CORAL, MAT_GLOSS)
         m.ball(x + 0.142, ny + 0.115, nz, 0.012, 0.012, 0.012, 8)
+    }
+
+    // The shelf for the company handbook. Its binders are parts of their own.
+    m.paint(TEAK, MAT_WOOD)
+    m.block(x + 0.23, SHELF_Y - 0.02, BOARD_Z, 0.30, 0.04, SHELF_W, 0.010)
+    m.paint(JADE_DARK, MAT_GLOSS)
+    for side in [-0.78f32, 0.78] {
+        m.block(x + 0.19, SHELF_Y - 0.10, BOARD_Z + side, 0.20, 0.12, 0.03, 0.006)
+        m.block(x + 0.23, SHELF_Y + 0.10, BOARD_Z + side * 1.196, 0.26, 0.20, 0.02, 0.006)
     }
 
     // Steel filing cabinets.

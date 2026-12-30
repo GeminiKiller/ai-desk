@@ -1,0 +1,115 @@
+/// The company handbook: what the company does, and its standard operating procedures (SOPs).
+///
+/// Everyone reads it before each answer. `company/about.md` is plain text, and each SOP is a file
+/// of its own in `company/sops`.
+namespace office
+
+@derive(std.Json)
+pub struct Sop {
+    pub id: str,
+    pub name: str,
+    /// When the team follows it, in one sentence.
+    pub about: str,
+    /// The ids of the people who follow it, or nobody for the whole team.
+    pub who: Vec<str>,
+    /// The steps.
+    pub body: str,
+}
+
+/// How much fits in the handbook, in bytes. All of it goes along with every answer.
+pub const MAX_HANDBOOK: u64 = 40_000
+
+pub fn Sop.parse(id: str, text: str) -> Sop {
+    let f = Front.parse(text)
+    let name = f.get("name")
+    Sop { id: id.clone(), name: if name.is_empty() { title_case(id) } else { name }, about: f.get("when"), who: f.list("for"), body: f.body.clone() }
+}
+
+pub fn Sop.to_file(s: Sop) -> str {
+    "---\nname: ${quoted(s.name)}\nwhen: ${quoted(s.about)}\nfor: [${std.text.join(s.who, ", ")}]\n---\n\n${s.body.trim()}\n"
+}
+
+/// Reads every `*.md` in `dir` as an SOP, in name order.
+pub fn load_sops(dir: str) -> Vec<Sop> needs { std.sys.Fs } {
+    let ids: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let id = e.name.strip_suffix(".md") ?? continue
+        if slug(id) == id { ids.push(id.clone()) }
+    }
+    ids.sort()
+    let out: Vec<Sop> = []
+    for id in ids {
+        let text = std.sys.Fs.read_text(std.path.join(dir, "$id.md")) ?? continue
+        out.push(Sop.parse(id, text))
+    }
+    out
+}
+
+/// How much of the handbook is used once `sop` is in it.
+pub fn handbook_size(about: str, sops: Vec<Sop>) -> u64 {
+    let n = about.len()
+    for s in sops { n += s.name.len() + s.about.len() + s.body.len() }
+    n
+}
+
+/// The people who follow it and still work here. Nobody means everyone: an SOP whose people have
+/// all left must not be forgotten.
+priv fn followers(s: Sop, team: Vec<Coworker>) -> Vec<Coworker> {
+    let out: Vec<Coworker> = []
+    for t in team { if t.desk < DESKS && s.who.contains(t.id) { out.push(t.clone()) } }
+    out
+}
+
+/// The part of the briefing that comes from the handbook.
+pub fn handbook_text(c: Coworker, team: Vec<Coworker>, about: str, sops: Vec<Sop>, person: str) -> str {
+    let out = ""
+    if !about.trim().is_empty() {
+        out = "\n# The company\n\nYou all work for the same company. This is what $person wrote about it, so build on it. If you need something about the company that is not written here, say that you do not know it and ask. Never fill it in yourself.\n\n${about.trim()}\n"
+    }
+    let mine: Vec<str> = []
+    let theirs: Vec<str> = []
+    for s in sops {
+        let who = followers(s, team)
+        let names: Vec<str> = []
+        let here = who.len() == 0
+        for w in who { if w.id == c.id { here = true }; names.push("@${w.id}") }
+        let at = if s.about.is_empty() { "" } else { "When: ${s.about}\n\n" }
+        if here { mine.push("## ${s.name}\n\n$at${s.body}") }
+        else { theirs.push("- ${s.name}${if s.about.is_empty() { "" } else { " (${s.about})" }}: ${std.text.join(names, ", ")}") }
+    }
+    if mine.len() > 0 {
+        out = "${out}\n# How this company does things\n\nThese are the company's standard operating procedures (SOPs). When one fits what you are asked, follow its steps in their order and leave none out. Say in a few words which one you followed. "
+        out = "${out}If you cannot do a step from here, say which step is left, and for whom. If $person asks for something that goes against an SOP, say so in one sentence before anything else, and let $person decide. Where an SOP says \"the boss\", it means $person. "
+        out = "${out}If none fits, say so when it matters. Never make one up.\n\n${std.text.join(mine, "\n\n")}\n"
+    }
+    if theirs.len() > 0 {
+        out = "${out}\n# SOPs that others follow\n\nThis work belongs to the people named here. Do not do it yourself. Hand it to one of them, or say who to ask.\n\n${std.text.join(theirs, "\n")}\n"
+    }
+    out
+}
+
+priv fn pair() -> Vec<Coworker> { [Coworker.parse("ann", "---\nname: Ann\nrole: Seller\ndesk: 1\n---\n"), Coworker.parse("bob", "---\nname: Bob\nrole: Buyer\ndesk: 2\n---\n")] }
+
+test "an SOP survives a trip through its file" {
+    let s = Sop { id: "give-a-refund", name: "Give a \"refund\"", about: "A customer wants: money back", who: ["ann", "bob"], body: "1. Say sorry.\n---\n2. Pay." }
+    let t = Sop.parse("give-a-refund", s.to_file())
+    assert t.name == s.name && t.about == s.about && t.who == s.who && t.body == s.body
+    let plain = Sop.parse("open-the-shop", "1. Unlock.")
+    assert plain.name == "Open The Shop" && plain.who.len() == 0 && plain.body == "1. Unlock."
+}
+
+test "people get their own SOPs in full, and know who does the rest" {
+    let team = pair()
+    let sops: Vec<Sop> = [
+        Sop { id: "a", name: "Refund", about: "Money back", who: ["ann"], body: "1. Say sorry." },
+        Sop { id: "b", name: "Greet", about: "", who: [], body: "1. Say hello." },
+        Sop { id: "c", name: "Count", about: "", who: ["left"], body: "1. Count it." },
+    ]
+    let ann = handbook_text(team[0], team, "We sell bread.", sops, "Kim")
+    assert ann.contains("We sell bread.") && ann.contains("Say sorry.") && ann.contains("Say hello.") && ann.contains("Count it.")
+    assert !ann.contains("that others follow")
+    let bob = handbook_text(team[1], team, "", sops, "Kim")
+    assert !bob.contains("Say sorry.") && bob.contains("- Refund (Money back): @ann") && bob.contains("Count it.")
+    assert !bob.contains("# The company\n")
+    assert handbook_text(team[0], team, " ", [], "Kim") == ""
+}

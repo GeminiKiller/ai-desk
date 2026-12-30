@@ -7,7 +7,7 @@ const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', time
 
 export function boardDialog(app) {
   const s = app.state;
-  const text = el('textarea', { rows: 5, maxLength: 8000, value: s.settings.notice ?? '', placeholder: 'We open the bakery on 1 March. Keep every text short and friendly. Prices are in ringgit.' });
+  const text = el('textarea', { rows: 5, maxLength: 8000, value: s.settings.notice ?? '', placeholder: 'We open the bakery on 1 March. Until then, that comes first.' });
   const wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
   app.dialog((shut) => el('form', { class: 'sheet', on: { submit: async (e) => {
     e.preventDefault();
@@ -18,7 +18,7 @@ export function boardDialog(app) {
   } } },
     el('h2', {}, 'Notice board'),
     el('label', { class: 'field' }, el('span', {}, 'For the whole team'), text,
-      el('small', {}, 'Everyone reads this before each answer. Good for what you are working on, house rules, and facts they keep asking for.')),
+      el('small', {}, 'Everyone reads this before each answer. Good for what matters this week. What is always true goes in the handbook.')),
     wrong,
     el('div', { class: 'row end' }, el('button', { type: 'submit', class: 'main' }, 'Pin it up')),
     el('h3', {}, 'Office log'),
@@ -68,6 +68,7 @@ export function resetDialog(app) {
     el('fieldset', { class: 'picks' }, el('legend', {}, 'What goes back to how it was on the first day?'),
       part('chats', 'Chats', `Everyone forgets what was said. There ${said === 1 ? 'is 1 message' : `are ${said} messages`} now.`),
       part('team', 'Team and skills', 'The first team comes back. People and skills you added, changed or fired go back too.'),
+      part('company', 'Company handbook', 'What the company does, and every SOP you wrote.'),
       part('settings', 'Settings and notice board', 'Your name, the choice of AI, the limit and the notice.')),
     el('p', { class: 'careful' }, el('b', {}, 'Before you do this'), ` Anyone who is answering now is stopped. A copy is kept, so you can undo the reset on the notice board, until you reset again. ${s.preview ? 'The office log is' : 'Your shared folder and the office log are'} never touched.`),
     el('label', { class: 'field' }, el('span', {}, 'Type the word reset to go on'), word),

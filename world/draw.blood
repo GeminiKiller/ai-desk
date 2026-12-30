@@ -57,6 +57,7 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
     }
     s.clock(hour)
     s.meeting_room(stage)
+    s.shelf(stage.binders)
     for i in 0..DESK_COUNT { s.workplace(stage, stage.people[i]) }
     for p in stage.people { if p.here { s.person(p) } }
     s.cat(stage.cat, stage.time)
@@ -119,6 +120,22 @@ priv fn Sheet.meeting_room(mut s: Sheet, stage: Stage) {
         s.add(PART_BALL, mul(move_to(v3(x, y, GLASS_BACK + 0.130)), grow(0.032, 0.032, 0.012)), stage.marks[if n > 27 { n - 27 + i } else { i }], 0.0)
         s.add(PART_MARK, mul(move_to(v3(x + 0.075 + long * 0.5, y + 0.014, GLASS_BACK + 0.128)), grow(long, 0.020, 0.5)), 0x35504a, 0.0)
         s.add(PART_MARK, mul(move_to(v3(x + 0.075 + long * 0.32, y - 0.022, GLASS_BACK + 0.128)), grow(long * 0.64, 0.014, 0.5)), 0x7f958f, 0.0)
+    }
+}
+
+/// The company handbook on its shelf. The last binder leans on the others while there is room.
+priv fn Sheet.shelf(mut s: Sheet, binders: u32) {
+    let cloth: [u32; 6] = [0xf2c94c, 0x3a9a83, 0xe8674e, 0x3f6d99, 0xf4b3a8, 0xa9d3e0]
+    let most = ((SHELF_W - 0.10) / (BINDER_W + 0.008)).to_u32()
+    let n = std.num.min(binders, most)
+    for i in 0..n {
+        let z = BOARD_Z + SHELF_W * 0.5 - 0.09 - i.to_f32() * (BINDER_W + 0.008)
+        let place = move_to(v3(0.225 - ROOM_X, SHELF_Y, z))
+        if i > 0 && i + 1 == n && n + 1 < most {
+            // Turned about its lower edge, so that it rests on its neighbour.
+            place = mul(move_to(v3(0.225 - ROOM_X, SHELF_Y, z - 0.052)), math.Mat4.from_rotation_x(0.17))
+        }
+        s.add(PART_BINDER, place, cloth[(i % 6).to_u64()], 0.0)
     }
 }
 

@@ -35,10 +35,11 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Talk to one person.** Click them, or pick them from the list.
 - **Give the team a job.** Ask Marlo, the office manager. Marlo passes the parts to the right people and brings the results back.
 - **Call a meeting.** Pick who comes in and say what it is about. They walk into the meeting room, sit down and talk it through: they react to each other, and whoever is asked something goes next. You can speak up while they talk. At the end one of them writes down what was decided and who does what, and the whole team remembers it. For something small, choose "One answer each".
+- **Tell them how your company works.** The handbook says what the company does and holds your SOPs (standard operating procedures: one job, step by step). The team reads it before each answer, follows the steps, and tells you when a request goes against them. An SOP can be for everyone or for the people you pick. Paste it, bring in a Word file, or let Marlo ask you questions and write it. On the wall, every SOP is a binder on the shelf.
 - **Share files.** Put them in the shared folder. You choose, for each person, whether they may read or change what is in it.
 - **Add co-workers.** Five are ready to start, or make your own, looks included. You can also write new skills.
 - **Fire them, too.** Open the "..." menu in someone's chat. They pack a box and walk out, the office log keeps the date and your reason, and you can hire them back.
-- **Pin up a notice.** Everyone reads the notice board before each answer, so you explain your project once. The office log hangs there as well.
+- **Pin up a notice.** Everyone reads the notice board before each answer, so it is the place for what matters this week. The office log hangs there as well.
 - **Keep what is useful.** Copy a reply, or save a whole chat as a file.
 - **Start over, carefully.** Settings has "Reset the office". You choose what goes back to the first day, you have to type the word *reset*, and you can undo it. It never touches your shared folder.
 
@@ -60,11 +61,17 @@ Ready to start: **Wen** (customer care), **Rafa** (marketer), **Juno** (planner)
 
 Each co-worker is one text file, so you can send a friend yours. See [Making co-workers](docs/co-workers.md).
 
+![The company handbook, with what the company does and a list of SOPs](docs/pictures/handbook.jpg)
+
 ![The whole team in the meeting room, with the discussion in the panel beside it](docs/pictures/meeting.jpg)
 
 ## Good to know first
 
 **Answers can be wrong.** They come from an AI. Check anything that matters. The people in a meeting usually think with the same AI, so when seven of them agree, that is not seven opinions.
+
+**An SOP is an instruction, not a lock.** An AI can skip a step or read it wrong. Each SOP has a "Test" button that asks someone to walk you through it: use it, and keep a person on anything about money, safety or the law.
+
+**The handbook leaves your computer.** It goes along with every answer to the AI you chose, like your messages do. Keep passwords and private details of customers or staff out of it.
 
 **It uses up your AI plan.** Every reply is a message on your own plan. A job for Marlo that involves two others takes four replies. A meeting of seven people who each speak twice takes up to 15: 7 x 2, and one for the notes. The meeting room shows the number before you start. You can set the most answers in 24 hours under Settings.
 

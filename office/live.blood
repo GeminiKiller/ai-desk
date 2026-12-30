@@ -27,6 +27,10 @@ pub shareable service Room {
     fn reset(parts: Vec<str>, word: str) -> str;
     fn undo_reset() -> str;
     fn teach(skill: Skill) -> str;
+    /// Writes down what the company does.
+    fn describe(text: str) -> str;
+    fn write_sop(sop: Sop, replacing: bool) -> str;
+    fn drop_sop(id: str) -> str;
     fn settle_in(settings: Settings) -> str;
     fn look_again();
     fn sign_in();
@@ -193,6 +197,77 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         ""
     }
 
+    fn describe(text: str) -> str {
+        let words = text.trim().clone()
+        let too_long = state.with { mut s => handbook_size(words, s.sops) > MAX_HANDBOOK }
+        if too_long { return over_handbook() }
+        let path = std.path.join(dir, "company/about.md")
+        if !save(path, if words.is_empty() { "" } else { "$words\n" }) { return "Could not save $path." }
+        let at = now_ms()
+        file_entry(dir, state.with { mut s =>
+            s.about = words.clone()
+            s.tell("\"kind\":\"team\"")
+            s.record("handbook", "", if words.is_empty() { "The handbook no longer says what the company does." } else { "The handbook says what the company does." }, "", at)
+        })
+        publish(state)
+        ""
+    }
+
+    fn write_sop(sop: Sop, replacing: bool) -> str {
+        if sop.name.trim().is_empty() { return "Give it a name, such as: Give a refund." }
+        if sop.body.trim().is_empty() { return "Write down the steps." }
+        let id = if replacing { slug(sop.id) } else { slug(sop.name) }
+        if id.is_empty() { id = "sop-${now_ms() % 1_000_000}" }
+        let k = sop.clone()
+        k.who.clear()
+        let wrong = state.with { mut s =>
+            for w in sop.who { if s.person(w) is .Some(_) { k.who.push(w.clone()) } }
+            let rest: Vec<Sop> = []
+            let known = false
+            for x in s.sops { if x.id == id { known = true } else { rest.push(x.clone()) } }
+            if replacing && !known { return "This SOP is not in the handbook any more." }
+            if !replacing && known { return "There is already an SOP called ${sop.name.trim()}." }
+            rest.push(k.clone())
+            if handbook_size(s.about, rest) > MAX_HANDBOOK { over_handbook() } else { "" }
+        }
+        if !wrong.is_empty() { return wrong }
+        // Going through the file format means that the office holds exactly what the file will say.
+        k = Sop.parse(id, k.to_file())
+        let path = std.path.join(dir, "company/sops/$id.md")
+        if !save(path, k.to_file()) { return "Could not save $path." }
+        let at = now_ms()
+        file_entry(dir, state.with { mut s =>
+            let rest: Vec<Sop> = []
+            for x in s.sops { if x.id != id { rest.push(x.clone()) } }
+            rest.push(k.clone())
+            s.sops = rest
+            s.tell("\"kind\":\"team\"")
+            s.record("handbook", "", if replacing { "SOP changed: ${k.name}." } else { "New SOP: ${k.name}." }, "", at)
+        })
+        publish(state)
+        ""
+    }
+
+    fn drop_sop(id: str) -> str {
+        if slug(id) != id { return "This SOP is not in the handbook any more." }
+        let at = now_ms()
+        // Set aside, not erased.
+        let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, ".office/sops"))
+        let from = std.path.join(dir, "company/sops/$id.md")
+        let moved: Option<()> = try std.sys.Fs.rename(from, std.path.join(dir, ".office/sops/$id.$at.md"))
+        if moved is .None { return "Could not move $from." }
+        file_entry(dir, state.with { mut s =>
+            let rest: Vec<Sop> = []
+            let name = id.clone()
+            for x in s.sops { if x.id == id { name = x.name.clone() } else { rest.push(x.clone()) } }
+            s.sops = rest
+            s.tell("\"kind\":\"team\"")
+            s.record("handbook", "", "SOP taken out: $name.", "", at)
+        })
+        publish(state)
+        ""
+    }
+
     fn settle_in(settings: Settings) -> str {
         let want = settings.folder.trim().clone()
         if !want.is_empty() {
@@ -313,6 +388,8 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
     fn closing() -> bool { state.with { mut s => s.closing } }
 }
 
+priv fn over_handbook() -> str { "The handbook is full. Everyone reads all of it before each answer, so keep it short. Put long documents in the shared folder, and say in the handbook what they are called." }
+
 priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
 
 /// Sends what [[State.tell]] collected. The lock is free by the time a page hears it.
@@ -350,6 +427,8 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
         s.team = now.team.clone()
         s.bench = now.bench.clone()
         s.skills = now.skills.clone()
+        s.about = now.about.clone()
+        s.sops = now.sops.clone()
         s.sessions = now.sessions.clone()
         let chats: Vec<Chat> = []
         for c in now.chats { chats.push(c.clone()) }
@@ -371,7 +450,7 @@ priv fn locked_office(dir: str) -> std.sync.Mutex<State> needs { std.sys.Fs } {
 
 /// Reads the office folder. Missing or damaged files leave the office with less, never closed.
 priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
-    for sub in ["team", "skills", "bench", "shared", ".office/chats", ".office/empty"] {
+    for sub in ["team", "skills", "bench", "shared", "company/sops", ".office/chats", ".office/empty", ".office/briefings"] {
         let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, sub))
     }
     keep_first_day(dir)
@@ -379,6 +458,9 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
     s.team = load_team(std.path.join(dir, "team"))
     s.bench = load_team(std.path.join(dir, "bench"))
     s.skills = load_skills(std.path.join(dir, "skills"))
+    let about: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, "company/about.md"))
+    s.about = (about ?? "").trim().clone()
+    s.sops = load_sops(std.path.join(dir, "company/sops"))
     let saved: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/settings.json"))
     if saved is .Some(text) { s.settings = std.json.decode<Settings>(text) ?? Settings {} }
     let talks: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/sessions.json"))

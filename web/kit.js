@@ -35,6 +35,16 @@ export async function call(name, body = {}) {
   if (!reply.ok) throw new Error((await reply.text()) || 'That did not work.');
 }
 
+// A line that hands work to people: `@dot: do this` or `@dot and @marlo: do this`. Gives the names
+// in small letters and the work, as `handoffs` in office/prompt.blood reads them.
+export function handoff(line) {
+  const m = line.match(/^\s*(?:[-*]\s+)?\**@([^:]+?)\s*:\**\s*(.+)$/);
+  const names = m ? m[1].replaceAll('*', '').split('@').map((t) => t.trim().toLowerCase().replace(/( and|[,&+/])$/, '').trim()) : [];
+  // "@marlo, what do you think? One thing: ..." only talks to someone.
+  return names.length && names.every((n) => /^[^.,;!?]+$/.test(n) && n.split(' ').length < 4) ? { names, job: m[2] } : null;
+}
+export const withoutHandoffs = (text) => text.split('\n').filter((l) => !handoff(l)).join('\n');
+
 // The bits of Markdown that chat replies use, turned into page elements.
 export function prose(text) {
   const out = document.createDocumentFragment();

@@ -41,6 +41,14 @@ wait_for '"kind":"notes"'
 wait_for '"meeting":null'
 grep -q 'Do we open on Monday' .office/log.jsonl
 
+# The handbook: what the company does, and an SOP that the office reads back from its file.
+post about '{"text":"We bake bread in Zürich."}'
+post sop '{"sop":{"id":"","name":"Give a \"refund\"","about":"Money back.","who":["dot","nobody"],"body":"1. Say sorry.\n2. Pay."}}'
+wait_for '"id":"give-a-refund"'
+grep -q 'We bake bread in Zürich' company/about.md
+grep -q 'for: \[dot\]' company/sops/give-a-refund.md
+curl -fsS "$at/api/state" | grep -q 'We bake bread in Zürich'
+
 # Fire someone, reset the office, and undo it. The log and the shared folder must come through.
 echo "mine" > shared/mine.txt
 post fire '{"who":"pim","why":"Too many fonts"}'
@@ -51,14 +59,19 @@ grep -q 'Too many fonts' .office/log.jsonl
 if printf '%s' '{"parts":["team"],"word":"yes"}' | curl -fsS -X POST -H 'X-Office: 1' -H 'Content-Type: application/json' --data-binary @- "$at/api/reset" 2>/dev/null; then echo "Reset without the word"; exit 1; fi
 people() { set -- team/*.md; echo "$#"; }
 hired="$(people)"
-post reset '{"parts":["chats","team","settings"],"word":"reset"}'
+post reset '{"parts":["chats","team","company","settings"],"word":"reset"}'
 [ -e team/pim.md ]
 [ "$(people)" -eq 7 ]
 [ "$(cat shared/mine.txt)" = "mine" ]
 curl -fsS "$at/api/state" | grep -q '"chats":{}'
+[ ! -e company/about.md ]
 post undo '{}'
 [ ! -e team/pim.md ]
 [ "$(people)" -eq "$hired" ]
 curl -fsS "$at/api/state" | grep -q '"boss":"Kim"'
+grep -q 'Say sorry' company/sops/give-a-refund.md
+curl -fsS "$at/api/state" | grep -q '"id":"give-a-refund"'
+post drop '{"who":"give-a-refund"}'
+[ ! -e company/sops/give-a-refund.md ]
 grep -q 'The reset was undone' .office/log.jsonl
 echo "The office works."

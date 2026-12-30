@@ -92,6 +92,7 @@ pub fn look_for_tools() -> Tools needs { std.sys.Env, std.sys.Fs, std.sys.Proces
         for flag in ["--restricted", "--permission-prompts", "--system-prompt-snapshot", "--strict-mcp-config"] {
             if help.contains(flag) { t.flags.push(flag.clone()) }
         }
+        if help.contains("--system-prompt[-file]") || help.contains("--system-prompt-file") { t.flags.push("--system-prompt-file") }
         if t.claude_ready && !t.flags.contains("--restricted") { t.claude_note = "${t.claude_note} This version is too old to open files safely, so the team can only talk. Update it with: claude update" }
     }
     if !t.codex.is_empty() {
@@ -104,9 +105,11 @@ pub fn look_for_tools() -> Tools needs { std.sys.Env, std.sys.Fs, std.sys.Proces
 }
 
 /// The command line for one Claude Code reply. The message itself goes in on standard input, so it
-/// never shows in the list of running programs.
-pub fn claude_args(c: Coworker, flags: Vec<str>, briefing: str, session: str) -> Vec<str> {
-    let args: Vec<str> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--system-prompt", briefing.clone()]
+/// never shows in the list of running programs. The briefing comes from the file `paper` if there
+/// is one, because a company handbook can be longer than Windows allows a command to be.
+pub fn claude_args(c: Coworker, flags: Vec<str>, briefing: str, paper: str, session: str) -> Vec<str> {
+    let args: Vec<str> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+    if paper.is_empty() { args.push("--system-prompt"); args.push(briefing.clone()) } else { args.push("--system-prompt-file"); args.push(paper.clone()) }
     let tools: Vec<str> = match c.access {
         "talk" => [],
         "write" => ["Read", "Glob", "Grep", "Edit", "Write"],
@@ -167,10 +170,11 @@ priv fn Pipe.lines(mut p: Pipe) -> Vec<str> {
 }
 
 /// One reply from Claude Code.
-pub fn ask_claude(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, session: str) -> Answer
-    needs { Room, std.sys.Clock, std.sys.Env, std.sys.Process }
+pub fn ask_claude(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, paper: str, session: str) -> Answer
+    needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
-    let cmd = command_for(tools.claude, claude_args(c, tools.flags, briefing, session))
+    let written: Option<()> = if tools.flags.contains("--system-prompt-file") { try std.sys.write_text(paper, briefing) } else { .None }
+    let cmd = command_for(tools.claude, claude_args(c, tools.flags, briefing, if written is .Some(_) { paper } else { "" }, session))
     cmd.cwd = folder.clone()
     let a = Answer { session: session.clone() }
     let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Claude Code did not start. The computer said: $e", done: true } }
@@ -332,14 +336,15 @@ pub fn practice(job: Job, c: Coworker, team: Vec<Coworker>, script: str) -> Answ
 
 test "Claude gets only the tools the co-worker may use" {
     let all: Vec<str> = ["--restricted", "--permission-prompts", "--strict-mcp-config", "--system-prompt-snapshot"]
-    let talk = claude_args(Coworker.parse("a", "---\naccess: talk\n---\n"), all, "hi", "")
+    let talk = claude_args(Coworker.parse("a", "---\naccess: talk\n---\n"), all, "hi", "", "")
     assert talk.contains("") && !talk.contains("--allowedTools") && talk.contains("--restricted") && !talk.contains("--resume")
-    let write = claude_args(Coworker.parse("a", "---\naccess: write\nweb: yes\n---\n"), all, "hi", "s1")
+    let write = claude_args(Coworker.parse("a", "---\naccess: write\nweb: yes\n---\n"), all, "hi", "/x/dot.md", "s1")
     assert write.contains("Read,Glob,Grep,Edit,Write,WebSearch") && write.contains("--resume") && write.contains("s1")
-    let odd = claude_args(Coworker.parse("a", "---\naccess: everything please\n---\n"), all, "hi", "")
+    assert write.contains("--system-prompt-file") && write.contains("/x/dot.md") && !write.contains("hi") && talk.contains("hi")
+    let odd = claude_args(Coworker.parse("a", "---\naccess: everything please\n---\n"), all, "hi", "", "")
     assert odd.contains("Read,Glob,Grep")
     for a in write { assert !a.contains("dangerously") }
-    let old = claude_args(Coworker.parse("a", "---\naccess: write\n---\n"), [], "hi", "")
+    let old = claude_args(Coworker.parse("a", "---\naccess: write\n---\n"), [], "hi", "", "")
     assert !old.contains("--allowedTools") && old.contains("")
 }
 

@@ -3,10 +3,10 @@
 
 export const DESKS = 12;
 export const INSTANCE_FLOATS = 16;
-const PARTS = 48;
+const PARTS = 49;
 const MAX_INSTANCES = 4096;
 
-export const HIT = { none: 255, freeDesk: 100, cat: 200, table: 201, board: 202 };
+export const HIT = { none: 255, freeDesk: 100, cat: 200, table: 201, board: 202, shelf: 203 };
 export const DOING = { idle: 0, thinking: 1, working: 2, talking: 3, ready: 4, stuck: 5 };
 
 export async function loadWorld(url) {
@@ -87,6 +87,8 @@ class World {
   // Calls the people at these desks to the meeting room. An empty list lets everyone go.
   meet(desks) { this.w.office_meet(this.h, desks.reduce((bits, d) => bits | 1 << d, 0)); }
   mark(desk) { this.w.office_mark(this.h, desk); }
+  // The company handbook on its shelf, one binder for each part of it.
+  binders(n) { this.w.office_binders(this.h, n); }
   focus(desk) { this.w.office_focus(this.h, desk ?? HIT.none); }
   pet() { this.w.office_pet(this.h); }
   orbit(dx, dy) { this.w.office_orbit(this.h, dx, dy); }

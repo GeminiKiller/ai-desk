@@ -6,7 +6,7 @@
 namespace office
 
 /// What can be reset, in the order the page shows it.
-pub const PARTS: [str; 3] = ["chats", "team", "settings"]
+pub const PARTS: [str; 4] = ["chats", "team", "company", "settings"]
 
 /// The last reset, for as long as it can be undone.
 @derive(std.Json)
@@ -22,6 +22,8 @@ priv fn paths(part: str) -> Vec<str> {
     match part {
         "chats" => [".office/chats", ".office/sessions.json"],
         "team" => ["team", "bench", "skills"],
+        // Nothing is written in it on the first day.
+        "company" => ["company"],
         "settings" => [".office/settings.json"],
         _ => [],
     }
@@ -29,7 +31,7 @@ priv fn paths(part: str) -> Vec<str> {
 
 pub fn part_words(parts: Vec<str>) -> str {
     let out: Vec<str> = []
-    for p in parts { out.push(match p { "chats" => "chats", "team" => "team and skills", _ => "settings and notice" }) }
+    for p in parts { out.push(match p { "chats" => "chats", "team" => "team and skills", "company" => "handbook", _ => "settings and notice" }) }
     std.text.join(out, ", ")
 }
 
@@ -135,8 +137,8 @@ pub fn saved_undo(dir: str) -> Option<Undo> needs { std.sys.Fs } {
 }
 
 test "only real parts can be reset, once each" {
-    assert known_parts(["team", "shared", "chats", "team", "../.."]) == ["chats", "team"]
+    assert known_parts(["company", "team", "shared", "chats", "team", "../.."]) == ["chats", "team", "company"]
     assert paths("shared").len() == 0
-    assert part_words(["chats", "team"]) == "chats, team and skills"
+    assert part_words(["chats", "team", "company"]) == "chats, team and skills, handbook"
     assert leaf(".office/sessions.json") == "sessions.json"
 }
