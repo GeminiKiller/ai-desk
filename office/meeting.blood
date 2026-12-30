@@ -1,0 +1,431 @@
+/// The meeting room: who was called in, whose turn it is, and how a talk ends in notes.
+///
+/// In a quick round everyone answers at the same time. In a discussion people speak one after the
+/// other, each with all that was said before in front of them, and whoever is asked something goes
+/// next. At the end one of them writes down what was decided.
+namespace office
+
+/// The most often that each person speaks in one discussion.
+pub const MAX_ROUNDS: u64 = 3
+
+/// Stands in the notes of a practice meeting, which nobody has to remember.
+const SCRIPTED: str = "This was practice mode"
+
+pub struct Meeting {
+    /// Everyone in the room, in the order they speak.
+    who: Vec<str>,
+    topic: str,
+    /// Everyone answers once, all at the same time, and nobody writes notes.
+    quick: bool,
+    /// How often everyone gets to speak.
+    rounds: u64,
+    round: u64 = 1,
+    /// Who still has to speak in this round.
+    left: Vec<str>,
+    /// Writes the notes.
+    lead: str,
+    /// The line with the question, which also tells one meeting from the next.
+    from: u64 = 0,
+    /// The last thing said, and by whom.
+    last: str = "",
+    said: str = "",
+    /// How many in a row had nothing to add, and how many in a row could not answer.
+    passes: u64 = 0,
+    misses: u64 = 0,
+    writing: bool = false,
+}
+
+/// Calls people in. Returns what went wrong, or nothing, and the lines to file.
+pub fn State.call_meeting(mut s: State, text: str, names: Vec<str>, rounds: u64, at: u64) -> (str, Vec<(str, Line)>) {
+    let lines: Vec<(str, Line)> = []
+    if s.meet is .Some(_) { return ("There is a meeting going on. Wait for the end, or end it first.", lines) }
+    let topic = text.trim().clone()
+    if topic.is_empty() { return ("Write down what you want to talk about first.", lines) }
+    let who: Vec<str> = []
+    let lead = ""
+    for desk in 0..DESKS {
+        for c in s.team {
+            if c.desk != desk || !names.contains(c.id) { continue }
+            who.push(c.id.clone())
+            if lead.is_empty() && runs_meetings(c.role) { lead = c.id.clone() }
+        }
+    }
+    if who.len() == 0 { return ("Call in at least one person.", lines) }
+    let often = std.num.max(1, std.num.min(rounds, MAX_ROUNDS))
+    if often > 1 && who.len() < 2 { return ("A discussion needs at least two people. Call in one more.", lines) }
+    if lead.is_empty() { lead = who[0].clone() }
+    // Whoever writes the notes hears the others first.
+    let order: Vec<str> = []
+    for id in who { if id != lead { order.push(id.clone()) } }
+    order.push(lead.clone())
+    let m = Meeting { who: order.clone(), topic: topic.clone(), quick: often == 1, rounds: often, left: order.clone(), lead }
+    if !s.fits(s.meeting_cost(m), at) { return (s.over_limit(), lines) }
+    let line = s.say("all", "you", topic, "say", at)
+    m.from = line.id
+    lines.push(("all", line))
+    if often == 1 {
+        m.left = []
+        s.meet = .Some(m.clone())
+        s.tell_meeting()
+        for id in order { s.standing.push(s.queue(id, standup_text(topic), .Standup, m.from)) }
+    } else {
+        s.meet = .Some(m.clone())
+        s.next_turn()
+    }
+    ("", lines)
+}
+
+/// Someone whose job is to run things also runs the meeting.
+priv fn runs_meetings(role: str) -> bool {
+    let low = std.text.ascii_lower_str(role)
+    low.contains("manager") || low.contains("lead") || low.contains("planner")
+}
+
+/// How many answers on an AI plan are still to come in `m`, apart from those that wait already.
+priv fn State.meeting_cost(s: State, m: Meeting) -> u64 {
+    let n: u64 = 0
+    let later = m.rounds - m.round
+    for id in m.left { if s.person(id) is .Some(c) { if s.costs(c) { n += 1 } } }
+    for id in m.who { if s.person(id) is .Some(c) { if s.costs(c) { n += later } } }
+    if !m.quick && !m.writing { if s.person(m.lead) is .Some(c) { if s.costs(c) { n += 1 } } }
+    n
+}
+
+/// The answers that the meeting under way has been promised.
+pub fn State.meeting_owes(s: State) -> u64 { if s.meet is .Some(m) { s.meeting_cost(m) } else { 0 } }
+
+/// Gives the floor to the next speaker, or lets the notes be written once everyone has spoken.
+pub fn State.next_turn(mut s: State) {
+    let m = if s.meet is .Some(x) { x.clone() } else { return }
+    // When nobody has anything to add any more, going on would only cost answers.
+    if m.passes >= m.who.len() { m.left = []; m.rounds = m.round }
+    if m.left.len() == 0 && m.round < m.rounds {
+        m.round += 1
+        m.left = m.who.clone()
+        // Nobody speaks twice in a row.
+        if m.left[0] == m.last { m.left.push(m.left[0].clone()); m.left = m.left.slice(1, m.left.len()) }
+    }
+    if m.left.len() == 0 {
+        m.writing = true
+        s.meet = .Some(m.clone())
+        s.standing.push(s.queue(m.lead, "", .Notes, m.from))
+        s.tell_meeting()
+        return
+    }
+    let pick = asked_next(m.said, m.left, s.team)
+    let who = m.left[pick].clone()
+    let left: Vec<str> = []
+    for i in 0..m.left.len() { if i != pick { left.push(m.left[i].clone()) } }
+    m.left = left
+    s.meet = .Some(m.clone())
+    s.standing.push(s.queue(who, "", .Turn, m.from))
+    s.tell_meeting()
+}
+
+/// What the speaker is told, made up when they start, so that it has the very last thing said.
+pub fn State.meeting_words(s: State, job: Job) -> str {
+    let m = if s.meet is .Some(x) { x } else { return "" }
+    let said = s.said_since(m.from)
+    if job.kind is .Notes { return notes_text(m.topic, s.boss_name(), said) }
+    let others: Vec<str> = []
+    for id in m.who { if id != job.who { if s.person(id) is .Some(c) { others.push("${c.name} (${c.role}, @${c.id})") } } }
+    turn_text(m.topic, others, s.boss_name(), said, m.round, m.rounds)
+}
+
+/// You say something during a discussion, and the next speaker hears it. Returns what went wrong.
+pub fn State.speak_up(mut s: State) -> str {
+    let m = if s.meet is .Some(x) { x.clone() } else { return "Nobody is in the meeting room. Call a meeting first." }
+    if m.quick { return "Everyone is answering at the same time. Wait until they are done." }
+    if m.writing { return "The notes are being written. Call a new meeting to go on." }
+    // There is something new to talk about.
+    m.passes = 0
+    s.meet = .Some(m.clone())
+    ""
+}
+
+/// Which of `left` was asked something in `text`, by the first `@name` in it, or else whose turn it
+/// would be.
+pub fn asked_next(text: str, left: Vec<str>, team: Vec<Coworker>) -> u64 {
+    let low = std.text.ascii_lower_str(text)
+    let best = low.len()
+    let pick: u64 = 0
+    for i in 0..left.len() {
+        for c in team {
+            if c.id != left[i] { continue }
+            for tag in ["@${c.id}", "@${std.text.ascii_lower_str(c.name)}"] {
+                let at = low.find(tag) ?? continue
+                if at < best { best = at; pick = i }
+            }
+        }
+    }
+    pick
+}
+
+/// Someone has spoken, or written the notes. `text` is empty if they did not get to it.
+pub fn State.turn_over(mut s: State, job: Job, text: str, failed: bool, at: u64) -> Vec<(str, Line)> {
+    let out: Vec<(str, Line)> = []
+    let m = if s.meet is .Some(x) { x.clone() } else { return out }
+    if job.kind is .Notes { s.end_meeting(); return out }
+    m.last = job.who.clone()
+    m.said = text.clone()
+    m.passes = if is_pass(text) { m.passes + 1 } else { 0 }
+    m.misses = if failed { m.misses + 1 } else { 0 }
+    s.meet = .Some(m.clone())
+    if m.misses >= 2 {
+        // The AI is out of reach, so asking the others would only fill the chat with the same trouble.
+        out.push(("all", s.say("all", job.who, "The meeting stopped, because two people in a row could not answer.", "end", at)))
+        s.end_meeting()
+        return out
+    }
+    s.next_turn()
+    out
+}
+
+/// Whether a reply is only the word that means "nothing to add".
+pub fn is_pass(text: str) -> bool {
+    let bare = std.text.ascii_lower_str(text.replace("*", "").replace(".", "").trim().clone())
+    bare == "pass"
+}
+
+/// Lets the one who is speaking finish, and then goes straight to the notes.
+pub fn State.wrap_meeting(mut s: State) {
+    let m = if s.meet is .Some(x) { x.clone() } else { return }
+    if m.quick || m.writing { return }
+    m.left = []
+    m.rounds = m.round
+    s.meet = .Some(m.clone())
+    s.tell_meeting()
+}
+
+/// Sends everyone back to their desks. Answers still on their way are thrown away.
+pub fn State.end_meeting(mut s: State) {
+    let kept: Vec<Job> = []
+    for j in s.waiting { if s.standing.contains(j.id) { s.set_doing(j.who, IDLE, "") } else { kept.push(j.clone()) } }
+    s.waiting = kept
+    for i in 0..s.status.len() { if s.status[i].job != 0 && s.standing.contains(s.status[i].job) { s.status[i].stop = true } }
+    s.standing = []
+    s.meet = .None
+    s.tell_meeting()
+}
+
+/// Someone who was fired gets up from the table.
+pub fn State.leave_meeting(mut s: State, who: str) {
+    let m = if s.meet is .Some(x) { x.clone() } else { return }
+    let others: Vec<str> = []
+    for id in m.who { if id != who { others.push(id.clone()) } }
+    let left: Vec<str> = []
+    for id in m.left { if id != who { left.push(id.clone()) } }
+    m.who = others
+    m.left = left
+    if m.who.len() == 0 { s.end_meeting(); return }
+    if m.lead == who { m.lead = m.who[m.who.len() - 1].clone() }
+    // Nobody discusses alone, so what is left to do is to write down what was said.
+    if m.who.len() == 1 && !m.quick { m.left = []; m.rounds = m.round }
+    s.meet = .Some(m.clone())
+    s.tell_meeting()
+}
+
+/// What was said since the line `from`, with names.
+priv fn State.said_since(s: State, from: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for chat in s.chats {
+        if chat.who != "all" { continue }
+        for l in chat.lines {
+            if l.id <= from || !(l.kind is "say" | "pass") { continue }
+            let name = if l.who == "you" { s.boss_name() } else { l.who.clone() }
+            if s.person(l.who) is .Some(c) { name = c.name.clone() }
+            out.push("$name: ${l.text}")
+        }
+    }
+    out
+}
+
+pub fn State.boss_name(s: State) -> str { if s.settings.boss.is_empty() { "the boss" } else { s.settings.boss.clone() } }
+
+/// The notes from the last meeting, which everyone knows about afterwards.
+pub fn State.last_notes(s: State) -> str {
+    let out = ""
+    for chat in s.chats { if chat.who == "all" { for l in chat.lines { if l.kind == "notes" && !l.text.contains(SCRIPTED) { out = l.text.clone() } } } }
+    if out.len() > 4000 { "" } else { out }
+}
+
+pub fn State.tell_meeting(mut s: State) { s.tell("\"kind\":\"meet\",\"meeting\":${s.meeting_json()}") }
+
+/// The meeting for the page, or `null`.
+pub fn State.meeting_json(s: State) -> str {
+    let m = if s.meet is .Some(x) { x } else { return "null" }
+    let now: Vec<str> = []
+    for x in s.status { if x.job != 0 && s.standing.contains(x.job) { now.push(x.who.clone()) } }
+    for j in s.waiting { if s.standing.contains(j.id) { now.push(j.who.clone()) } }
+    "{\"who\":${std.json.encode<Vec<str>>(m.who)},\"lead\":${js(m.lead)},\"quick\":${m.quick},\"rounds\":${m.rounds},\"round\":${m.round},\"left\":${m.left.len()},\"now\":${std.json.encode<Vec<str>>(now)},\"writing\":${m.writing},\"from\":${m.from}}"
+}
+
+/// What `c` says in practice mode, where nobody thinks.
+pub fn State.meeting_script(s: State, job: Job, c: Coworker) -> str {
+    let m = if s.meet is .Some(x) { x } else { return "" }
+    let role = std.text.ascii_lower_str(c.role)
+    let other = ""
+    for id in m.who { if id != c.id && other.is_empty() { other = id.clone() } }
+    if job.kind is .Notes {
+        return "**What we decided**\nNothing real. $SCRIPTED, so we followed a script.\n\n**Who does what**\n@$other: show how a job from a meeting gets started\n\n**Still open**\nWhich AI we think with. You choose that in Settings, and then we talk about your question."
+    }
+    let before = ""
+    if s.person(m.last) is .Some(p) { before = p.name.clone() }
+    if before.is_empty() { return "I'll start. I'm the $role here, so I look at it from that side.\n\nThis is practice mode: we follow a script, and nobody is thinking. Connect Claude or ChatGPT in Settings, and we talk about your question." }
+    if m.round > 1 && m.left.len() == 0 { return "I have heard enough. Let's write it down." }
+    if m.left.len() > 0 && s.said_since(m.from).len() % 2 == 1 {
+        let next = m.left[m.left.len() - 1].clone()
+        return "I see it a little differently from $before. @$next, how is that for you?"
+    }
+    "$before has a point. As the $role, I can work with that."
+}
+
+priv fn person_at(id: str, role: str, desk: u32) -> Coworker { Coworker.parse(id, "---\nname: $id\nrole: $role\ndesk: $desk\n---\n") }
+
+priv fn room_with(limit: u64) -> State {
+    let s = State.new("/office")
+    s.team = [person_at("ann", "Builder", 0), person_at("bob", "Office manager", 1), person_at("cyd", "Checker", 2)]
+    s.settings.limit = limit
+    s
+}
+
+/// Has the next speaker say `text`, and returns who it was and what they were told.
+priv fn speak(mut s: State, text: str) -> (str, Job) {
+    let (job, c, _) = s.take() ?? return ("nobody", Job { id: 0, who: "", text: "", kind: .Ask, round: 0 })
+    let _ = s.settle(job, Answer { text: text.clone(), done: true }, 5)
+    (c.id.clone(), job)
+}
+
+test "people speak in turn, whoever is asked goes next, and the manager writes the notes" {
+    let s = room_with(0)
+    let (trouble, lines) = s.call_meeting("Do we open on Monday?", ["ann", "bob", "cyd"], 2, 1)
+    assert trouble == "" && lines.len() == 1
+    // One at a time, and not the manager first.
+    let (first, job) = speak(mut s, "I need a week. @cyd, is it safe?")
+    assert first == "ann" && job.text.contains("Do we open on Monday?") && job.kind == JobKind.Turn
+    let (second, job) = speak(mut s, "Not yet.")
+    assert second == "cyd" && job.text.contains("I need a week.")
+    let (third, _) = speak(mut s, "Then Friday.")
+    assert third == "bob"
+    // Round two. What you say in between reaches the next speaker.
+    let (said, _) = s.take_message("all", "Friday is a holiday", 6)
+    assert said == ""
+    let (_, job) = speak(mut s, "PASS")
+    assert job.text.contains("Friday is a holiday")
+    let _ = speak(mut s, "Thursday, then.")
+    let _ = speak(mut s, "Agreed.")
+    let (writer, job) = speak(mut s, "**What we decided**\nThursday.")
+    assert writer == "bob" && job.kind == JobKind.Notes && job.text.contains("Thursday, then.")
+    assert s.meet is .None && s.take() is .None && s.standing.len() == 0
+    assert s.last_notes().contains("Thursday.")
+    let kinds: Vec<str> = []
+    for l in s.chats[0].lines { kinds.push(l.kind.clone()) }
+    assert kinds == ["say", "say", "say", "say", "say", "pass", "say", "say", "notes"]
+}
+
+test "nobody can change files from the meeting room" {
+    let s = room_with(0)
+    for i in 0..3u64 { s.team[i].access = ["write", "full", "talk"][i].clone() }
+    let _ = s.call_meeting("Tidy up?", ["ann", "bob", "cyd"], 1, 1)
+    let seen: Vec<str> = []
+    while s.take() is .Some((job, c, plan)) {
+        seen.push(c.access.clone())
+        assert !plan.briefing.contains("change files in it")
+        let _ = s.settle(job, Answer { text: "Yes.", done: true }, 2)
+    }
+    assert seen == ["read", "talk", "read"]
+    let _ = s.queue("ann", "Tidy up", .Ask, 0)
+    let (_, c, _) = s.take() ?? return
+    assert c.access == "write"
+}
+
+test "a round in which nobody has anything to add is the last one" {
+    let s = room_with(0)
+    let _ = s.call_meeting("Lunch?", ["ann", "cyd"], 3, 1)
+    let _ = speak(mut s, "Soup.")
+    let _ = speak(mut s, "Pass")
+    let _ = speak(mut s, "**PASS**.")
+    let (_, job) = speak(mut s, "Soup it is.")
+    assert job.kind == JobKind.Notes
+}
+
+test "wrapping up skips to the notes, and ending throws the rest away" {
+    let s = room_with(0)
+    let _ = s.call_meeting("Lunch?", ["ann", "bob", "cyd"], 3, 1)
+    s.wrap_meeting()
+    let _ = speak(mut s, "Soup.")
+    let (_, job) = speak(mut s, "Soup.")
+    assert job.kind == JobKind.Notes && s.meet is .None
+
+    let _ = s.call_meeting("Dinner?", ["ann", "bob", "cyd"], 2, 1)
+    let (job, _, _) = s.take() ?? return
+    s.end_meeting()
+    let before = s.next
+    assert s.settle(job, Answer { text: "Late", done: true }, 2).len() == 0 && s.next == before
+    assert s.take() is .None && !s.busy("ann")
+}
+
+test "the meeting goes on without someone who was fired" {
+    let s = room_with(0)
+    let _ = s.call_meeting("Lunch?", ["ann", "bob", "cyd"], 2, 1)
+    // Ann had the floor.
+    let _ = s.team.remove(0)?
+    let _ = s.clear_desk("ann", 2)
+    let (next, job) = speak(mut s, "Soup.")
+    assert next == "cyd" && !job.text.contains("@ann")
+    // Then the manager goes while speaking, and one person is no discussion.
+    let (job, _, _) = s.take() ?? return
+    assert job.who == "bob"
+    let _ = s.team.remove(0)?
+    let _ = s.clear_desk("bob", 3)
+    let _ = s.settle(job, Answer { text: "Half", done: true }, 4)
+    let (writer, job) = speak(mut s, "Soup.")
+    assert writer == "cyd" && job.kind == JobKind.Notes && s.meet is .None
+}
+
+test "the whole meeting has to fit under the daily limit" {
+    let s = room_with(6)
+    s.tools.claude_ready = true
+    // Three people twice, and the notes.
+    assert s.call_meeting("Lunch?", ["ann", "bob", "cyd"], 2, 1).0 == s.over_limit()
+    s.settings.limit = 8
+    assert s.call_meeting("Lunch?", ["ann", "bob", "cyd"], 2, 1).0 == ""
+    // Seven are promised, so one is left for other things.
+    assert s.fits(1, 1) && !s.fits(2, 1)
+    let _ = s.take()
+    s.spend(1)
+    assert s.fits(1, 1) && !s.fits(2, 1)
+}
+
+test "two failures in a row end the meeting" {
+    let s = room_with(0)
+    let _ = s.call_meeting("Lunch?", ["ann", "bob", "cyd"], 3, 1)
+    for _ in 0..2u32 {
+        let (job, _, _) = s.take() ?? return
+        let _ = s.settle(job, Answer { trouble: "Not signed in.", done: true }, 2)
+    }
+    assert s.meet is .None && s.take() is .None
+}
+
+test "a meeting needs a question and enough people" {
+    let s = room_with(0)
+    assert !s.call_meeting(" ", ["ann", "bob"], 2, 1).0.is_empty()
+    assert !s.call_meeting("Lunch?", ["ann"], 2, 1).0.is_empty()
+    assert !s.call_meeting("Lunch?", ["ghost"], 1, 1).0.is_empty()
+    assert !s.take_message("all", "Anyone?", 1).0.is_empty()
+    assert s.call_meeting("Lunch?", ["ann"], 1, 1).0.is_empty()
+    assert !s.call_meeting("Again?", ["ann", "bob"], 2, 1).0.is_empty()
+}
+
+test "practice mode plays out a whole discussion" {
+    let s = room_with(0)
+    let _ = s.call_meeting("Lunch?", ["ann", "bob", "cyd"], 2, 1)
+    let turns: u64 = 0
+    while s.meet is .Some(_) && turns < 20 {
+        let (job, _, plan) = s.take() ?? return
+        assert !plan.script.is_empty()
+        let _ = s.settle(job, Answer { text: plan.script, done: true }, 2)
+        turns += 1
+    }
+    assert turns == 7
+}

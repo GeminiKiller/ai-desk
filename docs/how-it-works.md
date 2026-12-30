@@ -14,7 +14,7 @@ flowchart LR
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the cat. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
 | `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, the rest is chat and forms. |
-| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `live` keeps the files, `reset` goes back to the first day, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `live` keeps the files, `reset` goes back to the first day, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
 | `.office/` | Made when you first start: settings, chats, the office log and which conversation belongs to whom. |
@@ -47,13 +47,26 @@ To put out a new version, [make a release](https://github.com/GeminiKiller/ai-de
 4. Words appear as they arrive. The office passes them on over a news feed (server-sent events).
 5. If the reply ends with lines such as `@otto: check the prices`, those people get a job each, at most three. When the last one has answered, the first person gets all the answers and finishes the reply. The people who were asked cannot pass work on again, so a question can't go round for ever.
 
+## A meeting, step by step
+
+1. The page sends what the meeting is about, who comes in and how often each person speaks. The office checks that the whole meeting fits under your limit, and gives the floor to the first speaker (`office/meeting.blood`).
+2. People speak one at a time. Each gets everything said so far. An `@otto` in someone's words gives Otto the floor next, if Otto still has a turn in this round. Otherwise it goes by desk.
+3. From the second round on, a person with nothing new to say passes. When everyone in the room has passed in a row, the meeting goes straight to the notes, and so it does when you press "Wrap up".
+4. What you type during a discussion reaches the next speaker. It costs no answer of its own.
+5. The person with "manager", "lead" or "planner" in their role speaks last and writes the notes: the decision, the reasons, who does what, and what is still open. Without such a person it is the one at the first desk.
+6. The latest notes go into everyone's briefing until the next meeting, or until you clear the meeting room.
+
+A meeting is only talk. Whoever may change files or run programs at their desk can only read the shared folder while they speak there.
+
+"One answer each" has no turns: everyone answers at the same time, without hearing the others, and nobody writes notes. If two people in a row cannot answer, for example because the AI is signed out, the meeting stops by itself.
+
 ## The log and the reset
 
-`.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, reset and undo. Nothing in the office removes lines from it, a reset included.
+`.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, meeting, reset and undo. Nothing in the office removes lines from it, a reset included.
 
 The first time the office opens, it copies `team/`, `bench/` and `skills/` to `.office/first/`. A reset moves today's files to a dated folder in `.office/aside/` and puts that copy in their place. Undoing it swaps the two. Each move either happens in full or is taken back, and the shared folder is not part of it (`office/reset.blood`). Old folders in `.office/aside/` are never deleted for you, so clear them out by hand if they get in the way.
 
-The limit in Settings counts answers that Claude or ChatGPT started in the last 24 hours. An answer that is handed on needs one more for each teammate and one to finish, so the office checks that all of them fit before it passes work on.
+The limit in Settings counts answers that Claude or ChatGPT started in the last 24 hours. An answer that is handed on needs one more for each teammate and one to finish, so the office checks that all of them fit before it passes work on. A discussion needs one for each turn and one for the notes, and keeps room for them until it is over.
 
 ## The AIs
 

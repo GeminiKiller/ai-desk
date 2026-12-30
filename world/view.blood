@@ -17,7 +17,7 @@ pub struct View {
     priv to_shift: math.Vec2,
     /// How much of the page's width the panels leave free, 0 to 1.
     pub room: f32,
-    /// Looking at the meeting table.
+    /// Sitting at the meeting table.
     pub at_table: bool,
     pub aspect: f32,
     pub clip: math.Mat4,
@@ -45,13 +45,13 @@ pub fn View.home(mut v: View) {
     v.to_aim = v3(0.2, 0.2, 0.25)
 }
 
-/// Close enough to the meeting table to see everyone round it.
+/// From your chair at the near end of the meeting table, a little above it.
 pub fn View.gather(mut v: View) {
     v.at_table = true
-    v.to_yaw = 0.30
-    v.to_pitch = 0.50
-    v.to_dist = std.f32.clamp(11.0 / std.f32.max(v.aspect * v.room, 0.4), 9.0, 20.0)
-    v.to_aim = v3(MEET_X, 0.75, MEET_Z)
+    v.to_yaw = 0.10
+    v.to_pitch = 0.60
+    v.to_dist = std.f32.clamp(11.5 / std.f32.max(v.aspect * v.room, 0.4), 11.0, 22.0)
+    v.to_aim = v3(MEET_X, 0.75, MEET_Z - 0.25)
 }
 
 pub fn View.orbit(mut v: View, dx: f32, dy: f32) {
@@ -166,7 +166,7 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
         if t > 0.0 && t < best {
             let px = v.eye.x + dir.x * t
             let pz = v.eye.z + dir.z * t
-            if std.f32.hypot(px - MEET_X, pz - MEET_Z) < 1.15 { best = t; hit = HIT_TABLE }
+            if px > GLASS_X && px < ROOM_X && pz > GLASS_BACK && pz < GLASS_FRONT { best = t; hit = HIT_TABLE }
             for i in 0..DESKS {
                 let d = desk_place(i)
                 let lx = (px - d.x) * std.f32.cos(d.yaw) - (pz - d.z) * std.f32.sin(d.yaw)
@@ -252,6 +252,8 @@ test "the pointer finds the person it is over" {
     let q = v.project(v3(d.x, DESK_H, d.z))
     assert v.pick(s, q.x, q.y) == HIT_FREE_DESK + 7
     assert v.pick(s, 0.99, 0.99) == HIT_NONE
+    let r = v.project(v3(MEET_X, DESK_H, MEET_Z))
+    assert v.pick(s, r.x, r.y) == HIT_TABLE
     let b = v.project(v3(0.13 - ROOM_X, BOARD_Y, BOARD_Z))
     assert v.pick(s, b.x, b.y) == HIT_BOARD
 }

@@ -7,6 +7,7 @@
   const PARTS = { chats: ['chats'], team: ['team', 'bench', 'skills'], settings: ['settings'] };
   const WORDS = { chats: 'chats', team: 'team and skills', settings: 'settings and notice' };
   const fresh = () => ({ chats: {}, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0 } });
+  const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
   const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5;
   const web = window.fetch.bind(window), feeds = new Set();
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,7 +23,7 @@
     // Nobody here can reach files, so nobody claims to.
     for (const p of [...box.team, ...box.bench]) p.access = 'talk';
     first = structuredClone(box);
-    s = { ...fresh(), status: {}, meeting: false, log: [], spent: [], undo: null, ...box, ...kept() };
+    s = { ...fresh(), status: {}, meeting: null, log: [], spent: [], undo: null, ...box, ...kept() };
     s.settings = { ...fresh().settings, ...s.settings };
     next = s.next ?? 0;
   })();
@@ -38,15 +39,15 @@
   const person = (id) => s.team.find((p) => p.id === id);
   const using = () => (sample && s.settings.brain !== 'practice' ? 'claude' : 'practice');
   const brain = (p) => (p.brain === 'practice' ? 'practice' : using());
-  const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '' });
+  const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '', room: false });
 
   const view = () => ({
-    ...s, undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, system: 'linux', folder: '', office: '', using: using(), signing_in: false,
+    ...s, meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, system: 'linux', folder: '', office: '', using: using(), signing_in: false,
     tools: { claude: sample ? 'here' : '', claude_ready: !!sample, claude_note: 'Uses your own Claude account. It asks you once.', codex: '', chatgpt: '', chatgpt_ready: false, looked },
     brains: Object.fromEntries(s.team.map((p) => [p.id, brain(p)])),
   });
 
-  function doing(who, n) { const st = status(who); if (st.doing === n) return; st.doing = n; tell({ kind: 'doing', who, doing: n, step: '' }); }
+  function doing(who, n) { const st = status(who); if (st.doing === n) return; st.doing = n; tell({ kind: 'doing', who, doing: n, step: '', room: st.room }); }
 
   function say(chat, who, text, kind) {
     const line = { id: ++next, who, text, at: Date.now(), kind };
@@ -65,11 +66,11 @@
   function fits(n) {
     if (!s.settings.limit || !n) return true;
     s.spent = s.spent.filter((t) => t > Date.now() - DAY);
-    return s.spent.length + rounds.length + waiting.filter((j) => costs(j.who)).length + n <= s.settings.limit;
+    return s.spent.length + rounds.length + meetingOwes() + waiting.filter((j) => costs(j.who)).length + n <= s.settings.limit;
   }
 
   // One job at a time for each person, as in office/room.blood.
-  function queue(who, text, kind, round) { waiting.push({ id: ++next, who, text, kind, round }); doing(who, THINKING); turn(); }
+  function queue(who, text, kind, round) { waiting.push({ id: ++next, who, text, kind, round }); doing(who, THINKING); queueMicrotask(turn); }
 
   function turn() {
     for (let i = 0; i < waiting.length;) {
@@ -84,7 +85,11 @@
   async function work(job, p) {
     const stop = new AbortController(), st = status(job.who);
     running.set(job.who, stop);
+    stop.job = job;
     st.draft = '';
+    if (st.room !== inRoom(job.kind)) { st.room = !st.room; st.doing = IDLE; }
+    doing(job.who, THINKING);
+    if (job.kind === 'turn' || job.kind === 'notes') job.text = meetingWords(job);
     if (costs(job.who)) { s.spent = [...s.spent, Date.now()].filter((t) => t > Date.now() - DAY); tell({ kind: 'spent', spent: s.spent }); keep(); }
     const show = (whole) => {
       if (stop.signal.aborted) return;
@@ -111,7 +116,7 @@
 
   async function think(job, p, show, signal) {
     const past = (s.chats[p.id] ?? []).filter((l) => l.kind !== 'trouble').slice(-13, -1).map((l) => `${l.who === 'you' ? 'Them' : l.who === p.id ? 'You' : person(l.who)?.name ?? l.who}: ${l.text}`).join('\n\n');
-    const ask = `${briefing(p)}\n\n${past && job.kind !== 'standup' ? `# The chat so far\n\n${past}\n\n` : ''}# The message to answer now\n\n${job.text}\n\nReply with your answer only.`;
+    const ask = `${briefing(p)}\n\n${past && !inRoom(job.kind) ? `# The chat so far\n\n${past}\n\n` : ''}# The message to answer now\n\n${job.text}\n\nReply with your answer only.`;
     const options = { onText: (t) => show(t.text ?? ''), signal, cache: false };
     if (p.web && search) options.webSearch = true;
     const got = await sample(ask, options);
@@ -128,6 +133,7 @@
       `# How this office works\n\nYou are talking with ${boss}, who sees you at your desk in a 3D office and reads your replies in a chat panel. Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. Stay in character without acting it out. No stage directions. If you are unsure, say so. Never say you did, read or tested something unless you did.`,
       `You cannot open or make files. Ask for the text if you need to see something, and put what you make in your reply.${p.web && search ? ' You can search the web.' : ''}`,
       s.settings.notice && `# On the notice board\n\n${boss} wrote this for the whole team. Keep to it.\n\n${s.settings.notice}`,
+      lastNotes() && `# Notes from the last meeting\n\nThe team decided this. Keep to it, unless ${boss} says something else now.\n\n${lastNotes()}`,
       others.length ? `# Your teammates\n\n${others.map((q) => `- @${q.id}: ${q.name}, ${q.role}. ${q.about}`).join('\n')}\n\nTo hand a teammate a piece of work, end your reply with a line that starts with their @id, like this:\n\n@${others[0].id}: what you need, with everything they need to know\n\nThey cannot see this chat, so put the facts in the line itself. Hand over only work that suits them better than you, to at most ${LIMIT} people. Their answers come back to you before you finish. When you mention a teammate, use their name or "they".` : '',
       mine.length ? `# Your skills\n\nUse the one that fits. Do not mention that you have a skill file.\n\n${mine.map((k) => `## ${k.name}\n\n${k.body}`).join('\n\n')}` : '',
     ].filter(Boolean).join('\n\n');
@@ -139,6 +145,7 @@
     text += "\n\nThis is practice mode: I'm following a script, not thinking. In the version you download, I answer with Claude or ChatGPT.";
     const other = s.team.find((q) => q.id !== p.id);
     if (job.kind === 'ask' && p.id === 'marlo' && other) text += `\n\nHere's how passing work along looks.\n\n@${other.id}: say hello and tell us what you do.`;
+    if (job.kind === 'turn' || job.kind === 'notes') text = meetingScript(job, p);
     await wait(900);
     let so = '';
     for (const word of text.split(/(?<= )/)) { if (signal.aborted) break; so += word; show(so); await wait(45); }
@@ -158,10 +165,13 @@
   }
 
   function settle(job, p, text, trouble, stopped) {
-    const st = status(job.who), chat = job.kind === 'standup' ? 'all' : job.who;
+    const st = status(job.who), chat = inRoom(job.kind) ? 'all' : job.who;
     st.draft = '';
     if (!person(job.who)) { missed(job); return; }
-    if (text) say(chat, job.who, text, 'say');
+    // The meeting was ended while they spoke.
+    if (job.over) { doing(job.who, waiting.some((j) => j.who === job.who) ? THINKING : IDLE); return; }
+    const kind = job.kind === 'notes' ? 'notes' : job.kind === 'turn' && isPass(text) ? 'pass' : 'say';
+    if (text) say(chat, job.who, kind === 'pass' ? 'Nothing to add.' : text, kind);
     if (trouble) say(chat, job.who, trouble, 'trouble');
     if (stopped && !text) say(chat, job.who, 'Stopped.', 'trouble');
     if (job.kind === 'ask' && !stopped && !trouble) {
@@ -180,23 +190,157 @@
       }
     }
     if (job.kind === 'handoff') answered(job, p.name, text || trouble || 'No answer: they were stopped.');
-    if (job.kind === 'standup') spoke();
+    if (inRoom(job.kind)) turnOver(job, text, !!trouble);
     const more = waiting.some((j) => j.who === job.who);
-    doing(job.who, more ? THINKING : trouble ? STUCK : stopped || job.kind === 'standup' || job.kind === 'handoff' ? IDLE : READY);
+    doing(job.who, more ? THINKING : trouble ? STUCK : stopped || inRoom(job.kind) || job.kind === 'handoff' ? IDLE : READY);
   }
 
-  // The meeting is over once nobody still has to speak.
-  function spoke() {
-    if (!s.meeting || waiting.some((j) => j.kind === 'standup') || running.size) return;
-    s.meeting = false;
-    tell({ kind: 'meet', on: false });
+  // The meeting room, as in office/meeting.blood.
+
+  const boss = () => s.settings.boss || 'the boss';
+  const isPass = (text) => /^pass$/i.test(text.replace(/[*.]/g, '').trim());
+  const roomJobs = () => [...[...running.values()].map((x) => x.job), ...waiting].filter((j) => inRoom(j.kind) && !j.over);
+  const lastNotes = () => { const text = (s.chats.all ?? []).filter((l) => l.kind === 'notes' && !l.text.includes(SCRIPTED)).at(-1)?.text ?? ''; return text.length > 4000 ? '' : text; };
+
+  function meetingView() {
+    const m = s.meeting;
+    return m && { who: m.who, lead: m.lead, quick: m.quick, rounds: m.rounds, round: m.round, left: m.left.length, now: roomJobs().map((j) => j.who), writing: m.writing, from: m.from };
+  }
+  const tellMeeting = () => tell({ kind: 'meet', meeting: meetingView() });
+
+  function meetingCost(m) {
+    const paid = (ids) => ids.reduce((n, id) => n + costs(id), 0);
+    return paid(m.left) + paid(m.who) * (m.rounds - m.round) + (m.quick || m.writing ? 0 : costs(m.lead));
+  }
+  const meetingOwes = () => (s.meeting ? meetingCost(s.meeting) : 0);
+
+  function callMeeting(topic, names, often) {
+    if (s.meeting) return 'There is a meeting going on. Wait for the end, or end it first.';
+    if (!topic) return 'Write down what you want to talk about first.';
+    const guests = s.team.filter((p) => names.includes(p.id)).sort((a, b) => a.desk - b.desk);
+    if (!guests.length) return 'Call in at least one person.';
+    if (often > 1 && guests.length < 2) return 'A discussion needs at least two people. Call in one more.';
+    const lead = (guests.find((p) => /manager|lead|planner/i.test(p.role)) ?? guests[0]).id;
+    // Whoever writes the notes hears the others first.
+    const who = [...guests.map((p) => p.id).filter((id) => id !== lead), lead];
+    const m = { who, topic, quick: often === 1, rounds: often, round: 1, left: [...who], lead, from: 0, last: '', said: '', passes: 0, misses: 0, writing: false };
+    if (!fits(meetingCost(m))) return overLimit();
+    say('all', 'you', topic, 'say');
+    m.from = next;
+    const short = topic.replace(/\s+/g, ' ');
+    record('meeting', '', `A meeting with ${who.length} ${who.length === 1 ? 'person' : 'people'}, about: ${short.length > 90 ? `${short.slice(0, 90).replace(/\s\S*$/, '')} ...` : short}`);
+    s.meeting = m;
+    if (m.quick) {
+      m.left = [];
+      for (const id of who) queue(id, `You are in the meeting room with the team. The question for everyone is:\n\n${topic}\n\nAnswer for yourself only, in three sentences or fewer. No greeting, no handing over work.`, 'standup');
+      tellMeeting();
+    } else nextTurn();
+    return '';
+  }
+
+  // Gives the floor to the next speaker, or lets the notes be written once everyone has spoken.
+  function nextTurn() {
+    const m = s.meeting;
+    if (!m) return;
+    if (m.passes >= m.who.length) { m.left = []; m.rounds = m.round; }
+    if (!m.left.length && m.round < m.rounds) {
+      m.round += 1;
+      m.left = [...m.who];
+      if (m.left[0] === m.last) m.left.push(m.left.shift());
+    }
+    if (!m.left.length) {
+      m.writing = true;
+      queue(m.lead, '', 'notes');
+    } else {
+      // Whoever was asked something goes next.
+      const low = m.said.toLowerCase();
+      const at = (id) => { const found = [`@${id}`, `@${person(id)?.name.toLowerCase()}`].map((t) => low.indexOf(t)).filter((n) => n >= 0); return found.length ? Math.min(...found) : Infinity; };
+      const who = m.left.reduce((best, id) => (at(id) < at(best) ? id : best));
+      m.left = m.left.filter((id) => id !== who);
+      queue(who, '', 'turn');
+    }
+    tellMeeting();
+  }
+
+  const saidSince = (from) => (s.chats.all ?? []).filter((l) => l.id > from && (l.kind === 'say' || l.kind === 'pass')).map((l) => `${l.who === 'you' ? boss() : person(l.who)?.name ?? l.who}: ${l.text}`);
+
+  // What the speaker is told. The same words as office/prompt.blood.
+  function meetingWords(job) {
+    const m = s.meeting;
+    if (!m) return '';
+    const said = saidSince(m.from), all = said.join('\n\n');
+    if (job.kind === 'notes') {
+      return `The discussion is over, and you write the notes for ${boss()}. It was about:\n\n${m.topic}\n\n# What was said\n\n${all}\n\n# The notes\n\nWrite these four parts, each under its heading in bold, and leave out a part that would be empty:\n\n**What we decided**\nOne to three sentences. If the group did not agree, say so, and say what the choice is.\n\n**Why**\nThe reasons that counted, in a few short lines.\n\n**Who does what**\nOne line for each job, starting with the @id of a person who was there and a colon, like this:\n@name: what to do, with everything they need to know\n\n**Still open**\nWhat only ${boss()} can answer, and anything that nobody has checked.\n\n200 words at most. Put in only what was said. Do not make the group sound more certain or more agreed than it was. No greeting, and no words before or after the notes.`;
+    }
+    const others = m.who.filter((id) => id !== job.who).map(person).filter(Boolean).map((p) => `${p.name} (${p.role}, @${p.id})`).join(', ');
+    const lines = [`You are in the meeting room with ${others}. This meeting was called by ${boss()}, who listens in. It is about:\n\n${m.topic}`];
+    if (!said.length) lines.push('# Your turn', 'You speak first. Say what you think and why, from the side of your own job.');
+    else {
+      lines.push(`# What was said so far\n\n${all}`, '# Your turn', (said.at(-1).startsWith(`${boss()}: `) ? `The last words were from ${boss()}, so answer those first. ` : '')
+        + (m.round === 1 ? 'Say what you think and why, from the side of your own job. React to what was said and name the person: agree, add something, or say what you think is wrong. Do not repeat a point somebody made already.'
+          : m.round < m.rounds ? 'Answer what the others put to you. Say so if they changed your mind, and push back where you still disagree. If you have nothing new to say, reply with the single word PASS.'
+            : 'This is the last round. Settle what is still open, and say what you think the group should do. If you have nothing new to say, reply with the single word PASS.'));
+    }
+    lines.push(`Talk, do not write a report: 80 words at most, no greeting, no headings, no lists. To ask someone in the room something, put an @ before their name, and they speak next. Nobody else has an @ name: if you need to know something from ${boss()}, just ask, and go on without waiting for an answer. Speak only for yourself. This is only talk, so do not hand over work now.`);
+    return lines.join('\n\n');
+  }
+
+  function meetingScript(job, p) {
+    const m = s.meeting, role = p.role.toLowerCase();
+    if (!m) return '';
+    if (job.kind === 'notes') return `**What we decided**\nNothing real. ${SCRIPTED}, so we followed a script.\n\n**Who does what**\n@${m.who.find((id) => id !== p.id) ?? p.id}: show how a job from a meeting gets started\n\n**Still open**\nWhich AI we think with. The version you download lets you choose Claude or ChatGPT, and then we talk about your question.`;
+    const before = person(m.last)?.name;
+    if (!before) return `I'll start. I'm the ${role} here, so I look at it from that side.\n\nThis is practice mode: we follow a script, and nobody is thinking.`;
+    if (m.round > 1 && !m.left.length) return "I have heard enough. Let's write it down.";
+    if (m.left.length && saidSince(m.from).length % 2) return `I see it a little differently from ${before}. @${m.left.at(-1)}, how is that for you?`;
+    return `${before} has a point. As the ${role}, I can work with that.`;
+  }
+
+  // Someone has spoken, or written the notes.
+  function turnOver(job, text, failed) {
+    const m = s.meeting;
+    if (!m) return;
+    if (job.kind === 'standup') { quickOver(); return; }
+    if (job.kind === 'notes') { endMeeting(); return; }
+    m.last = job.who;
+    m.said = text;
+    m.passes = isPass(text) ? m.passes + 1 : 0;
+    m.misses = failed ? m.misses + 1 : 0;
+    if (m.misses < 2) { nextTurn(); return; }
+    say('all', job.who, 'The meeting stopped, because two people in a row could not answer.', 'end');
+    endMeeting();
+  }
+
+  function quickOver() { if (s.meeting?.quick && !roomJobs().length) endMeeting(); else tellMeeting(); }
+
+  // Sends everyone back to their desks. Answers still on their way are thrown away.
+  function endMeeting() {
+    for (const j of roomJobs()) {
+      j.over = true;
+      const at = waiting.indexOf(j);
+      if (at >= 0) { waiting.splice(at, 1); doing(j.who, IDLE); } else running.get(j.who)?.abort();
+    }
+    s.meeting = null;
+    tellMeeting();
+  }
+
+  // Someone who was fired gets up from the table.
+  function leaveMeeting(who) {
+    const m = s.meeting;
+    if (!m) return;
+    m.who = m.who.filter((id) => id !== who);
+    m.left = m.left.filter((id) => id !== who);
+    if (!m.who.length) { endMeeting(); return; }
+    if (m.lead === who) m.lead = m.who.at(-1);
+    if (m.who.length === 1 && !m.quick) { m.left = []; m.rounds = m.round; }
+    tellMeeting();
   }
 
   // A job that nobody will do any more, because the person was fired.
   function missed(job) {
     const name = s.bench.find((q) => q.id === job.who)?.name ?? job.who;
     if (job.kind === 'handoff') answered(job, name, `No answer: ${name} no longer works here.`);
-    if (job.kind === 'standup') spoke();
+    if (inRoom(job.kind) && !job.over) { if (job.kind === 'standup') quickOver(); else nextTurn(); }
   }
 
   function answered(job, name, answer) {
@@ -216,7 +360,8 @@
     const busy = [...running.values()];
     running.clear();
     for (const stop of busy) stop.abort();
-    if (s.meeting) { s.meeting = false; tell({ kind: 'meet', on: false }); }
+    s.meeting = null;
+    tellMeeting();
     for (const id of Object.keys(s.status)) { s.status[id].draft = ''; doing(id, IDLE); }
   }
 
@@ -234,7 +379,7 @@
   const calls = {
     say({ to, text }) {
       const words = text.trim();
-      if (to !== 'all' && !words) return 'Write something first.';
+      if (!words) return 'Write something first.';
       if (words.length > 20000) return 'That message is too long for the preview.';
       if (to !== 'all') {
         if (!person(to)) return 'Nobody here by that name.';
@@ -243,22 +388,27 @@
         queue(to, words, 'ask');
         return '';
       }
-      if (s.meeting) return 'The team is still answering the last question.';
-      if (!s.team.length) return 'Hire someone first.';
-      if (!fits(s.team.reduce((n, p) => n + costs(p.id), 0))) return overLimit();
-      say('all', 'you', words || 'What is everyone up to?', 'say');
-      s.meeting = true;
-      tell({ kind: 'meet', on: true });
-      const topic = words || 'What are you ready to help with today, and what do you need to get going?';
-      for (const p of [...s.team]) queue(p.id, `Everyone is standing round the meeting table. The question for the whole team is: ${topic}\n\nAnswer for yourself only, in three sentences or fewer. No greeting, no handing over work.`, 'standup');
+      const m = s.meeting;
+      if (!m) return 'Nobody is in the meeting room. Call a meeting first.';
+      if (m.quick) return 'Everyone is answering at the same time. Wait until they are done.';
+      if (m.writing) return 'The notes are being written. Call a new meeting to go on.';
+      m.passes = 0;
+      say('all', 'you', words, 'say');
+      return '';
+    },
+    meet({ text, who, rounds: often }) { return text.length > 20000 ? 'That is too long for the preview.' : callMeeting(text.trim(), who, Math.max(1, Math.min(MAX_ROUNDS, often))); },
+    wrap() {
+      const m = s.meeting;
+      if (m && !m.quick && !m.writing) { m.left = []; m.rounds = m.round; tellMeeting(); }
       return '';
     },
     stop({ who }) {
+      if (who === 'all') { if (s.meeting) { endMeeting(); say('all', 'you', 'You ended the meeting.', 'end'); } return ''; }
       for (let i = waiting.length - 1; i >= 0; i--) if (waiting[i].who === who && waiting[i].kind === 'ask') waiting.splice(i, 1);
       running.get(who)?.abort();
       return '';
     },
-    fresh({ who }) { delete s.chats[who]; tell({ kind: 'cleared', who }); keep(); return ''; },
+    fresh({ who }) { if (who === 'all' && s.meeting) endMeeting(); delete s.chats[who]; tell({ kind: 'cleared', who }); keep(); return ''; },
     seen({ who }) { if (status(who).doing >= READY) doing(who, IDLE); return ''; },
     hire({ person: p, replacing }) {
       const id = replacing ? p.id : slug(p.name) || `mate-${Date.now() % 1e6}`;
@@ -285,6 +435,7 @@
       running.get(who)?.abort();
       const theirs = waiting.filter((j) => j.who === who);
       waiting.splice(0, waiting.length, ...waiting.filter((j) => j.who !== who));
+      leaveMeeting(who);
       theirs.forEach(missed);
       for (let i = rounds.length - 1; i >= 0; i--) if (rounds[i].owner === who) rounds.splice(i, 1);
       status(who).doing = IDLE;

@@ -3,7 +3,7 @@
 
 export const DESKS = 12;
 export const INSTANCE_FLOATS = 16;
-const PARTS = 42;
+const PARTS = 48;
 const MAX_INSTANCES = 4096;
 
 export const HIT = { none: 255, freeDesk: 100, cat: 200, table: 201, board: 202 };
@@ -84,7 +84,9 @@ class World {
   dismiss(desk) { this.w.office_dismiss(this.h, desk); }
   doing(desk, what) { this.w.office_doing(this.h, desk, what); }
   visit(from, to) { this.w.office_visit(this.h, from, to); }
-  meet(on) { this.w.office_meet(this.h, on ? 1 : 0); }
+  // Calls the people at these desks to the meeting room. An empty list lets everyone go.
+  meet(desks) { this.w.office_meet(this.h, desks.reduce((bits, d) => bits | 1 << d, 0)); }
+  mark(desk) { this.w.office_mark(this.h, desk); }
   focus(desk) { this.w.office_focus(this.h, desk ?? HIT.none); }
   pet() { this.w.office_pet(this.h); }
   orbit(dx, dy) { this.w.office_orbit(this.h, dx, dy); }

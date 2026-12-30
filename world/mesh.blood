@@ -16,6 +16,7 @@ pub const MAT_LEAF: u32 = 6
 pub const MAT_SCREEN: u32 = 7
 pub const MAT_SKIN: u32 = 8
 pub const MAT_WEAVE: u32 = 9
+pub const MAT_GLASS: u32 = 10
 
 /// A vertex and index buffer under construction, with the brush that new shapes are drawn in.
 pub struct Mesh {

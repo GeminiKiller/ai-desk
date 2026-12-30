@@ -31,7 +31,15 @@ pub const KEEPSAKES: u64 = 8
 pub const PART_CUP: u64 = 40
 /// The box that someone carries out when they leave for good.
 pub const PART_BOX: u64 = 41
-pub const PART_COUNT: u64 = 42
+/// The meeting room's glass and moving walls. The page draws the three glass ones last.
+pub const PART_AISLE_GLASS: u64 = 42
+pub const PART_FRONT: u64 = 43
+pub const PART_FRONT_GLASS: u64 = 44
+pub const PART_DOOR: u64 = 45
+pub const PART_DOOR_GLASS: u64 = 46
+/// A mark on the whiteboard, one metre square before it is scaled.
+pub const PART_MARK: u64 = 47
+pub const PART_COUNT: u64 = 48
 
 /// Where one part sits in the shared index buffer.
 @derive(Copy, Eq)
@@ -79,6 +87,12 @@ priv fn draw_part(mut m: Mesh, part: u64) {
         31 => m.rod(0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 8)
         40 => cup(mut m)
         41 => moving_box(mut m)
+        42 => aisle_glass(mut m)
+        43 => front_steel(mut m)
+        44 => front_glass(mut m)
+        45 => door_steel(mut m)
+        46 => door_glass(mut m)
+        47 => m.brick(0.0, 0.0, 0.0, 1.0, 1.0, 0.01)
         _ => keepsake(mut m, part - PART_KEEPSAKE)
     }
 }

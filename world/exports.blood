@@ -52,9 +52,16 @@ pub fn office_visit(h: u64, from: u32, to: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.visit(from, to) }
 }
 
+/// Calls people to the meeting room, one bit of `who` for each desk, or lets them go with 0.
 @export("office_meet")
-pub fn office_meet(h: u64, on: bool) {
-    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.meet(on) }
+pub fn office_meet(h: u64, who: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.meet(who) }
+}
+
+/// Puts a mark on the whiteboard for something that was said.
+@export("office_mark")
+pub fn office_mark(h: u64, desk: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.mark(desk) }
 }
 
 /// Pulls the camera up to a desk or the meeting table, or back out when `desk` is neither.
@@ -118,6 +125,7 @@ pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut
         o.view.aspect = std.f32.max(aspect, 0.2)
         let eye = Spot.new(o.view.eye.x, o.view.eye.z)
         o.stage.step(step, eye)
+        o.stage.front = ease(o.stage.front, if o.view.at_table { 0.16 } else { 1.0 }, 3.0, step)
         let follow: Option<math.Vec3> = .None
         if o.stage.picked < DESKS {
             let p = o.stage.people[o.stage.picked.to_u64()]
@@ -208,7 +216,7 @@ priv fn scene_floats(view: View, l: Light, time: f32) -> Vec<f32> {
 }
 
 /// Where labels go, four floats each: clip-space `x, y`, distance, and 1 if someone is there.
-/// Twelve desks, then the meeting table.
+/// Twelve desks, then the sign of the meeting room.
 @export("office_anchors")
 pub fn office_anchors(h: u64, mut out: [f32]) -> bool {
     let all = std.hot.try_with_box<Office, Vec<f32>>(h) { o =>
@@ -221,7 +229,7 @@ pub fn office_anchors(h: u64, mut out: [f32]) -> bool {
             put(mut v, o.view.project(at))
             v.push(if p.here { 1.0 } else { 0.0 })
         }
-        put(mut v, o.view.project(v3(MEET_X, 0.95, MEET_Z)))
+        put(mut v, o.view.project(v3(MEET_X, GLASS_H + 0.12, GLASS_BACK)))
         v.push(1.0)
         v
     } ?? return false

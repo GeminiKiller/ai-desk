@@ -21,7 +21,7 @@ export const app = {
   person: (id) => app.state.team.find((p) => p.id === id),
   // Also people who no longer work here, for what they said when they did.
   known: (id) => app.person(id) ?? app.state.bench.find((p) => p.id === id),
-  status: (id) => (app.state.status[id] ??= { doing: 0, draft: '', step: '' }),
+  status: (id) => (app.state.status[id] ??= { doing: 0, draft: '', step: '', room: false }),
   preview: null,
 };
 
@@ -84,16 +84,17 @@ function hear(e) {
     chat.draft(e.who);
   } else if (e.kind === 'doing') {
     const st = app.status(e.who);
-    st.doing = e.doing; st.step = e.step;
+    st.doing = e.doing; st.step = e.step; st.room = !!e.room;
     if (e.doing <= DOING.thinking) st.draft = '';
     show(e.who);
     chat.busy(e.who);
   } else if (e.kind === 'line') {
     (s.chats[e.chat] ??= []).push(e.line);
-    if (e.line.who === e.chat || e.chat === 'all') {
+    if (e.line.who !== 'you' && (e.line.who === e.chat || e.chat === 'all')) {
       app.status(e.line.who).draft = '';
-      if (e.line.kind === 'say') said.set(e.line.who, { text: e.line.text, until: performance.now() + 9000 });
+      if (e.line.kind === 'say' || e.line.kind === 'pass') said.set(e.line.who, { text: e.line.text, until: performance.now() + 9000 });
     }
+    if (e.chat === 'all') mark(e.line);
     chat.line(e.chat, e.line);
   } else if (e.kind === 'cleared') {
     delete s.chats[e.who];
@@ -102,8 +103,10 @@ function hear(e) {
     const from = app.person(e.who), to = app.person(e.to);
     if (from && to) world?.visit(from.desk, to.desk);
   } else if (e.kind === 'meet') {
-    s.meeting = e.on;
-    world?.meet(e.on);
+    s.meeting = e.meeting;
+    callIn();
+    chat.meeting();
+    for (const id of cards.keys()) show(id);
   } else if (e.kind === 'spent') s.spent = e.spent;
   else if (e.kind === 'team') app.reload();
 }
@@ -125,13 +128,23 @@ function take(s) {
     world?.doing(p.desk, app.status(p.id).doing);
   }
   for (const desk of seated.keys()) if (!here.has(desk)) { seated.delete(desk); world?.dismiss(desk); }
-  if (first && s.meeting) world?.meet(true);
+  callIn();
+  if (first && s.meeting) for (const l of s.chats.all ?? []) if (l.id > s.meeting.from) mark(l);
   document.querySelector('[data-do=folder]').hidden = !!s.preview;
   roster();
   plate();
   if (app.open && app.open !== 'all' && !app.person(app.open)) chat.close();
   chat.refresh();
   document.dispatchEvent(new CustomEvent('office', { detail: s }));
+}
+
+// Sends people to the meeting room, or back to their desks.
+function callIn() { world?.meet((app.state.meeting?.who ?? []).map(app.person).filter(Boolean).map((p) => p.desk)); }
+
+// Each thing said in the meeting leaves a note on the whiteboard.
+function mark(l) {
+  const p = app.person(l.who);
+  if (p && app.state.meeting && (l.kind === 'say' || l.kind === 'notes')) world?.mark(p.desk);
 }
 
 // The list on the left
@@ -166,7 +179,7 @@ function show(id) {
   if (!c) return;
   const p = app.person(id), mine = app.open === id && !document.hidden;
   if (mine && (st.doing === DOING.ready || st.doing === DOING.stuck)) { st.doing = 0; app.quiet('seen', { who: id }); }
-  c.stamp.textContent = WORDS[st.doing];
+  c.stamp.textContent = WORDS[st.doing] || (app.state.meeting?.who.includes(id) ? 'In a meeting' : '');
   c.root.dataset.doing = st.doing;
   c.button.setAttribute('aria-current', app.open === id);
   c.button.title = st.step || '';
@@ -251,7 +264,15 @@ function label(now) {
   const a = world.anchors, w = innerWidth, h = innerHeight, left = narrow.matches ? -60 : 250;
   // Long bubbles only fit while few people speak at once, so of the finished ones only the newest shows.
   const newest = [...said].filter(([, l]) => l.until > now).sort((a, b) => b[1].until - a[1].until)[0]?.[0];
-  const crowd = app.open === 'all' || app.state.team.filter((p) => app.status(p.id).draft).length > 2;
+  const crowd = app.state.team.filter((p) => app.status(p.id).draft).length > 2;
+  const spot = DESKS * 4, on = app.state.meeting;
+  sign.hidden = app.open === 'all' || a[spot + 2] < 0;
+  if (!sign.hidden) {
+    sign.style.transform = `translate(${((a[spot] * 0.5 + 0.5) * w).toFixed(1)}px, ${((0.5 - a[spot + 1] * 0.5) * h).toFixed(1)}px)`;
+    const text = !on ? 'Meeting room' : on.quick ? 'Meeting: one answer each' : on.writing ? 'Meeting: writing the notes' : `Meeting: round ${on.round} of ${on.rounds}`;
+    if (sign.firstChild.textContent !== text) sign.firstChild.textContent = text;
+    sign.dataset.on = !!on;
+  }
   for (const p of app.state.team) {
     const t = tags.get(p.id), i = p.desk * 4, st = app.status(p.id);
     const x = (a[i] * 0.5 + 0.5) * w, y = (0.5 - a[i + 1] * 0.5) * h, far = a[i + 2];
@@ -264,7 +285,8 @@ function label(now) {
     const done = said.get(p.id);
     let text = '';
     if (app.open !== p.id) {
-      if (st.draft) text = crowd ? '…' : tail(st.draft);
+      if (st.room && on?.writing && on.now.includes(p.id)) text = 'Writing the notes';
+      else if (st.draft) text = crowd ? '…' : tail(st.draft);
       else if (st.doing === DOING.working) text = st.step || 'Working';
       else if (st.doing === DOING.thinking) text = '…';
       else if (!crowd && p.id === newest) text = headOf(done.text);
@@ -274,6 +296,9 @@ function label(now) {
     if (t.text !== text) { t.text = text; t.say.textContent = text; t.say.hidden = !text; }
   }
 }
+
+const sign = el('div', { id: 'sign', hidden: true, on: { click: () => chat.show('all') } }, el('b'));
+$('tags').append(sign);
 
 const bare = (s) => s.replace(/^\s*@[\w-]+:.*$/gm, '').replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
 const tail = (s) => { const t = bare(s.slice(-240)); return t.length > 64 ? `… ${t.slice(-64).replace(/^\S*\s/, '')}` : t || '…'; };
@@ -351,7 +376,7 @@ function hover() {
   if (hit !== over) {
     over = hit;
     const p = app.state.team.find((q) => q.desk === hit);
-    const text = p ? `Talk to ${p.name}` : hit === HIT.table ? 'Ask everyone' : hit === HIT.board ? 'Notice board' : hit === HIT.cat ? 'Kopi' : hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS ? 'Free desk: add a co-worker' : '';
+    const text = p ? `Talk to ${p.name}` : hit === HIT.table ? 'Meeting room' : hit === HIT.board ? 'Notice board' : hit === HIT.cat ? 'Kopi' : hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS ? 'Free desk: add a co-worker' : '';
     hint.textContent = text;
     hint.hidden = !text;
     $('view').style.cursor = text ? 'pointer' : '';
@@ -414,7 +439,7 @@ function note(text, bad = false) {
 $('brain').addEventListener('click', settings);
 $('bar').addEventListener('click', (e) => {
   const what = e.target.closest('button')?.dataset.do;
-  if (what === 'everyone') chat.show('all');
+  if (what === 'meet') chat.show('all');
   if (what === 'hire') hire();
   if (what === 'board') boardDialog(app);
   if (what === 'settings') settings();

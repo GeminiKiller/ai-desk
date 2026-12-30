@@ -56,6 +56,7 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
         s.add(PART_FAN, mul(move_to(fan_spot(i)), spin(stage.time * (3.4 + 0.3 * i.to_f32()))), 0xffffff, 0.0)
     }
     s.clock(hour)
+    s.meeting_room(stage)
     for i in 0..DESK_COUNT { s.workplace(stage, stage.people[i]) }
     for p in stage.people { if p.here { s.person(p) } }
     s.cat(stage.cat, stage.time)
@@ -74,6 +75,51 @@ priv fn Sheet.clock(mut s: Sheet, hour: f32) {
     let m = mul(hub, mul(math.Mat4.from_rotation_z(-hour * std.f32.TAU), grow(0.17, 0.20, 0.3)))
     s.add(PART_HAND, h, 0x23302d, 0.0)
     s.add(PART_HAND, m, 0xdb5a42, 0.0)
+}
+
+/// The chairs, the walls that move, and what is on the whiteboard.
+priv fn Sheet.meeting_room(mut s: Sheet, stage: Stage) {
+    for i in 0..MEET_SEATS {
+        let (seat, home) = meet_seat(i)
+        // Tucked in, pulled out for someone on the way, or turning with whoever sits on it.
+        let back: f32 = 0.20
+        let yaw = home
+        for p in stage.people {
+            let theirs: u32 = if p.errand is .Meeting { seat } { seat } else { MEET_SEATS }
+            if !p.here || theirs != i { continue }
+            if p.stance is .Seated { back = 0.0; yaw = p.yaw } else { back = -0.16 }
+        }
+        s.add(PART_CHAIR, standing(seat.x + std.f32.sin(home) * back, seat.z, yaw), 0xe7c25a, 0.0)
+    }
+    s.add(PART_CHAIR, standing(MEET_X, MEET_Z + 2.36, std.f32.PI), 0xdb5a42, 0.0)
+
+    let still = math.Mat4 {}
+    s.add(PART_AISLE_GLASS, still, 0xffffff, 0.0)
+    let front = mul(move_to(v3(0.0, 0.0, GLASS_FRONT)), grow(1.0, stage.front, 1.0))
+    s.add(PART_FRONT, front, 0xffffff, 0.0)
+    s.add(PART_FRONT_GLASS, front, 0xffffff, 0.0)
+    // An open door stands in front of the glass next to it.
+    let door = move_to(v3(GLASS_X - 0.065, 0.0, (DOOR_FAR + DOOR_NEAR) * 0.5 + stage.door * (DOOR_NEAR - DOOR_FAR) * 0.94))
+    s.add(PART_DOOR, door, 0xffffff, 0.0)
+    s.add(PART_DOOR_GLASS, door, 0xffffff, 0.0)
+    // The light over the door burns while a meeting is on.
+    let (rgb, glow): (u32, f32) = if stage.meeting { (0xff6a45, 1.7) } else { (0x57b890, 0.35) }
+    s.add(PART_LAMP, move_to(v3(GLASS_X, GLASS_H - 0.01, (DOOR_FAR + DOOR_NEAR) * 0.5)), rgb, glow)
+
+    // Three columns of notes. Each has a dot in the speaker's colour and a line or two of writing.
+    let left = MEET_X - BOARD_W * 0.5 + 0.16
+    let top = BOARD_MID + BOARD_TALL * 0.5 - 0.14
+    let n = stage.marks.len()
+    for i in 0..std.num.min(n, 27) {
+        let col = (i / 9 % 3).to_f32()
+        let row = (i % 9).to_f32()
+        let long = 0.34 + 0.24 * std.f32.rem_euclid(i.to_f32() * 0.618, 1.0)
+        let x = left + col * 0.84
+        let y = top - row * 0.105
+        s.add(PART_BALL, mul(move_to(v3(x, y, GLASS_BACK + 0.130)), grow(0.032, 0.032, 0.012)), stage.marks[if n > 27 { n - 27 + i } else { i }], 0.0)
+        s.add(PART_MARK, mul(move_to(v3(x + 0.075 + long * 0.5, y + 0.014, GLASS_BACK + 0.128)), grow(long, 0.020, 0.5)), 0x35504a, 0.0)
+        s.add(PART_MARK, mul(move_to(v3(x + 0.075 + long * 0.32, y - 0.022, GLASS_BACK + 0.128)), grow(long * 0.64, 0.014, 0.5)), 0x7f958f, 0.0)
+    }
 }
 
 /// The colour of the lamp on the desk, and how bright it is right now.
@@ -95,7 +141,7 @@ priv fn Sheet.workplace(mut s: Sheet, stage: Stage, p: Person) {
     s.add(PART_DESK, base, 0xffffff, 0.0)
     let seat = seat_spot(p.desk)
     let fabric: [u32; 4] = [0xdb5a42, 0xe7c25a, 0x2f7d6b, 0x274b6d]
-    let seated = p.here && p.stance is .Seated
+    let seated = p.here && p.at_desk()
     let back: f32 = if seated { 0.0 } else if p.here { -0.30 } else { 0.24 }
     let yaw = if seated { p.yaw } else { d.yaw }
     let cx = seat.x + std.f32.sin(d.yaw) * back
@@ -103,7 +149,7 @@ priv fn Sheet.workplace(mut s: Sheet, stage: Stage, p: Person) {
     s.add(PART_CHAIR, standing(cx, cz, yaw), fabric[(p.desk % 4).to_u64()], 0.0)
     if !p.here { return }
     s.add(PART_LAPTOP, mul(base, move_to(v3(-0.02, DESK_H + 0.003, 0.02))), 0xffffff, 0.0)
-    let busy: f32 = match p.doing { 0 => 0.0, 1 => 0.45, 4 => 0.3, _ => 1.0 }
+    let busy: f32 = if !p.at_desk() { 0.15 } else { match p.doing { 0 => 0.0, 1 => 0.45, 4 => 0.3, _ => 1.0 } }
     s.add(PART_SCREEN, mul(base, move_to(v3(-0.02, DESK_H + 0.003, 0.02))), 0x9fe6d0, busy + p.desk.to_f32() * 2.0)
     let (rgb, glow) = lamp_for(p.doing, p.clock)
     s.add(PART_LAMP, mul(base, move_to(v3(0.60, DESK_H + 0.003, 0.20))), rgb, glow)

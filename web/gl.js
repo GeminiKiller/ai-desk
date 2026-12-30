@@ -3,7 +3,9 @@
 
 import { INSTANCE_FLOATS } from './world.js';
 
+// Parts from world/parts.blood: the roof only casts shadows, and glass is drawn over the rest.
 const PART_ROOF = 1;
+const GLASS = new Set([42, 44, 46]);
 
 const VERT = `#version 300 es
 precision highp float;
@@ -282,14 +284,23 @@ void main() {
 
   vec3 c = base * light + spec + glow;
   if (vMat == 5) c += base * uSky * fres * 0.5;
+  float alpha = 1.0;
+  if (vMat == 10) {
+    // Clear glass with a frosted band near the floor, brighter where you look along it.
+    float frost = 1.0 - smoothstep(0.78, 0.80, vLocal.y);
+    vec2 g = fract(vec2(vPos.x + vPos.z, vPos.y) * 9.0) - 0.5;
+    frost *= 0.55 + 0.45 * smoothstep(0.34, 0.38, max(abs(g.x), abs(g.y)));
+    c = mix(uSky * 0.9 + uSun * sun * 0.10, vInk * (amb + uSun * sun * 0.4) + vec3(1.0, 0.70, 0.38) * uLamps * 0.05, frost);
+    alpha = clamp(0.06 + 0.30 * frost + 0.55 * fres, 0.0, 0.8);
+  }
   c = pow(tone(c), vec3(1.0 / 2.2));
   c += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
-  outColor = vec4(c, 1.0);
+  outColor = vec4(c, alpha);
 }`;
 
 // Hanging lamps, as position and strength. They match the pendants and beams in world/room.blood.
 const LAMPS = [
-  [7.2, 2.15, 1.2, 5.2],
+  [7.66, 2.15, 0.7, 6.8],
   [-6.0, 2.75, -1.6, 5.0],
   [-1.8, 2.75, -1.6, 5.0],
   [2.3, 2.75, -1.6, 5.0],
@@ -413,12 +424,13 @@ export class Renderer {
 
   get aspect() { return this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight); }
 
-  #scene(skipRoof) {
+  // `what` is shadows for everything that blocks the sun, solid for what you see, or glass.
+  #scene(what) {
     const gl = this.gl, counts = this.counts;
     let first = 0;
     for (let part = 0; part < counts.length; part++) {
       const n = counts[part];
-      if (n && !(skipRoof && part === PART_ROOF)) {
+      if (n && (GLASS.has(part) ? what === 'glass' : what === 'shadows' || (what === 'solid' && part !== PART_ROOF))) {
         const at = first * INSTANCE_FLOATS * 4;
         gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 64, at);
         gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 64, at + 12);
@@ -458,14 +470,14 @@ export class Renderer {
     gl.uniformMatrix4fv(this.depth.at.uClip, false, light);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.5, 2);
-    this.#scene(false);
+    this.#scene('shadows');
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.screenFbo[0]);
     gl.viewport(0, 0, this.aw, this.ah);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.uniformMatrix4fv(this.depth.at.uClip, false, clip);
-    this.#scene(true);
+    this.#scene('solid');
 
     gl.bindVertexArray(this.empty);
     gl.disable(gl.DEPTH_TEST);
@@ -509,7 +521,13 @@ export class Renderer {
     gl.uniform3fv(m.uGlowPos, glows.at);
     this.#bind(0, this.shadowTex, m.uShadow);
     this.#bind(1, this.screenTex[2], m.uAo);
-    this.#scene(true);
+    this.#scene('solid');
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    this.#scene('glass');
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
   }
 

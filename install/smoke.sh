@@ -34,6 +34,13 @@ wait_for 'practice mode'
 post hire '{"person":{"id":"","name":"Zoë","role":"Tester","about":"Tests things.","brain":"","model":"","access":"read","web":false,"skills":["break-it"],"desk":99,"looks":{"hair":1,"hairColor":2826784,"skin":9067068,"top":14375490,"bottom":2375774,"wears":0,"wearColor":2306093,"keepsake":1},"pitch":1,"rate":1,"ask":[],"persona":"You test things."},"replacing":false}'
 wait_for '"name":"Zoë"'
 
+# A meeting: two people talk, one writes the notes, and everyone goes back to work.
+post meet '{"text":"Do we open on Monday?","who":["dot","otto"],"rounds":2}'
+wait_for '"meeting":{"who"'
+wait_for '"kind":"notes"'
+wait_for '"meeting":null'
+grep -q 'Do we open on Monday' .office/log.jsonl
+
 # Fire someone, reset the office, and undo it. The log and the shared folder must come through.
 echo "mine" > shared/mine.txt
 post fire '{"who":"pim","why":"Too many fonts"}'

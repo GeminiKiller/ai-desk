@@ -301,7 +301,7 @@ priv fn strip_ansi(text: str) -> str {
 
 /// Practice mode: a scripted reply, so the office works before any AI is connected. It says what
 /// it is.
-pub fn practice(job: Job, c: Coworker, team: Vec<Coworker>) -> Answer needs { Room, std.sys.Clock } {
+pub fn practice(job: Job, c: Coworker, team: Vec<Coworker>, script: str) -> Answer needs { Room, std.sys.Clock } {
     let opener = if job.kind is .Standup {
         "${c.name} here, ready to go."
     } else if job.kind is .Handoff {
@@ -315,6 +315,7 @@ pub fn practice(job: Job, c: Coworker, team: Vec<Coworker>) -> Answer needs { Ro
     if job.kind is .Ask && c.id == "marlo" && team.len() > 1 {
         for t in team { if t.id != c.id && t.desk < DESKS { text = "$text\n\nHere's how passing work along looks.\n\n@${t.id}: say hello and tell us what you do."; break } }
     }
+    if !script.is_empty() { text = script.clone() }
     std.sys.Clock.sleep(std.time.Duration { ns: SECOND })
     let a = Answer {}
     let word = ""

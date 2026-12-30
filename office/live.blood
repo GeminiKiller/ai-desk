@@ -10,6 +10,11 @@ pub shareable service Room {
     fn view() -> str;
     /// Files a message from the person at the page. Returns what went wrong, or nothing.
     fn say(to: str, text: str) -> str;
+    /// Calls people to the meeting room to answer or to discuss. Returns what went wrong, or nothing.
+    fn meet(text: str, who: Vec<str>, rounds: u64) -> str;
+    /// Goes to the notes as soon as the one who is speaking has finished.
+    fn wrap_up();
+    /// Stops someone's reply, or ends the meeting for `all`.
     fn stop(who: str);
     /// Clears a chat, so the co-worker starts over with no memory of it.
     fn fresh(who: str);
@@ -47,7 +52,7 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn say(to: str, text: str) -> str {
         let words = text.trim().clone()
-        if words.is_empty() && to != "all" { return "Write something first." }
+        if words.is_empty() { return "Write something first." }
         if words.len() > MAX_TEXT { return "That message is too long. Put it in a file in the shared folder instead." }
         let at = now_ms()
         let (trouble, lines) = state.with { mut s => s.take_message(to, words, at) }
@@ -56,13 +61,36 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         trouble
     }
 
+    fn meet(text: str, who: Vec<str>, rounds: u64) -> str {
+        if text.len() > MAX_TEXT { return "That is too long to read out. Put it in a file in the shared folder instead." }
+        let at = now_ms()
+        let (trouble, lines, entry) = state.with { mut s =>
+            let (trouble, lines) = s.call_meeting(text, who, rounds, at)
+            let entry: Option<Entry> = .None
+            if s.meet is .Some(m) { if trouble.is_empty() { entry = .Some(s.record("meeting", "", "A meeting with ${m.who.len()} ${if m.who.len() == 1 { "person" } else { "people" }}, about: ${first_words(m.topic)}", "", at)) } }
+            (trouble, lines, entry)
+        }
+        file_lines(dir, lines)
+        if entry is .Some(e) { file_entry(dir, e) }
+        publish(state)
+        trouble
+    }
+
+    fn wrap_up() {
+        state.with { mut s => s.wrap_meeting() }
+        publish(state)
+    }
+
     fn stop(who: str) {
-        state.with { mut s => s.halt(who) }
+        let at = now_ms()
+        let lines = state.with { mut s => s.halt(who, at) }
+        file_lines(dir, lines)
         publish(state)
     }
 
     fn fresh(who: str) {
         let sessions = state.with { mut s =>
+            if who == "all" && s.meet is .Some(_) { s.end_meeting() }
             let chats: Vec<Chat> = []
             for c in s.chats { if c.who != who { chats.push(c.clone()) } }
             s.chats = chats
@@ -380,23 +408,12 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
 }
 
 /// Files a message and queues the replies it needs.
-priv fn State.take_message(mut s: State, to: str, text: str, at: u64) -> (str, Vec<(str, Line)>) {
+pub fn State.take_message(mut s: State, to: str, text: str, at: u64) -> (str, Vec<(str, Line)>) {
     let lines: Vec<(str, Line)> = []
     if to == "all" {
-        if s.meeting { return ("The last stand-up is still going. Wait for it to finish.", lines) }
-        if s.team.len() == 0 { return ("Hire someone first.", lines) }
-        let costs: u64 = 0
-        for c in s.team { if c.desk < DESKS && s.costs(c) { costs += 1 } }
-        if !s.fits(costs, at) { return (s.over_limit(), lines) }
-        lines.push(("all", s.say("all", "you", if text.is_empty() { "Stand-up, everyone." } else { text }, "say", at)))
-        s.meeting = true
-        s.tell("\"kind\":\"meet\",\"on\":true")
-        for i in 0..s.team.len() {
-            if s.team[i].desk >= DESKS { continue }
-            let id = s.team[i].id.clone()
-            let job = s.queue(id, standup_text(text), .Standup, 0)
-            s.standing.push(job)
-        }
+        let trouble = s.speak_up()
+        if !trouble.is_empty() { return (trouble, lines) }
+        lines.push(("all", s.say("all", "you", text, "say", at)))
         return ("", lines)
     }
     let c = s.person(to) ?? return ("Nobody here by that name.", lines)
@@ -407,18 +424,35 @@ priv fn State.take_message(mut s: State, to: str, text: str, at: u64) -> (str, V
 }
 
 /// Drops what you asked `who` that is still waiting, and asks the reply under way to stop. What
-/// teammates or the meeting wait for stays.
-priv fn State.halt(mut s: State, who: str) {
+/// teammates or the meeting wait for stays. `all` ends the meeting instead. Returns the lines to file.
+priv fn State.halt(mut s: State, who: str, at: u64) -> Vec<(str, Line)> {
+    if who == "all" {
+        if s.meet is .None { return [] }
+        s.end_meeting()
+        return [("all", s.say("all", "you", "You ended the meeting.", "end", at))]
+    }
     let kept: Vec<Job> = []
     let more = false
     for j in s.waiting {
-        let owed = j.kind is .Handoff | .Standup
+        let owed = j.kind is .Handoff || j.kind.in_meeting()
         if j.who != who || owed { kept.push(j.clone()) }
         if j.who == who && owed { more = true }
     }
     s.waiting = kept
     let i = s.slot(who)
     if s.status[i].job != 0 { s.status[i].stop = true } else if !more { s.set_doing(who, IDLE, "") }
+    []
+}
+
+/// The start of a text, short enough for one line in the log.
+priv fn first_words(text: str) -> str {
+    let out = ""
+    for word in text.replace("\n", " ").split(" ") {
+        if word.is_empty() { continue }
+        if out.len() + word.len() > 90 { return "$out ..." }
+        out = if out.is_empty() { word.clone() } else { "$out $word" }
+    }
+    out
 }
 
 /// Gives `c` a desk and adds them to the team.

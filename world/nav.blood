@@ -24,7 +24,12 @@ pub fn Floor.new() -> Floor {
         let d = desk_place(i)
         f.block_box(d.x, d.z, 0.80, 0.46)
     }
-    f.block_box(MEET_X, MEET_Z, 1.10, 1.10)
+    // The meeting table with its chairs, then the walls round it with a gap for the door.
+    f.block_box(MEET_X, MEET_Z + 0.20, 1.20, 2.10)
+    f.block_box((GLASS_X + ROOM_X) * 0.5, GLASS_BACK, (ROOM_X - GLASS_X) * 0.5, 0.20)
+    f.block_box((GLASS_X + ROOM_X) * 0.5, GLASS_FRONT, (ROOM_X - GLASS_X) * 0.5, 0.20)
+    f.block_box(GLASS_X, (GLASS_BACK + DOOR_FAR) * 0.5, 0.20, (DOOR_FAR - GLASS_BACK) * 0.5 + 0.12)
+    f.block_box(GLASS_X, (DOOR_NEAR + GLASS_FRONT) * 0.5, 0.20, (GLASS_FRONT - DOOR_NEAR) * 0.5 + 0.12)
     f.block_box(7.4, -6.0, 2.6, 0.62)
     f.block_box(-9.6, -5.0, 0.55, 0.95)
     f.block_box(-9.25, -3.55, 0.35, 0.35)
@@ -156,8 +161,8 @@ pub fn Floor.route(f: Floor, from: Spot, to: Spot) -> Vec<Spot> {
 
 test "a route goes round the meeting table and arrives" {
     let f = Floor.new()
-    let from = Spot.new(MEET_X - 2.0, MEET_Z)
-    let to = Spot.new(MEET_X + 2.0, MEET_Z)
+    let from = Spot.new(MEET_X - 1.75, MEET_Z)
+    let to = Spot.new(MEET_X + 1.75, MEET_Z)
     let path = f.route(from, to)
     assert path.len() >= 2
     assert path[path.len() - 1] == to
@@ -165,6 +170,24 @@ test "a route goes round the meeting table and arrives" {
     for p in path {
         assert f.clear_line(here, p)
         here = p
+    }
+}
+
+test "the only way into the meeting room is its door" {
+    let f = Floor.new()
+    for i in 0..MEET_SEATS {
+        let (seat, _) = meet_seat(i)
+        let here = seat_spot(i)
+        let through = false
+        for p in f.route(here, Spot.new(seat.x, seat.z)) {
+            if (here.x < GLASS_X) != (p.x < GLASS_X) {
+                let z = std.f32.lerp(here.z, p.z, (GLASS_X - here.x) / (p.x - here.x))
+                assert z > DOOR_FAR && z < DOOR_NEAR
+                through = true
+            }
+            here = p
+        }
+        assert through
     }
 }
 
