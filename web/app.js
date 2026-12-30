@@ -300,7 +300,7 @@ function label(now) {
 const sign = el('div', { id: 'sign', hidden: true, on: { click: () => chat.show('all') } }, el('b'));
 $('tags').append(sign);
 
-const bare = (s) => s.replace(/^\s*@[\w-]+:.*$/gm, '').replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
+const bare = (s) => chat.names(s.replace(/^\s*@[\w-]+:.*$/gm, '')).replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
 const tail = (s) => { const t = bare(s.slice(-240)); return t.length > 64 ? `… ${t.slice(-64).replace(/^\S*\s/, '')}` : t || '…'; };
 const headOf = (s) => { const t = bare(s.slice(0, 400)); return t.length > 84 ? `${t.slice(0, 84).replace(/\s\S*$/, '')} …` : t; };
 

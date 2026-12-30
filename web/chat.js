@@ -192,7 +192,7 @@ export class Chat {
     const { app } = this, lines = app.state.chats[p?.id ?? 'all'] ?? [], title = p ? `Chat with ${p.name}` : 'Meetings';
     if (!lines.length) { app.note(p ? `You have not talked to ${p.name} yet.` : 'There has been no meeting yet.'); return; }
     const name = (l) => (l.who === 'you' ? app.state.settings.boss || 'You' : app.known(l.who)?.name ?? l.who);
-    const text = lines.filter((l) => l.kind !== 'trouble' && l.kind !== 'end').map((l) => `${name(l)}${l.kind === 'notes' ? ' wrote the notes' : ''}, ${new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}\n${p ? l.text : this.#names(l.text)}`).join('\n\n');
+    const text = lines.filter((l) => l.kind !== 'trouble' && l.kind !== 'end').map((l) => `${name(l)}${l.kind === 'notes' ? ' wrote the notes' : ''}, ${new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}\n${p ? l.text : this.names(l.text)}`).join('\n\n');
     const link = el('a', { href: URL.createObjectURL(new Blob([`${title}${p ? `, ${p.role}` : ''}\n\n${text}\n`], { type: 'text/plain;charset=utf-8' })), download: `${title}.txt` });
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
@@ -235,14 +235,14 @@ export class Chat {
     }
     if (l.kind === 'pass') return el('p', { class: 'msg aside', title: when }, `${from?.name ?? l.who} has nothing to add.`);
     if (l.kind === 'notes') return this.#notes(l, from, when);
-    const room = app.open === 'all', body = el('div', {}, room ? prose(this.#names(l.text)) : this.#reply(l.text));
-    const copy = el('button', { type: 'button', class: 'take', 'aria-label': `Copy what ${from?.name ?? l.who} said`, on: { click: () => copyReply(room ? this.#names(l.text) : l.text, body, copy) } }, 'Copy');
+    const room = app.open === 'all', body = el('div', {}, room ? prose(this.names(l.text)) : this.#reply(l.text));
+    const copy = el('button', { type: 'button', class: 'take', 'aria-label': `Copy what ${from?.name ?? l.who} said`, on: { click: () => copyReply(room ? this.names(l.text) : l.text, body, copy) } }, 'Copy');
     if (!room) return el('div', { class: 'msg', title: when }, body, copy);
     return el('div', { class: 'msg from', title: when }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, copy));
   }
 
   // In the meeting room people write `@otto` to call on someone. You read the name.
-  #names(text) {
+  names(text) {
     let out = text.replace(/(^|[^\w@/.])@([\w-]*\w)/g, (all, before, id) => { const p = this.app.known(id.toLowerCase()); return p ? before + p.name : all; });
     for (const you of ['the boss', 'The boss', this.app.state.settings.boss]) if (you) out = out.replaceAll(`@${you}`, you);
     return out;
@@ -250,7 +250,7 @@ export class Chat {
 
   // What a meeting ended with. Each job in it can be given out from here.
   #notes(l, from, when) {
-    const { app } = this, text = this.#names(l.text);
+    const { app } = this, text = this.names(l.text);
     const give = (to, job) => el('button', { type: 'button', class: 'give', on: { click: () => {
       this.show(to.id);
       this.box.value = `From the meeting: ${job}`;
@@ -258,7 +258,7 @@ export class Chat {
       this.#grow();
       this.box.focus();
     } } }, `Ask ${to.name} to start`);
-    const body = el('div', {}, this.#reply(l.text, (to, job) => el('div', { class: 'slip' }, app.face(to, 56), el('div', {}, el('b', {}, to.name), prose(this.#names(job)), give(to, this.#names(job))))));
+    const body = el('div', {}, this.#reply(l.text, (to, job) => el('div', { class: 'slip' }, app.face(to, 56), el('div', {}, el('b', {}, to.name), prose(this.names(job)), give(to, this.names(job))))));
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': 'Copy the notes', on: { click: () => copyReply(text, body, copy) } }, 'Copy the notes');
     return el('div', { class: 'msg notes', title: when }, el('div', { class: 'by' }, from && app.face(from, 72), el('div', {}, el('b', {}, 'Notes from the meeting'), `Written by ${from?.name ?? l.who}`)), body, copy);
   }
@@ -267,7 +267,7 @@ export class Chat {
   #reply(text, slip = (to, job) => el('div', { class: 'slip' }, this.app.face(to, 56), el('div', {}, el('b', {}, `Passed to ${to.name}`), prose(job)))) {
     const out = document.createDocumentFragment();
     let part = [], fenced = false;
-    const flush = () => { if (part.join('').trim()) out.append(prose(this.app.open === 'all' ? this.#names(part.join('\n')) : part.join('\n'))); part = []; };
+    const flush = () => { if (part.join('').trim()) out.append(prose(this.app.open === 'all' ? this.names(part.join('\n')) : part.join('\n'))); part = []; };
     for (const line of text.split('\n')) {
       if (/^\s*```/.test(line)) fenced = !fenced;
       const m = !fenced && line.match(/^\s*(?:[-*]\s+)?\**@([\w-]+)\**\s*:\**\s*(.+)$/);
@@ -310,7 +310,7 @@ export class Chat {
       const near = this.#near(), here = now.room === room;
       // They may still be busy with something in another room.
       const doing = !here && now.doing > DOING.thinking ? (room ? `${p.name} finishes something else first` : `${p.name} is speaking in the meeting room`) : now.step || (now.draft ? '' : room && app.state.meeting.writing ? `${p.name} is writing the notes` : `${p.name} is thinking`);
-      const parts = [here && now.draft && (room ? prose(this.#names(now.draft)) : this.#reply(now.draft)), doing && el('p', { class: 'step' }, doing)].filter(Boolean);
+      const parts = [here && now.draft && (room ? prose(this.names(now.draft)) : this.#reply(now.draft)), doing && el('p', { class: 'step' }, doing)].filter(Boolean);
       if (this.live?.dataset.who !== id) { this.live?.remove(); this.live = null; }
       if (!this.live) {
         this.words = room ? el('div') : null;

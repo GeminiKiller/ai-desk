@@ -66,8 +66,8 @@ pub fn State.call_meeting(mut s: State, text: str, names: Vec<str>, rounds: u64,
     if often == 1 {
         m.left = []
         s.meet = .Some(m.clone())
-        s.tell_meeting()
         for id in order { s.standing.push(s.queue(id, standup_text(topic), .Standup, m.from)) }
+        s.tell_meeting()
     } else {
         s.meet = .Some(m.clone())
         s.next_turn()
