@@ -1,0 +1,114 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: 0.0.26
+
+jobs:
+  build:
+    name: ${{ matrix.kind }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built for plain processors, so the program also starts on old computers.
+          - { kind: linux-x64, on: ubuntu-24.04, target: x86_64-unknown-linux-musl, cpu: x86-64 }
+          - { kind: linux-arm64, on: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, cpu: generic }
+          - { kind: mac, on: macos-15, target: aarch64-apple-darwin, cpu: "" }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get what Blood needs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q clang lld musl-dev
+      - name: Get Blood
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" | BLOOD_VERSION="$BLOOD_VERSION" sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check and test
+        run: blood check && blood test
+      - name: Check that the 3D office still builds
+        if: matrix.kind == 'linux-x64'
+        run: blood build world --emit cdylib --target wasm32-unknown-unknown -o "$RUNNER_TEMP/office.wasm"
+      - name: Build
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          if [ -n "$CPU" ]; then export BLOOD_CPU="$CPU"; fi
+          blood build office.main -o deskmates --release --target "${{ matrix.target }}"
+      - name: Try it out
+        run: install/smoke.sh ./deskmates
+      - name: Pack
+        run: install/pack.sh "${{ matrix.kind }}" ./deskmates
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.kind }}
+          path: dist/deskmates-*
+          if-no-files-found: error
+
+  # Blood calls its Windows support experimental, so a problem here does not hold up the others.
+  windows:
+    name: windows-x64
+    runs-on: windows-2025
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get Blood
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
+          & "$env:RUNNER_TEMP\install-blood.ps1" -Version $env:BLOOD_VERSION
+          "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+      - name: Check and test
+        shell: pwsh
+        run: |
+          blood check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          blood test
+      - name: Build
+        shell: pwsh
+        env:
+          BLOOD_CPU: x86-64
+        run: blood build office.main -o deskmates.exe --release
+      - name: Try it out
+        shell: bash
+        run: install/smoke.sh ./deskmates.exe
+      - name: Pack
+        shell: bash
+        run: install/pack.sh windows-x64 ./deskmates.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: dist/deskmates-*
+          if-no-files-found: error
+
+  # A tag such as v1.0.0 publishes the downloads that install.sh and install.ps1 fetch.
+  publish:
+    if: ${{ !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [build, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum deskmates-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Deskmates ${GITHUB_REF_NAME#v}" --generate-notes ./*

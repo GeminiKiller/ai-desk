@@ -1,0 +1,17 @@
+DESKMATES
+
+To open the office
+  Mac       double-click "Start Deskmates"
+  Windows   double-click "deskmates"
+  Linux     run ./deskmates in this folder
+
+Your browser opens by itself. Keep the small text window open while you use the office. Closing
+that window closes the office.
+
+What is in this folder
+  shared    files you want your co-workers to see. They work in here.
+  team      one text file for each co-worker. Copy one to a friend and they can hire the same person.
+  bench     people who are ready to start.
+  skills    how-to notes the co-workers follow.
+
+Everything stays on this computer, except the messages you send, which go to the AI you chose.

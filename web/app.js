@@ -212,7 +212,7 @@ for (let i = 0; i < DESKS; i++) {
 }
 
 const hour = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
-let last = 0, still = 0;
+let last = 0, still = 0, drawn = false, cost = 0, before = 0;
 
 function draw(dt) {
   if (!world) return;
@@ -225,13 +225,19 @@ function draw(dt) {
 function frame(now) {
   requestAnimationFrame(frame);
   const ms = now - last;
+  // The first call after a drawing tells how long that drawing held things up. Without a graphics
+  // chip it can be long, so the page then waits a while before the next one, and buttons stay quick.
+  // One slow drawing alone does not count, as that also happens when you come back to the page.
+  if (drawn) { cost = Math.min(ms, before, 600); before = ms; drawn = false; }
+  if (cost > 90 && ms < cost * 3) return;
   // With reduced motion on, things jump to where they are going and the picture refreshes slowly.
   if (calm.matches && !app.preview && ms < 400) return;
   last = now;
   if (calm.matches) for (let i = 0; i < 24; i++) world.frame(0.1, hour(), renderer.aspect);
   if (app.preview) app.preview(renderer, now / 1000);
   draw(Math.min(ms / 1000, 0.1));
-  if (still > 20) renderer.pace(ms); else still++;
+  if (still > 20) renderer.pace(cost); else still++;
+  drawn = true;
   label(now);
   hover();
 }
