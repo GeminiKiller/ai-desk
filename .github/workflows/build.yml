@@ -51,18 +51,18 @@ jobs:
           CPU: ${{ matrix.cpu }}
         run: |
           if [ -n "$CPU" ]; then export BLOOD_CPU="$CPU"; fi
-          blood build office.main -o deskmates --release --target "${{ matrix.target }}"
+          blood build office.main -o ai-desk --release --target "${{ matrix.target }}"
       - name: Try it out
-        run: install/smoke.sh ./deskmates
+        run: install/smoke.sh ./ai-desk
       - name: Check that the preview still builds
         if: matrix.kind == 'linux-x64'
-        run: preview/build.sh ./deskmates && rm -r dist/preview
+        run: preview/build.sh ./ai-desk && rm -r dist/preview
       - name: Pack
-        run: install/pack.sh "${{ matrix.kind }}" ./deskmates
+        run: install/pack.sh "${{ matrix.kind }}" ./ai-desk
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.kind }}
-          path: dist/deskmates-*
+          path: dist/ai-desk-*
           if-no-files-found: error
       - name: Publish
         if: startsWith(github.ref, 'refs/tags/v')
@@ -98,17 +98,17 @@ jobs:
         shell: pwsh
         env:
           BLOOD_CPU: x86-64
-        run: blood build office.main -o deskmates.exe --release
+        run: blood build office.main -o ai-desk.exe --release
       - name: Try it out
         shell: bash
-        run: install/smoke.sh ./deskmates.exe
+        run: install/smoke.sh ./ai-desk.exe
       - name: Pack
         shell: bash
-        run: install/pack.sh windows-x64 ./deskmates.exe
+        run: install/pack.sh windows-x64 ./ai-desk.exe
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x64
-          path: dist/deskmates-*
+          path: dist/ai-desk-*
           if-no-files-found: error
       - name: Publish
         if: startsWith(github.ref, 'refs/tags/v')

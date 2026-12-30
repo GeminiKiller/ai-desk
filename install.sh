@@ -1,10 +1,13 @@
 #!/bin/sh
-# Puts Deskmates in a folder called Deskmates in your home folder, and opens it.
+# Puts AI Desk in a folder called "AI Desk" in your home folder, and opens it.
 # Run it again to update: your team, skills, chats and files stay as they are.
 set -eu
 
-repo="${DESKMATES_REPO:-GeminiKiller/ai-desk}"
-home="${DESKMATES_HOME:-$HOME/Deskmates}"
+repo="${AI_DESK_REPO:-GeminiKiller/ai-desk}"
+home="${AI_DESK_HOME:-$HOME/AI Desk}"
+# Version 1.0.0 was called Deskmates. An office from then is updated in the folder where it is,
+# because Claude Code files conversations by folder, and people would forget theirs after a move.
+if [ -z "${AI_DESK_HOME:-}" ] && [ ! -e "$home" ] && [ -f "$HOME/Deskmates/web/index.html" ]; then home="$HOME/Deskmates"; fi
 
 say() { printf '%s\n' "$@"; }
 stop() { say "" "$@" "" >&2; exit 1; }
@@ -13,28 +16,29 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64 | Linux-amd64) kind=linux-x64 ;;
   Linux-aarch64 | Linux-arm64) kind=linux-arm64 ;;
   Darwin-arm64) kind=mac ;;
-  Darwin-*) stop "Deskmates needs a Mac with an Apple chip (M1 or newer). This one has an Intel chip." ;;
+  Darwin-*) stop "AI Desk needs a Mac with an Apple chip (M1 or newer). This one has an Intel chip." ;;
   *) stop "This installer is for Mac and Linux. On Windows, use the line for Windows in the instructions." ;;
 esac
 
 if [ "$kind" = mac ]; then
   major="$(sw_vers -productVersion | cut -d. -f1)"
-  [ "$major" -ge 15 ] || stop "Deskmates needs macOS 15 or newer. This Mac has version $(sw_vers -productVersion)."
+  [ "$major" -ge 15 ] || stop "AI Desk needs macOS 15 or newer. This Mac has version $(sw_vers -productVersion)."
 fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-file="deskmates-$kind.tar.gz"
-from="${DESKMATES_FROM:-https://github.com/$repo/releases/latest/download}"
+file="ai-desk-$kind.tar.gz" old="deskmates-$kind.tar.gz"
+from="${AI_DESK_FROM:-https://github.com/$repo/releases/latest/download}"
 
-say "Getting Deskmates."
+say "Getting AI Desk."
 offline="The download did not work. Check that you are online, then try again."
 get() { curl -fsSL "$from/$1" -o "$work/$1" 2>/dev/null; }
-if ! get "$file"; then
+if ! get "$file" && ! { file="$old"; get "$file"; }; then
   # A new version can be out before its file for this kind of computer is. Then take the newest one that has it.
-  [ -z "${DESKMATES_FROM:-}" ] || stop "$offline"
-  from="$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=20" 2>/dev/null | tr ',' '\n' | sed -n "s#.*\"browser_download_url\": *\"\(.*\)/$file\".*#\1#p" | head -n 1)"
-  if [ -z "$from" ] || ! get "$file"; then stop "$offline"; fi
+  [ -z "${AI_DESK_FROM:-}" ] || stop "$offline"
+  link="$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=20" 2>/dev/null | tr ',' '\n' | sed -nE "s#.*\"browser_download_url\": *\"([^\"]*/(ai-desk|deskmates)-$kind\.tar\.gz)\".*#\1#p" | head -n 1)"
+  file="${link##*/}" from="${link%/*}"
+  if [ -z "$link" ] || ! get "$file"; then stop "$offline"; fi
   say "The newest version is not ready for this kind of computer yet, so you get the one before it."
 fi
 # Version 1.0.0 has one list for all systems.
@@ -47,7 +51,15 @@ if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$work/$file" | c
 [ -n "$want" ] && [ "$want" = "$got" ] || stop "The download is damaged, so nothing was installed. Please try again."
 
 tar -xzf "$work/$file" -C "$work"
-new="$work/Deskmates"
+new="$work/AI Desk"
+if [ ! -d "$new" ]; then
+  mv "$work/Deskmates" "$new"
+  mv "$new/deskmates" "$new/ai-desk"
+  [ "$kind" != mac ] || mv "$new/Start Deskmates.command" "$new/Start AI Desk.command"
+  for f in READ-ME-FIRST.txt "Start AI Desk.command"; do
+    [ ! -f "$new/$f" ] || { sed 's/DESKMATES/AI DESK/; s/Deskmates/AI Desk/; s/deskmates/ai-desk/' "$new/$f" > "$work/text" && cat "$work/text" > "$new/$f"; }
+  done
+fi
 
 if [ -d "$home" ] && [ ! -f "$home/web/index.html" ] && [ -n "$(ls -A "$home")" ]; then
   stop "There is already a folder at $home with other things in it." "Rename that folder, then run the same line again."
@@ -58,9 +70,10 @@ if [ -f "$home/web/index.html" ]; then
   say "Updating the office in $home. Your team, skills and files stay as they are."
   rm -rf "$home/web"
   # Moving the program into place works even while the old one is running.
-  cp "$new/deskmates" "$home/deskmates.new" && mv -f "$home/deskmates.new" "$home/deskmates"
+  cp "$new/ai-desk" "$home/ai-desk.new" && mv -f "$home/ai-desk.new" "$home/ai-desk"
+  rm -f "$home/deskmates" "$home/Start Deskmates.command"
   cp -R "$new/web" "$home/web"
-  for f in "$new"/*; do [ -f "$f" ] && [ "$(basename "$f")" != deskmates ] && cp "$f" "$home/"; done
+  for f in "$new"/*; do [ -f "$f" ] && [ "$(basename "$f")" != ai-desk ] && cp "$f" "$home/"; done
   for s in "$new"/skills/*; do [ -e "$home/skills/$(basename "$s")" ] || cp -R "$s" "$home/skills/"; done
 else
   cp -R "$new/." "$home/"
@@ -69,12 +82,13 @@ fi
 if [ "$kind" != mac ]; then
   apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   if mkdir -p "$apps" 2>/dev/null; then
-    cat > "$apps/deskmates.desktop" <<ENTRY
+    rm -f "$apps/deskmates.desktop"
+    cat > "$apps/ai-desk.desktop" <<ENTRY
 [Desktop Entry]
 Type=Application
-Name=Deskmates
+Name=AI Desk
 Comment=A 3D office for AI co-workers
-Exec="$home/deskmates"
+Exec="$home/ai-desk"
 Icon=$home/web/icon.svg
 Terminal=true
 Categories=Office;
@@ -82,11 +96,11 @@ ENTRY
   fi
 fi
 
-say "" "Deskmates is in $home"
-if [ "$kind" = mac ]; then say "To open it another day, double-click \"Start Deskmates\" in that folder."
-else say "To open it another day, choose Deskmates in your list of programs, or run $home/deskmates"; fi
+say "" "AI Desk is in $home"
+if [ "$kind" = mac ]; then say "To open it another day, double-click \"Start AI Desk\" in that folder."
+else say "To open it another day, choose AI Desk in your list of programs, or run \"$home/ai-desk\""; fi
 
-[ "${DESKMATES_START:-yes}" = yes ] || exit 0
+[ "${AI_DESK_START:-yes}" = yes ] || exit 0
 rm -rf "$work"
 trap - EXIT
-exec "$home/deskmates" </dev/null
+exec "$home/ai-desk" </dev/null

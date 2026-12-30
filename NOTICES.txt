@@ -1,4 +1,4 @@
-Deskmates contains work by other people, listed here with its terms.
+AI Desk contains work by other people, listed here with its terms.
 
 Barlow and Barlow Condensed, the typefaces in web/fonts
   SIL Open Font License 1.1, in full in web/fonts/OFL.txt

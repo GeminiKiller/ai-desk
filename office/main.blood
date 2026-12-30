@@ -1,4 +1,4 @@
-/// Deskmates: a 3D office for AI co-workers, on your own computer.
+/// AI Desk: a 3D office for AI co-workers, on your own computer.
 namespace office
 
 priv const FIRST_PORT: u16 = 4747
@@ -15,7 +15,7 @@ priv struct Stop { message: str }
 pub fn main() -> u8 needs { std.sys.Host } {
     // The workers read the environment too, so they all share one copy of it.
     provide { std.tasks.PoolTasks, std.sys.Env.Snapshot } {
-        let args: Cli = try { cli.try_parse_env_as<Cli>("deskmates", "")? } catch { u => return cli.report(u) }
+        let args: Cli = try { cli.try_parse_env_as<Cli>("ai-desk", "")? } catch { u => return cli.report(u) }
         try { run(args)?; 0 } catch {
             Stop { message } => {
                 std.sys.Stdio.eprintln(message)
@@ -26,12 +26,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
 }
 
 priv fn run(args: Cli) needs { std.sys.Host, std.tasks.Tasks } fails { Stop } {
-    let dir = office_dir(args.dir) ?? fail Stop { message: "Deskmates can't find its files. Keep the program inside the Deskmates folder and start it from there." }
+    let dir = office_dir(args.dir) ?? fail Stop { message: "AI Desk can't find its files. Keep the program inside the AI Desk folder and start it from there." }
     let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, ".office"))
     // Two offices on the same files would overwrite each other, so a second start only opens the
     // page of the first. The lock goes when the program does, however that happens.
     let door = std.path.join(dir, ".office/address")
-    let key = std.sys.Fs.open(std.path.join(dir, ".office/lock"), std.sys.OpenHow.Append) catch { e => fail Stop { message: "Deskmates can't write to its folder, $dir. The computer said: $e" } }
+    let key = std.sys.Fs.open(std.path.join(dir, ".office/lock"), std.sys.OpenHow.Append) catch { e => fail Stop { message: "AI Desk can't write to its folder, $dir. The computer said: $e" } }
     defer { let _: Option<()> = try std.sys.Fs.close(move key) }
     let mine: Option<()> = try std.sys.Fs.lock(key, std.os.FlockMode.ExclusiveNonBlocking)
     if mine is .None {
@@ -45,14 +45,14 @@ priv fn run(args: Cli) needs { std.sys.Host, std.tasks.Tasks } fails { Stop } {
             try { serve(args, dir)?; "" } catch { Stop { message } => message }
         }
     } catch {
-        std.sys.IoError { .. } => "Deskmates could not start on this computer."
+        std.sys.IoError { .. } => "AI Desk could not start on this computer."
     }
     if !trouble.is_empty() { fail Stop { message: trouble } }
 }
 
 /// Opens the door, puts the workers to work, and stays until the window is closed.
 priv fn serve(args: Cli, dir: str) needs { std.sys.Host, std.tasks.Tasks, http.SseHub, Room } fails { Stop } {
-    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch { e => fail Stop { message: "Deskmates could not start: $e" } }
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch { e => fail Stop { message: "AI Desk could not start: $e" } }
     defer { let _: Option<()> = try std.sys.Signals.close(move signals) }
     let (server, handle) = open_door(args.port)?
     let port = handle.port()

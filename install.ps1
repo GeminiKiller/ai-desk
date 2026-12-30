@@ -1,30 +1,38 @@
-# Puts Deskmates in a folder called Deskmates in your user folder, and opens it.
+# Puts AI Desk in a folder called "AI Desk" in your user folder, and opens it.
 # Run it again to update: your team, skills, chats and files stay as they are.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$repo = if ($env:DESKMATES_REPO) { $env:DESKMATES_REPO } else { 'GeminiKiller/ai-desk' }
-$place = if ($env:DESKMATES_HOME) { $env:DESKMATES_HOME } else { Join-Path $env:USERPROFILE 'Deskmates' }
-$from = if ($env:DESKMATES_FROM) { $env:DESKMATES_FROM } else { "https://github.com/$repo/releases/latest/download" }
-$file = 'deskmates-windows-x64.zip'
-$work = Join-Path ([IO.Path]::GetTempPath()) ("deskmates-" + [guid]::NewGuid().ToString('N'))
+$repo = if ($env:AI_DESK_REPO) { $env:AI_DESK_REPO } else { 'GeminiKiller/ai-desk' }
+$place = if ($env:AI_DESK_HOME) { $env:AI_DESK_HOME } else { Join-Path $env:USERPROFILE 'AI Desk' }
+# Version 1.0.0 was called Deskmates. An office from then is updated in the folder where it is,
+# because Claude Code files conversations by folder, and people would forget theirs after a move.
+$before = Join-Path $env:USERPROFILE 'Deskmates'
+if (-not $env:AI_DESK_HOME -and -not (Test-Path $place) -and (Test-Path (Join-Path $before 'web\index.html'))) { $place = $before }
+$from = if ($env:AI_DESK_FROM) { $env:AI_DESK_FROM } else { "https://github.com/$repo/releases/latest/download" }
+$file = 'ai-desk-windows-x64.zip'
+$old = 'deskmates-windows-x64.zip'
+$work = Join-Path ([IO.Path]::GetTempPath()) ("ai-desk-" + [guid]::NewGuid().ToString('N'))
 
 # Wrapped in a function so that a problem ends the script and not the whole window.
-function Install-Deskmates {
-    if (-not [Environment]::Is64BitOperatingSystem) { Write-Host 'Deskmates needs a 64-bit Windows.'; return }
+function Install-AiDesk {
+    if (-not [Environment]::Is64BitOperatingSystem) { Write-Host 'AI Desk needs a 64-bit Windows.'; return }
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     try {
-        Write-Host 'Getting Deskmates.'
+        Write-Host 'Getting AI Desk.'
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         try {
             try { Invoke-WebRequest -UseBasicParsing "$from/$file" -OutFile (Join-Path $work $file) } catch {
-                # A new version can be out before its file for Windows is. Then take the newest one that has it.
-                if ($env:DESKMATES_FROM) { throw }
-                $all = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=20"
-                $older = $all.assets | Where-Object { $_.name -eq $file } | Select-Object -First 1
-                $from = $older.browser_download_url -replace '/[^/]*$', ''
-                Invoke-WebRequest -UseBasicParsing "$from/$file" -OutFile (Join-Path $work $file)
-                Write-Host 'The newest version is not ready for Windows yet, so you get the one before it.'
+                try { Invoke-WebRequest -UseBasicParsing "$from/$old" -OutFile (Join-Path $work $old); $file = $old } catch {
+                    # A new version can be out before its file for Windows is. Then take the newest one that has it.
+                    if ($env:AI_DESK_FROM) { throw }
+                    $all = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=20"
+                    $older = $all.assets | Where-Object { $_.name -in $file, $old } | Select-Object -First 1
+                    $from = $older.browser_download_url -replace '/[^/]*$', ''
+                    $file = $older.name
+                    Invoke-WebRequest -UseBasicParsing "$from/$file" -OutFile (Join-Path $work $file)
+                    Write-Host 'The newest version is not ready for Windows yet, so you get the one before it.'
+                }
             }
             # Version 1.0.0 has one list for all systems.
             try { Invoke-WebRequest -UseBasicParsing "$from/$file.sha256" -OutFile (Join-Path $work 'sums') }
@@ -37,15 +45,25 @@ function Install-Deskmates {
         if (-not $want -or $want -ne $got) { Write-Host 'The download is damaged, so nothing was installed. Please try again.'; return }
 
         Expand-Archive -Path (Join-Path $work $file) -DestinationPath $work
-        $new = Join-Path $work 'Deskmates'
+        $new = Join-Path $work 'AI Desk'
+        if (-not (Test-Path $new)) {
+            Rename-Item (Join-Path $work 'Deskmates') 'AI Desk'
+            Rename-Item (Join-Path $new 'deskmates.exe') 'ai-desk.exe'
+            $text = Join-Path $new 'READ-ME-FIRST.txt'
+            (Get-Content $text) -creplace 'DESKMATES', 'AI DESK' -creplace 'Deskmates', 'AI Desk' -creplace 'deskmates', 'ai-desk' | Set-Content $text
+        }
         $there = Test-Path (Join-Path $place 'web\index.html')
 
         if ($there) {
             Write-Host "Updating the office in $place. Your team, skills and files stay as they are."
-            try { Copy-Item (Join-Path $new 'deskmates.exe') $place -Force } catch { Write-Host 'Close the office window first, then run this again.'; return }
+            try {
+                Remove-Item (Join-Path $place 'deskmates.exe') -Force -ErrorAction Ignore
+                if (Test-Path (Join-Path $place 'deskmates.exe')) { throw }
+                Copy-Item (Join-Path $new 'ai-desk.exe') $place -Force
+            } catch { Write-Host 'Close the office window first, then run this again.'; return }
             Remove-Item -Recurse -Force (Join-Path $place 'web')
             Copy-Item -Recurse (Join-Path $new 'web') $place
-            Get-ChildItem -File $new | Where-Object Name -ne 'deskmates.exe' | Copy-Item -Destination $place -Force
+            Get-ChildItem -File $new | Where-Object Name -ne 'ai-desk.exe' | Copy-Item -Destination $place -Force
             Get-ChildItem (Join-Path $new 'skills') | Where-Object { -not (Test-Path (Join-Path $place "skills\$($_.Name)")) } | Copy-Item -Destination (Join-Path $place 'skills') -Recurse
         } elseif ((Test-Path $place) -and (Get-ChildItem -Force $place)) {
             Write-Host "There is already a folder at $place with other things in it. Rename that folder, then run the same line again."
@@ -55,19 +73,21 @@ function Install-Deskmates {
             Copy-Item -Recurse (Join-Path $new '*') $place
         }
 
-        Write-Host "`nDeskmates is in $place"
+        Write-Host "`nAI Desk is in $place"
         try {
             $shell = New-Object -ComObject WScript.Shell
-            $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Deskmates.lnk'))
-            $link.TargetPath = Join-Path $place 'deskmates.exe'
+            $menu = [Environment]::GetFolderPath('Programs')
+            Remove-Item (Join-Path $menu 'Deskmates.lnk') -Force -ErrorAction Ignore
+            $link = $shell.CreateShortcut((Join-Path $menu 'AI Desk.lnk'))
+            $link.TargetPath = Join-Path $place 'ai-desk.exe'
             $link.WorkingDirectory = $place
             $link.Save()
-            Write-Host 'To open it another day, choose Deskmates in the Start menu.'
-        } catch { Write-Host 'To open it another day, double-click "deskmates" in that folder.' }
-        if ($env:DESKMATES_START -ne 'no') { Start-Process (Join-Path $place 'deskmates.exe') -WorkingDirectory $place }
+            Write-Host 'To open it another day, choose AI Desk in the Start menu.'
+        } catch { Write-Host 'To open it another day, double-click "ai-desk" in that folder.' }
+        if ($env:AI_DESK_START -ne 'no') { Start-Process (Join-Path $place 'ai-desk.exe') -WorkingDirectory $place }
     } finally {
         Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
     }
 }
 
-Install-Deskmates
+Install-AiDesk

@@ -172,7 +172,7 @@ function show(id) {
   c.button.title = st.step || '';
   world?.doing(p.desk, st.doing);
   const waiting = app.state.team.filter((q) => app.status(q.id).doing === DOING.ready).length;
-  document.title = waiting ? `(${waiting}) Deskmates` : 'Deskmates';
+  document.title = waiting ? `(${waiting}) AI Desk` : 'AI Desk';
 }
 
 function plate() {

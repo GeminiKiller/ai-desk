@@ -31,7 +31,7 @@ export async function call(name, body = {}) {
     headers: { 'Content-Type': 'application/json', 'X-Office': '1' },
     body: JSON.stringify(body),
   }).catch(() => null);
-  if (!reply) throw new Error('The office did not answer. Is Deskmates still running?');
+  if (!reply) throw new Error('The office did not answer. Is AI Desk still running?');
   if (!reply.ok) throw new Error((await reply.text()) || 'That did not work.');
 }
 

@@ -3,7 +3,7 @@
 // a claude.ai artifact, replies come from Claude on the viewer's own account. Anywhere else the
 // team follows a script.
 (() => {
-  const KEY = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
+  const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
   const PARTS = { chats: ['chats'], team: ['team', 'bench', 'skills'], settings: ['settings'] };
   const WORDS = { chats: 'chats', team: 'team and skills', settings: 'settings and notice' };
   const fresh = () => ({ chats: {}, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0 } });
@@ -15,7 +15,7 @@
 
   // What is kept in this browser between visits.
   const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, chats: s.chats, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
-  const kept = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+  const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
   const opened = (async () => {
     const box = await (await web('office.json')).json();

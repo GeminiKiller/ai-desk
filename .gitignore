@@ -4,6 +4,6 @@
 *.log
 .DS_Store
 node_modules/
-/deskmates
-/deskmates.exe
+/ai-desk
+/ai-desk.exe
 /office.ir

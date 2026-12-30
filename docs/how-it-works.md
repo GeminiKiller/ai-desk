@@ -27,17 +27,17 @@ You need Blood 0.0.26, Clang 16 or newer and, for the 3D part, `wasm-ld` (in the
 
 ```sh
 blood test
-blood build office.main -o deskmates --release
+blood build office.main -o ai-desk --release
 blood build world --emit cdylib --target wasm32-unknown-unknown -o web/office.wasm
 ```
 
-`install/smoke.sh ./deskmates` starts the program on a copy of the files and checks that people answer. `web/office.wasm` is kept in the repository so that the page works without that last build.
+`install/smoke.sh ./ai-desk` starts the program on a copy of the files and checks that people answer. `web/office.wasm` is kept in the repository so that the page works without that last build.
 
 To put out a new version, [make a release](https://github.com/GeminiKiller/ai-desk/releases/new) with a new tag such as `v1.0.0`. The [build](../.github/workflows/build.yml) then adds the downloads that `install.sh` and `install.ps1` fetch. Each system's download appears as soon as its own build has passed. Until then, the installers give people on that system the version before it. If GitHub cancels a build because no machine was free, open that build and choose "Re-run failed jobs".
 
 ### A version to show people
 
-`preview/build.sh ./deskmates` makes `dist/preview`, which works on any web host. `preview/office.js` does the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files in it.
+`preview/build.sh ./ai-desk` makes `dist/preview`, which works on any web host. `preview/office.js` does the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files in it.
 
 ## A reply, step by step
 

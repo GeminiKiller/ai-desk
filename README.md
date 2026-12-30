@@ -70,10 +70,10 @@ Each co-worker is one text file, so you can send a friend yours. See [Making co-
 
 **Your own computer, your own account.** What the companies' rules say today:
 
-- *Claude.* Anthropic does not let other developers offer Claude.ai login in their apps or route requests through a plan "on behalf of their users". It also says this does not stop you "signing in to the unmodified Claude Code binary with their own Claude subscription", which is how Deskmates works: it starts the Claude Code you installed. Plan limits "assume ordinary, individual usage". Source: [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), "Authentication and credential use" and "Acceptable use".
-- *ChatGPT.* Deskmates talks to the Codex you installed through its app-server. OpenAI says a "local or open-source application" that already uses this sign-in may continue, recommends the newer [Sign in with ChatGPT](https://developers.openai.com/siwc), and says it "has never been permitted for commercial or hosted services". Source: [Codex app-server](https://learn.chatgpt.com/docs/app-server.md), "Auth endpoints".
+- *Claude.* Anthropic does not let other developers offer Claude.ai login in their apps or route requests through a plan "on behalf of their users". It also says this does not stop you "signing in to the unmodified Claude Code binary with their own Claude subscription", which is how AI Desk works: it starts the Claude Code you installed. Plan limits "assume ordinary, individual usage". Source: [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), "Authentication and credential use" and "Acceptable use".
+- *ChatGPT.* AI Desk talks to the Codex you installed through its app-server. OpenAI says a "local or open-source application" that already uses this sign-in may continue, recommends the newer [Sign in with ChatGPT](https://developers.openai.com/siwc), and says it "has never been permitted for commercial or hosted services". Source: [Codex app-server](https://learn.chatgpt.com/docs/app-server.md), "Auth endpoints".
 
-So do not put Deskmates on a server for other people, or sell access to it, with either kind of plan. This is my reading of those pages and not legal advice, and the rules can change.
+So do not put AI Desk on a server for other people, or sell access to it, with either kind of plan. This is my reading of those pages and not legal advice, and the rules can change.
 
 **What your co-workers can reach.** Nobody starts with more than the shared folder.
 
@@ -90,16 +90,16 @@ If your version of Claude Code or Codex is too old to keep to these limits, the 
 
 ## For developers
 
-Deskmates is written in [Blood](https://github.com/anomalyco/blood): the server, and the 3D world, which runs in the browser as WebAssembly. There is no JavaScript framework and no build step for the page.
+AI Desk is written in [Blood](https://github.com/anomalyco/blood): the server, and the 3D world, which runs in the browser as WebAssembly. There is no JavaScript framework and no build step for the page.
 
 ```sh
 curl -fsSL https://blood-lang.org/install.sh | sh
 git clone https://github.com/GeminiKiller/ai-desk && cd ai-desk
 blood test
-blood build office.main -o deskmates --release
-./deskmates
+blood build office.main -o ai-desk --release
+./ai-desk
 ```
 
 [How it works](docs/how-it-works.md) covers the parts, adding another AI, and the security model.
 
-Deskmates is an independent project, not made or endorsed by Anthropic or OpenAI. [MIT licence](LICENSE). Work by others is listed in [NOTICES.txt](NOTICES.txt).
+AI Desk is an independent project, not made or endorsed by Anthropic or OpenAI. [MIT licence](LICENSE). Work by others is listed in [NOTICES.txt](NOTICES.txt).

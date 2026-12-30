@@ -151,7 +151,7 @@ pub fn Codex.new(c: Coworker, home: str, folder: str, briefing: str, ask: str, s
 /// The first thing to send.
 pub fn Codex.hello(c: Codex) -> str {
     let _ = c
-    "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"deskmates\",\"title\":\"Deskmates\",\"version\":\"0.1.0\"}}}\n"
+    "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"ai_desk\",\"title\":\"AI Desk\",\"version\":\"0.1.0\"}}}\n"
 }
 
 /// Codex's own read-only mode stops changes but lets commands read the whole disk. A permission
@@ -161,7 +161,7 @@ priv fn codex_limits(access: str, home: str) -> (str, str) {
     if access == "full" { return ("\"sandbox\":\"danger-full-access\",", "") }
     let folder = if access == "write" { "write" } else { "read" }
     let own = if home.is_empty() { "" } else { ",${js(home)}:\"read\"" }
-    ("", ",\"default_permissions\":\"deskmates\",\"permissions\":{\"deskmates\":{\"filesystem\":{\":minimal\":\"read\",\":workspace_roots\":{\".\":\"$folder\"}$own}}}")
+    ("", ",\"default_permissions\":\"ai-desk\",\"permissions\":{\"ai-desk\":{\"filesystem\":{\":minimal\":\"read\",\":workspace_roots\":{\".\":\"$folder\"}$own}}}")
 }
 
 /// Opens the saved conversation, or a new one.
@@ -212,7 +212,7 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
             let got = root.field("result")?
             // Nothing is asked until Codex confirms the limits, so a version that doesn't know them
             // can't quietly run without any.
-            if c.access != "full" && (active_profile(got) ?? "") != "deskmates" {
+            if c.access != "full" && (active_profile(got) ?? "") != "ai-desk" {
                 c.answer.trouble = "Codex did not confirm that it will stay inside the shared folder, so nothing was sent. It is probably an older version. Install the newest one from Settings, then try again."
                 c.answer.done = true
                 c.stage = .Done
@@ -298,7 +298,7 @@ test "the talk with Codex goes hello, thread, turn, reply" {
     assert c.hello().contains("initialize")
     let (open, _) = c.line("{\"id\":1,\"result\":{}}")
     assert open.contains("initialized") && open.contains("thread/start") && open.contains("\"write\"") && open.contains("/opt/codex")
-    let (turn, _) = c.line("{\"id\":2,\"result\":{\"thread\":{\"id\":\"t9\"},\"activePermissionProfile\":{\"id\":\"deskmates\"}}}")
+    let (turn, _) = c.line("{\"id\":2,\"result\":{\"thread\":{\"id\":\"t9\"},\"activePermissionProfile\":{\"id\":\"ai-desk\"}}}")
     assert turn.contains("turn/start") && turn.contains("t9") && turn.contains("Hi \\\"there\\\"")
     let (_, beats) = c.line("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"Yo\"}}")
     assert beats == [Beat.Text { text: "Yo" }]
