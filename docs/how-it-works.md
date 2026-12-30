@@ -66,4 +66,4 @@ To add one more, write a function like `ask_command` in `office/brains.blood` th
 - **Limits.** `talk`, `read` and `write` were checked by having a co-worker try to break out, on Linux: Claude Code refused files outside the shared folder, and Codex's sandbox did the same for its commands. That was one version of each. It is a good fence and not a guarantee, so keep secrets out of the shared folder.
 - **A known gap.** A file in the shared folder, or a web page a co-worker reads, can contain instructions meant for the AI. With `full` access, that could do real harm. That is why nobody in the box has it.
 
-Found a hole? Please report it privately, under Security on the repository page.
+Found a hole? Open an issue that says only that you found one, without the details, and ask for a private way to send them.

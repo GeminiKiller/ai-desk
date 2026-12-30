@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$repo = if ($env:DESKMATES_REPO) { $env:DESKMATES_REPO } else { 'OWNER/deskmates' }
+$repo = if ($env:DESKMATES_REPO) { $env:DESKMATES_REPO } else { 'GeminiKiller/ai-desk' }
 $place = if ($env:DESKMATES_HOME) { $env:DESKMATES_HOME } else { Join-Path $env:USERPROFILE 'Deskmates' }
 $from = if ($env:DESKMATES_FROM) { $env:DESKMATES_FROM } else { "https://github.com/$repo/releases/latest/download" }
 $file = 'deskmates-windows-x64.zip'

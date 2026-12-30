@@ -9,13 +9,13 @@ A small 3D office for AI co-workers, on your own computer. You see them at their
 **Mac** (Apple chip, macOS 15 or newer) **or Linux.** Open the Terminal app, paste this line and press Return:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OWNER/deskmates/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.sh | sh
 ```
 
 **Windows** (experimental). Open PowerShell, paste this line and press Enter:
 
 ```powershell
-irm https://raw.githubusercontent.com/OWNER/deskmates/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.ps1 | iex
 ```
 
 The office opens in your browser. Nothing else to install, and no account to make. Run the same line again to update; your team and files stay as they are.
@@ -82,7 +82,7 @@ So do not put Deskmates on a server for other people, or sell access to it, with
 
 If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
 
-**What has been tested.** Linux on ordinary PCs, with real Claude answers, and with the real Codex program against a stand-in model. A signed-in ChatGPT account, Mac and Windows have not been tried by hand yet. If you do, please [say how it went](https://github.com/OWNER/deskmates/issues).
+**What has been tested.** Linux on ordinary PCs, with real Claude answers, and with the real Codex program against a stand-in model. A signed-in ChatGPT account, Mac and Windows have not been tried by hand yet. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
 
 ## For developers
 
@@ -90,7 +90,7 @@ Deskmates is written in [Blood](https://github.com/anomalyco/blood): the server,
 
 ```sh
 curl -fsSL https://blood-lang.org/install.sh | sh
-git clone https://github.com/OWNER/deskmates && cd deskmates
+git clone https://github.com/GeminiKiller/ai-desk && cd ai-desk
 blood test
 blood build office.main -o deskmates --release
 ./deskmates

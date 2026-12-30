@@ -3,7 +3,7 @@
 # Run it again to update: your team, skills, chats and files stay as they are.
 set -eu
 
-repo="${DESKMATES_REPO:-OWNER/deskmates}"
+repo="${DESKMATES_REPO:-GeminiKiller/ai-desk}"
 home="${DESKMATES_HOME:-$HOME/Deskmates}"
 
 say() { printf '%s\n' "$@"; }
