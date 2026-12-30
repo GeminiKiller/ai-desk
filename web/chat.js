@@ -75,7 +75,7 @@ export class Chat {
     const { app } = this, s = app.state;
     if (app.open === 'all') return `Everyone answers, so this counts as ${s.team.length} messages on your AI plan.`;
     const p = this.person, brain = s.brains[p.id];
-    const parts = [`${p.name} ${REACH[p.access] ?? REACH.read}${p.web ? ', and can search the web' : ''}.`];
+    const parts = s.preview ? [] : [`${p.name} ${REACH[p.access] ?? REACH.read}${p.web ? ', and can search the web' : ''}.`];
     parts.push(brain === 'practice' ? ' Practice mode: these answers are scripted. ' : ` Answers come from ${brainName(brain)} and can be wrong.`);
     if (brain === 'practice') parts.push(el('button', { type: 'button', class: 'link', on: { click: () => app.connect() } }, 'Connect an AI'));
     return parts;
@@ -96,7 +96,7 @@ export class Chat {
       el('div', {},
         item(`Change ${p.name}`, () => hireDialog(app, { edit: p })),
         voice,
-        item('Start a new chat', () => this.#ask(`Start a new chat with ${p.name}?`, `${p.name} forgets this conversation. A copy stays in the office folder, under .office/chats.`, 'Start a new chat', () => app.quiet('fresh', { who: p.id }))),
+        item('Start a new chat', () => this.#ask(`Start a new chat with ${p.name}?`, `${p.name} forgets this conversation.${app.state.preview ? '' : ' A copy stays in the office folder, under .office/chats.'}`, 'Start a new chat', () => app.quiet('fresh', { who: p.id }))),
         item(`Let ${p.name} go`, () => this.#ask(`Let ${p.name} go?`, `The desk becomes free. You can bring ${p.name} back later from "Add a co-worker".`, `Let ${p.name} go`, () => { app.quiet('leave', { who: p.id }); app.note(`${p.name} is packing up.`); }))));
     return menu;
   }

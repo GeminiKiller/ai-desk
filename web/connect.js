@@ -65,6 +65,14 @@ function brains(app, want) {
         el('button', { type: 'button', class: 'main', disabled: s.signing_in, on: { click: () => app.quiet('signin') } }, s.signing_in ? 'Finish signing in on the other page' : 'Sign in to ChatGPT'), again]]
       : [`Ready. ${t.chatgpt_note}`, null];
 
+    // The preview runs inside a web page, where only some of this is possible.
+    if (s.preview) {
+      root.replaceChildren(
+        ...(t.claude_ready ? [card('claude', 'Claude', `Ready. ${t.claude_note}`, true, null)] : []),
+        card('practice', 'Practice mode', 'No AI. Everyone follows a script, so you can look around.', false, null),
+        el('p', {}, `This is a preview. In the version you download, the team can use ${t.claude_ready ? 'ChatGPT too' : 'Claude or ChatGPT'}, and work with your files.`));
+      return;
+    }
     root.replaceChildren(
       card('claude', 'Claude', claude[0], t.claude_ready, claude[1]),
       card('chatgpt', 'ChatGPT', gpt[0], t.chatgpt_ready, gpt[1]),
@@ -117,7 +125,7 @@ export function settingsDialog(app) {
     el('h3', {}, 'Which AI does the team think with?'),
     brains(app, want),
     el('label', { class: 'field' }, el('span', {}, 'What the team calls you'), name),
-    el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
+    !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
     wrong,
     el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main' }, 'Save'))));
 }

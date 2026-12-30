@@ -16,6 +16,7 @@ flowchart LR
 | `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, the rest is chat and forms. |
 | `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `live` keeps the files, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
+| `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
 | `.office/` | Made when you first start: settings, chats and which conversation belongs to whom. Delete it to start afresh. |
 
 The people, the furniture and the room are made of shapes described in code. There are no model files, no pictures and no assets from elsewhere, apart from the typeface.
@@ -33,6 +34,10 @@ blood build world --emit cdylib --target wasm32-unknown-unknown -o web/office.wa
 `install/smoke.sh ./deskmates` starts the program on a copy of the files and checks that people answer. `web/office.wasm` is kept in the repository so that the page works without that last build.
 
 A tag such as `v1.0.0` makes the [build](../.github/workflows/build.yml) publish the downloads that `install.sh` and `install.ps1` fetch.
+
+### A version to show people
+
+`preview/build.sh ./deskmates` makes `dist/preview`, which works on any web host. `preview/office.js` does the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files in it.
 
 ## A reply, step by step
 

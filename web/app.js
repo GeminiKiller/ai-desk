@@ -122,6 +122,7 @@ function take(s) {
   }
   for (const desk of seated.keys()) if (!here.has(desk)) { seated.delete(desk); world?.dismiss(desk); }
   if (first && s.meeting) world?.meet(true);
+  document.querySelector('[data-do=folder]').hidden = !!s.preview;
   roster();
   plate();
   if (app.open && app.open !== 'all' && !app.person(app.open)) chat.close();

@@ -47,6 +47,9 @@ jobs:
           blood build office.main -o deskmates --release --target "${{ matrix.target }}"
       - name: Try it out
         run: install/smoke.sh ./deskmates
+      - name: Check that the preview still builds
+        if: matrix.kind == 'linux-x64'
+        run: preview/build.sh ./deskmates && rm -r dist/preview
       - name: Pack
         run: install/pack.sh "${{ matrix.kind }}" ./deskmates
       - uses: actions/upload-artifact@v7
