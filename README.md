@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.ps1 | ie
 
 The office opens in your browser. Nothing else to install, and no account to make. Run the same line again to update; your team and files stay as they are.
 
-You can look around straight away in practice mode, where everyone follows a script. For real answers, the office asks you one question the first time: which AI should the team think with?
+You can look around straight away in practice mode, where everyone follows a script. For real answers, the office asks which AI the team should think with. The first time it also asks which company should move in.
 
 | Choose | You need |
 | --- | --- |
@@ -32,6 +32,7 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 
 ## What you can do
 
+- **Start with a whole company.** Pick a trading desk, a social media studio, a training company, an online shop, an app studio, or the small office. Each brings its own people, skills and SOPs, and a short text about the company where you fill in the blanks. Change company in Settings, and undo it on the notice board.
 - **Talk to one person.** Click them, or pick them from the list.
 - **Speak instead of typing.** Press "Talk" and say "Marlo, what should we do first?", "Call a meeting about our prices" or "Open the handbook". Each chat has a microphone too. You see your words before they go out, and people read their answer aloud when you asked by voice. Your voice can't fire anyone, or reset or clear anything, because computers mishear.
 - **Give the team a job.** Ask Marlo, the office manager. Marlo passes the parts to the right people and brings the results back.
@@ -41,7 +42,7 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Look back.** Every meeting and every chat is kept. Open "Past meetings" or "Earlier chats" at the top of the panel, read what was said, or go on with an old chat. "Start a new chat" gives someone a clean page.
 - **Tell them how your company works.** The handbook says what the company does and holds your SOPs (standard operating procedures: one job, step by step). The team reads it before each answer, follows the steps, and tells you when a request goes against them. An SOP can be for everyone or for the people you pick. Paste it, bring in a Word file, or let Marlo ask you questions and write it. On the wall, every SOP is a binder on the shelf.
 - **Share files.** Put them in the shared folder. You choose, for each person, whether they may read or change what is in it.
-- **Add co-workers.** Five are ready to start, or make your own, looks included. You can also write new skills.
+- **Add co-workers.** Five are ready to start, any one person from another company can join, or make your own, looks included. You can also write new skills.
 - **Move the desks.** In groups, in a horseshoe, at one long table, scattered, or in rows. Settings shows a small floor plan of each.
 - **Fire them, too.** Open the "..." menu in someone's chat. They pack a box and walk out, the office log keeps the date and your reason, and you can hire them back.
 - **Pin up a notice.** Everyone reads the notice board before each answer, so it is the place for what matters this week. The office log hangs there as well.
@@ -49,6 +50,23 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Start over, carefully.** Settings has "Reset the office". You choose what goes back to the first day, you have to type the word *reset*, and you can undo it. It never touches your shared folder.
 
 ![Marlo at a desk, passing parts of a job to Dot and Iqbal](docs/pictures/talk.jpg)
+
+## Ready-made companies
+
+![Six companies to choose from, with the faces of the people in each](docs/pictures/companies.jpg)
+
+| Company | Who moves in | SOPs they bring |
+| --- | --- | --- |
+| **Small office** | The mixed team below, for a bit of everything | None yet |
+| **Trading desk** | Desk manager, market researcher, trade planner, risk officer, strategy tester, journal keeper | Take an idea through the desk, morning brief, close the week |
+| **Social media studio** | Campaign manager, trend scout, caption writer, post designer, video writer, community host, ad and numbers person | Make a week of posts, check before it goes out, when someone is angry in public |
+| **Training company** | Training manager, course designer, slide maker, trainer, exercise maker, quotes and money, course coordinator | Make a new course, send a quote, the week before a course |
+| **Online shop** | Shop manager, product writer, customer care, stock keeper, prices and profit, shop window | Put a new product online, give a refund, Monday stock check |
+| **App studio** | Product lead, app builder, screen designer, tester, help writer, security checker | Build something new, fix a problem, before it goes online |
+
+They write, plan, calculate and check. They cannot place a trade, post on your accounts, send an email or take a payment: you do that yourself. Slides come as a web page that you can show or print, not as a PowerPoint file.
+
+A company is a folder with text files, so you can make your own. See [Making a company](docs/co-workers.md#a-company).
 
 ## The team
 
@@ -75,6 +93,8 @@ Each co-worker is one text file, so you can send a friend yours. See [Making co-
 ## Good to know first
 
 **Answers can be wrong.** They come from an AI. Check anything that matters. The people in a meeting usually think with the same AI, so when seven of them agree, that is not seven opinions. "Has finished" on the to-do list means that the co-worker says so, and nobody has checked it. Look at the work before you tick it off.
+
+**The trading desk is not financial advice.** It can be wrong, it does not see live prices unless it finds them on the web, and trading can lose you money. The CFTC, which watches over futures markets in the United States, warns that this kind of technology cannot predict the future or sudden market changes ([customer advisory](https://www.cftc.gov/LearnAndProtect/AdvisoriesAndArticles/AITradingBots.html), first paragraph).
 
 **An SOP is an instruction, not a lock.** An AI can skip a step or read it wrong. Each SOP has a "Test" button that asks someone to walk you through it: use it, and keep a person on anything about money, safety or the law.
 

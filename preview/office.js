@@ -4,25 +4,26 @@
 // team follows a script.
 (() => {
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
-  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes'], team: ['team', 'bench', 'skills'], company: ['about', 'sops'], settings: ['settings'] };
+  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], settings: ['settings'] };
   const WORDS = { chats: 'chats', team: 'team and skills', company: 'handbook', settings: 'settings and notice' };
-  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', about: '', sops: [], settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false } });
+  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', about: '', sops: [], company: '', settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false } });
   const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
   const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5, ASKS = 6;
   const system = /Win/.test(navigator.userAgent) ? 'windows' : /Mac/.test(navigator.userAgent) ? 'mac' : 'linux';
   const web = window.fetch.bind(window), feeds = new Set();
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  let s = null, first = null, sample = null, search = false, looked = false, seq = 0, next = 0;
+  let s = null, first = null, firms = [], pool = [], sample = null, search = false, looked = false, seq = 0, next = 0;
   const waiting = [], rounds = [], running = new Map();
 
   // What is kept in this browser between visits.
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
   const opened = (async () => {
     const box = await (await web('office.json')).json();
     // Nobody here can reach files, so nobody claims to.
-    for (const p of [...box.team, ...box.bench]) p.access = 'talk';
+    firms = box.companies ?? []; pool = box.pool ?? []; delete box.companies; delete box.pool;
+    for (const p of [...box.team, ...box.bench, ...firms.flatMap((c) => c.team)]) p.access = 'talk';
     first = structuredClone(box);
     s = { ...fresh(), status: {}, meeting: null, log: [], spent: [], undo: null, ...box, ...kept() };
     s.settings = { ...fresh().settings, ...s.settings };
@@ -41,6 +42,7 @@
 
   const tell = (news) => { seq += 1; const data = JSON.stringify({ seq, ...news }); for (const f of feeds) f.onmessage?.({ data }); };
   const person = (id) => s.team.find((p) => p.id === id);
+  const withSkills = (has, team) => { const ids = new Set(has.map((k) => k.id)); return [...has, ...pool.filter((k) => !ids.has(k.id) && team.some((p) => p.skills.includes(k.id)))]; };
   const using = () => (sample && s.settings.brain !== 'practice' ? 'claude' : 'practice');
   const brain = (p) => (p.brain === 'practice' ? 'practice' : using());
   const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '', room: false });
@@ -570,6 +572,7 @@
       if (!(desk >= 0 && desk < 12) || taken.has(desk)) desk = [...Array(12).keys()].find((d) => !taken.has(d));
       if (desk === undefined) return 'All twelve desks are taken. Someone has to leave first.';
       const one = { ...p, id, desk, access: 'talk' };
+      s.skills = withSkills(s.skills, [one]);
       s.team = [...s.team.filter((q) => q.id !== id), one];
       s.bench = s.bench.filter((q) => q.id !== id);
       const back = s.log.some((e) => e.kind === 'fired' && e.who === id);
@@ -605,10 +608,24 @@
     undo() {
       if (!s.undo) return 'There is no reset to undo.';
       downTools();
-      const { parts, was } = s.undo;
+      const { parts, was, what, desks } = s.undo;
       swap(parts, was);
       s.undo = null;
-      record('undo', '', `The reset was undone: ${parts.map((p) => WORDS[p]).join(', ')}.`);
+      if (desks) s.settings = { ...s.settings, desks };
+      record('undo', '', what ? `${what} moved out again, and the team from before is back.` : `The reset was undone: ${parts.map((p) => WORDS[p]).join(', ')}.`);
+      return changed();
+    },
+    // The same as move_company in office/companies.blood.
+    move({ who }) {
+      const c = firms.find((x) => x.id === who);
+      if (!c) return 'There is no such company here.';
+      downTools();
+      const parts = ['chats', 'team', 'company'], team = structuredClone(c.team), rest = new Map([...first.bench, ...s.bench, ...s.team].map((p) => [p.id, p]));
+      for (const p of team) rest.delete(p.id);
+      const was = swap(parts, { ...fresh(), team, bench: [...rest.values()].sort((a, b) => (a.id < b.id ? -1 : 1)), skills: withSkills(s.skills, team), about: c.says, sops: structuredClone(c.sops), company: c.id });
+      record('moved', '', `${c.name} moved in.`);
+      s.undo = { at: s.log.at(-1).at, parts, was, what: c.name, desks: s.settings.desks };
+      if (c.desks) s.settings = { ...s.settings, desks: c.desks };
       return changed();
     },
     teach(k) {
@@ -657,6 +674,7 @@
     if (typeof url !== 'string' || !url.startsWith('/api/')) return web(url, options);
     await opened;
     const name = url.slice(5);
+    if (name === 'companies') return new Response(JSON.stringify(firms), { headers: { 'Content-Type': 'application/json' } });
     if (name === 'state') return new Response(JSON.stringify(view()), { headers: { 'Content-Type': 'application/json' } });
     const [, who, at] = name.match(/^past\/([\w-]+)\/(\d+)$/) ?? [];
     if (who) return new Response(JSON.stringify(s.shelf.find((p) => p.who === who && p.at === Number(at))?.lines ?? []), { headers: { 'Content-Type': 'application/json' } });

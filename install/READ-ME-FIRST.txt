@@ -13,6 +13,7 @@ What is in this folder
   team      one text file for each co-worker. Copy one to a friend and they can hire the same person.
   bench     people who are ready to start.
   skills    how-to notes the co-workers follow.
+  companies ready-made companies with their own people. Choose one in Settings.
   company   your handbook: what the company does and your SOPs. It appears when you first start.
 
 Everything stays on this computer, except the messages you send and your handbook, which go to the AI

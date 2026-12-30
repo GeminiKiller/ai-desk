@@ -25,7 +25,7 @@ export function boardDialog(app) {
     s.log.length
       ? el('ol', { class: 'history' }, [...s.log].reverse().map((e) => el('li', { data: { kind: e.kind } },
         el('time', {}, when(e.at)), el('b', {}, e.text), e.why && el('p', {}, `Reason: ${e.why}`),
-        s.undo?.at === e.at && el('button', { type: 'button', class: 'link', on: { click: () => undoDialog(app) } }, 'Undo this reset'))))
+        s.undo?.at === e.at && el('button', { type: 'button', class: 'link', on: { click: () => undoDialog(app, e.kind === 'moved') } }, e.kind === 'moved' ? 'Undo this move' : 'Undo this reset'))))
       : el('p', {}, 'Nothing yet. When someone joins, changes or is fired, it is written down here.')));
 }
 
@@ -76,14 +76,14 @@ export function resetDialog(app) {
     el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), go)));
 }
 
-function undoDialog(app) {
+function undoDialog(app, moved) {
   app.dialog((shut) => el('div', { class: 'sheet small' },
-    el('h2', {}, 'Undo the reset?'),
-    el('p', {}, `Everything it took away comes back. What you have done in its place since ${when(app.state.undo.at)} is moved aside.`),
+    el('h2', {}, moved ? 'Bring the last team back?' : 'Undo the reset?'),
+    el('p', {}, `${moved ? 'The team, the chats and the handbook from before come back.' : 'Everything it took away comes back.'} What you have done in its place since ${when(app.state.undo.at)} is moved aside.`),
     el('div', { class: 'row end' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'),
       el('button', { type: 'button', class: 'main', on: { click: async () => {
         try { await app.call('undo'); } catch { return; }
         shut();
         app.note('Everything is back.');
-      } } }, 'Undo the reset'))));
+      } } }, moved ? 'Bring them back' : 'Undo the reset'))));
 }

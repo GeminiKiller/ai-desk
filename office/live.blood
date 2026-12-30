@@ -32,6 +32,10 @@ pub shareable service Room {
     /// Takes parts of the office back to the first day. `word` must be "reset".
     fn reset(parts: Vec<str>, word: str) -> str;
     fn undo_reset() -> str;
+    /// The ready-made companies, as JSON.
+    fn companies() -> str;
+    /// Lets one of them take the place of the team and the handbook. Returns what went wrong, or nothing.
+    fn move_in(id: str) -> str;
     fn teach(skill: Skill) -> str;
     /// Writes down what the company does.
     fn describe(text: str) -> str;
@@ -208,6 +212,8 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
             publish(state)
             return "Could not save $path. Check that the folder can be written to."
         }
+        let came = bring_skills(dir, std.path.join(dir, "skills"), c.skills)
+        state.with { mut s => for k in came { s.skills.push(k.clone()) } }
         let (kind, text) = if replacing { ("changed", "${c.name}'s details were changed.") } else if back { ("hired", "${c.name} was hired back. Job: ${c.role}.") } else { ("hired", "${c.name} joined the office. Job: ${c.role}.") }
         let at = now_ms()
         file_entry(dir, state.with { mut s => s.record(kind, c.id, text, "", at) })
@@ -381,8 +387,28 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         reopen(state, dir)
         file_entry(dir, state.with { mut s =>
             s.undo = .None
-            s.record("undo", "", "The reset was undone: ${part_words(undo.parts)}.", "", at)
+            s.record("undo", "", if undo.what.is_empty() { "The reset was undone: ${part_words(undo.parts)}." } else { "${undo.what} moved out again, and the team from before is back." }, "", at)
         })
+        if !undo.desks.is_empty() { place_desks(state, dir, undo.desks) }
+        publish(state)
+        ""
+    }
+
+    fn companies() -> str { std.json.encode<Vec<Company>>(load_companies(dir)) }
+
+    fn move_in(id: str) -> str {
+        let found: Option<Company> = .None
+        for c in load_companies(dir) { if c.id == id && c.team.len() > 0 { found = .Some(c.clone()) } }
+        let c = found ?? return "There is no such company here."
+        let at = now_ms()
+        let desks = state.with { mut s => s.down_tools(); s.settings.desks.clone() }
+        let undo = move_company(dir, c, at, desks) ?? { publish(state); return "They could not move in, and nothing was changed. Close any program that has files from the office folder open, then try again." }
+        reopen(state, dir)
+        file_entry(dir, state.with { mut s =>
+            s.undo = .Some(undo.clone())
+            s.record("moved", "", "${c.name} moved in.", "", at)
+        })
+        if !c.desks.is_empty() { place_desks(state, dir, c.desks) }
         publish(state)
         ""
     }
@@ -554,6 +580,16 @@ priv fn file_entry(dir: str, e: Entry) needs { std.sys.Fs } {
     let _: Option<()> = try append_text(std.path.join(dir, ".office/log.jsonl"), "${std.json.encode<Entry>(e)}\n")
 }
 
+/// Puts the desks another way, and remembers it.
+priv fn place_desks(state: std.sync.Mutex<State>, dir: str, desks: str) needs { std.sys.Fs } {
+    let text = state.with { mut s =>
+        s.settings.desks = desks.clone()
+        s.tell("\"kind\":\"team\"")
+        std.json.encode<Settings>(s.settings)
+    }
+    let _ = save(std.path.join(dir, ".office/settings.json"), text)
+}
+
 /// Reads the files again after they were swapped.
 priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
     let now = open_office(dir)
@@ -564,6 +600,7 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
         s.skills = now.skills.clone()
         s.about = now.about.clone()
         s.sops = now.sops.clone()
+        s.kind = now.kind.clone()
         s.sessions = now.sessions.clone()
         let chats: Vec<Chat> = []
         for c in now.chats { chats.push(c.clone()) }
@@ -600,6 +637,7 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
     let about: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, "company/about.md"))
     s.about = (about ?? "").trim().clone()
     s.sops = load_sops(std.path.join(dir, "company/sops"))
+    s.kind = kind_of(dir)
     let saved: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/settings.json"))
     if saved is .Some(text) { s.settings = std.json.decode<Settings>(text) ?? Settings {} }
     let talks: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/sessions.json"))

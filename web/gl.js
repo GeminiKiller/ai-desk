@@ -311,12 +311,14 @@ const LAMPS = [
 const NO_GLOW = { level: new Float32Array(12), at: new Float32Array(36) };
 
 export class Renderer {
-  constructor(canvas, world) {
+  // `size` is for a picture that is not on the page: that many pixels, both ways.
+  constructor(canvas, world, size = 0) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('This browser cannot draw 3D (WebGL 2 is off or missing).');
     this.gl = gl;
     this.canvas = canvas;
     this.world = world;
+    this.size = size;
     this.detail = matchMedia('(pointer: coarse)').matches ? 0.75 : 1;
     this.slow = 0;
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
@@ -348,7 +350,7 @@ export class Renderer {
     gl.bindVertexArray(null);
     this.empty = gl.createVertexArray();
 
-    this.shadowSize = Math.min(this.detail < 1 ? 2048 : 4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    this.shadowSize = Math.min(this.size || this.detail < 1 ? 2048 : 4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     this.shadowTex = this.#depthTexture(this.shadowSize, this.shadowSize, true);
     this.shadowFbo = this.#target(null, this.shadowTex);
     this.w = this.h = 0;
@@ -409,7 +411,7 @@ export class Renderer {
 
   #resize() {
     const dpr = Math.min(devicePixelRatio || 1, 2) * this.detail;
-    const w = Math.max(2, Math.round(this.canvas.clientWidth * dpr)), h = Math.max(2, Math.round(this.canvas.clientHeight * dpr));
+    const w = this.size || Math.max(2, Math.round(this.canvas.clientWidth * dpr)), h = this.size || Math.max(2, Math.round(this.canvas.clientHeight * dpr));
     if (w === this.w && h === this.h) return;
     this.w = this.canvas.width = w;
     this.h = this.canvas.height = h;

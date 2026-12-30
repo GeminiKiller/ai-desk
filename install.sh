@@ -74,6 +74,7 @@ if [ -f "$home/web/index.html" ]; then
   rm -f "$home/deskmates" "$home/Start Deskmates.command"
   cp -R "$new/web" "$home/web"
   for f in "$new"/*; do [ -f "$f" ] && [ "$(basename "$f")" != ai-desk ] && cp "$f" "$home/"; done
+  if [ -d "$new/companies" ]; then mkdir -p "$home/companies"; cp -R "$new/companies/." "$home/companies/"; fi
   for s in "$new"/skills/*; do [ -e "$home/skills/$(basename "$s")" ] || cp -R "$s" "$home/skills/"; done
 else
   cp -R "$new/." "$home/"

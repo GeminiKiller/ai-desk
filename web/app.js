@@ -29,7 +29,7 @@ export const app = {
   plan: (layout) => world?.plan(layout),
 };
 
-let world = null, renderer = null, chat = null;
+let world = null, renderer = null, studio, chat = null;
 const seated = new Map();   // desk -> what is drawn there
 const faces = new Map();    // look -> portrait canvas
 const cards = new Map();    // id -> roster parts
@@ -237,15 +237,21 @@ function plate() {
   b.textContent = !s.tools.looked && s.using === 'practice' ? 'Looking for your AI' : s.using === 'practice' ? (s.preview ? 'Preview. Get the real office' : 'Practice mode. Connect an AI') : `Using ${brainName(s.using)}`;
 }
 
+// People are drawn on a small canvas of their own, so that the office does not have to be drawn again
+// after each of them. Without a graphics chip that takes long, and a page can show dozens.
+function photographer() {
+  if (renderer && studio === undefined) try { studio = new Renderer(el('canvas', {}), world, 640); } catch { studio = null; }
+  return studio;
+}
+
 function face(p, size = 112) {
   const look = p.looks, key = JSON.stringify(look);
   let master = faces.get(key);
   if (!master) {
     master = el('canvas', { width: 224, height: 224 });
     const back = BACKDROPS[(look.top + look.hair * 7 + look.keepsake * 3) % BACKDROPS.length];
-    if (renderer) {
-      renderer.portrait(master, look, back, { t: 1, tall: 0.72 });
-      draw(0);
+    if (photographer()) {
+      studio.portrait(master, look, back, { t: 1, tall: 0.72 });
     } else {
       const g = master.getContext('2d');
       g.fillStyle = `#${look.top.toString(16).padStart(6, '0')}`;
@@ -296,7 +302,7 @@ function frame(now) {
   if (calm.matches && !app.preview && ms < 400) return;
   last = now;
   if (calm.matches) for (let i = 0; i < 24; i++) world.frame(0.1, hour(), renderer.aspect);
-  if (app.preview) app.preview(renderer, now / 1000);
+  if (app.preview && photographer()) app.preview(studio, now / 1000);
   draw(Math.min(ms / 1000, 0.1));
   if (still > 20) renderer.pace(cost); else still++;
   drawn = true;

@@ -64,7 +64,7 @@ priv fn followers(s: Sop, team: Vec<Coworker>) -> Vec<Coworker> {
 pub fn handbook_text(c: Coworker, team: Vec<Coworker>, about: str, sops: Vec<Sop>, person: str) -> str {
     let out = ""
     if !about.trim().is_empty() {
-        out = "\n# The company\n\nYou all work for the same company. This is what $person wrote about it, so build on it. If you need something about the company that is not written here, say that you do not know it and ask. Never fill it in yourself.\n\n${about.trim()}\n"
+        out = "\n# The company\n\nYou all work for the same company. This is what $person wrote about it, so build on it. If you need something about the company that is not written here, say that you do not know it and ask. Never fill it in yourself.${if about.contains("[") { " Words in [square brackets] have not been filled in yet, so treat them as unknown and ask when they matter." } else { "" }}\n\n${about.trim()}\n"
     }
     let mine: Vec<str> = []
     let theirs: Vec<str> = []
@@ -110,6 +110,7 @@ test "people get their own SOPs in full, and know who does the rest" {
     assert !ann.contains("that others follow")
     let bob = handbook_text(team[1], team, "", sops, "Kim")
     assert !bob.contains("Say sorry.") && bob.contains("- Refund (Money back): @ann") && bob.contains("Count it.")
-    assert !bob.contains("# The company\n")
+    assert !bob.contains("# The company\n") && !ann.contains("square brackets")
+    assert handbook_text(team[0], team, "We sell [what].", [], "Kim").contains("square brackets")
     assert handbook_text(team[0], team, " ", [], "Kim") == ""
 }

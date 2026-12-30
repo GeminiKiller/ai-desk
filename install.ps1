@@ -64,6 +64,7 @@ function Install-AiDesk {
             Remove-Item -Recurse -Force (Join-Path $place 'web')
             Copy-Item -Recurse (Join-Path $new 'web') $place
             Get-ChildItem -File $new | Where-Object Name -ne 'ai-desk.exe' | Copy-Item -Destination $place -Force
+            if (Test-Path (Join-Path $new 'companies')) { Copy-Item -Recurse -Force (Join-Path $new 'companies') $place }
             Get-ChildItem (Join-Path $new 'skills') | Where-Object { -not (Test-Path (Join-Path $place "skills\$($_.Name)")) } | Copy-Item -Destination (Join-Path $place 'skills') -Recurse
         } elseif ((Test-Path $place) -and (Get-ChildItem -Force $place)) {
             Write-Host "There is already a folder at $place with other things in it. Rename that folder, then run the same line again."

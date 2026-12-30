@@ -10,6 +10,7 @@ priv const R_FEED: u32 = 2
 priv const R_POST: u32 = 3
 priv const R_FILE: u32 = 4
 priv const R_PAST: u32 = 5
+priv const R_COMPANIES: u32 = 6
 
 @derive(std.Json) priv struct Say { to: str, text: str, spoken: bool = false }
 @derive(std.Json) priv struct Meet { text: str, who: Vec<str>, rounds: u64 = 1 }
@@ -27,6 +28,7 @@ pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.S
         b.add_with_plan(http.Method.Get, "/api/state", R_STATE, http.BodyPlan.Discard)?
         b.add_with_plan(http.Method.Get, "/api/feed", R_FEED, http.BodyPlan.Discard)?
         b.add_with_plan(http.Method.Get, "/api/past/{who}/{at}", R_PAST, http.BodyPlan.Discard)?
+        b.add_with_plan(http.Method.Get, "/api/companies", R_COMPANIES, http.BodyPlan.Discard)?
         b.add_with_plan(http.Method.Post, "/api/{call}", R_POST, http.BodyPlan.Buffer {})?
         b.add_with_plan(http.Method.Get, "/*file", R_FILE, http.BodyPlan.Discard)?
     }
@@ -56,6 +58,7 @@ pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.S
                 let at: Option<u64> = try std.num.parse_u64(req.param(1) ?? "")
                 .Reply(http.Response.bytes(200, std.bytes.of_str(Room.past(req.param(0) ?? "", at ?? 0))).with_content_type("application/json"))
             }
+            6 => .Reply(http.Response.bytes(200, std.bytes.of_str(Room.companies())).with_content_type("application/json"))
             _ => .Reply(http.Response.status(meta.match_status))
         }
     }
@@ -101,6 +104,7 @@ priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Pr
         "fire" => { let m = std.json.decode_bytes<Fire>(body) ?? return bad; Room.fire(m.who, m.why) }
         "reset" => { let m = std.json.decode_bytes<Reset>(body) ?? return bad; Room.reset(m.parts, m.word) }
         "undo" => Room.undo_reset(),
+        "move" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.move_in(m.who) }
         "hire" => { let m = std.json.decode_bytes<Hire>(body) ?? return bad; Room.hire(m.person, m.replacing) }
         "teach" => { let m = std.json.decode_bytes<Skill>(body) ?? return bad; Room.teach(m) }
         "about" => { let m = std.json.decode_bytes<About>(body) ?? return bad; Room.describe(m.text) }

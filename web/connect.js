@@ -1,5 +1,6 @@
 // Which AI answers for the team, and how to get one onto this computer. The office never asks for a
 // password or a key: signing in happens in the AI company's own window.
+import { companies, companyLine, companyStep, moveIn } from './companies.js';
 import { el, icon, copyText } from './kit.js';
 import { resetDialog } from './board.js';
 import { canHear, voiceDialog } from './voice.js';
@@ -112,13 +113,27 @@ function brains(app, want) {
   return root;
 }
 
-export function welcomeDialog(app) {
-  const want = { brain: 'auto', command: app.state.settings.command };
+// The first time: which company, then your name and the AI.
+export async function welcomeDialog(app) {
+  const want = { brain: 'auto', command: app.state.settings.command, company: 'office' };
+  const all = await companies();
+  if (all.length < 2) { nameStep(app, want, all); return; }
+  let on = false;
+  companyStep(app, all, want, () => { on = true; nameStep(app, want, all); }, () => { if (!on) app.quiet('settings', { ...app.state.settings, welcomed: true }); });
+}
+
+function nameStep(app, want, all) {
   const name = el('input', { type: 'text', value: app.state.settings.boss, placeholder: 'Your name', maxLength: 40, autocomplete: 'given-name' });
-  const save = () => app.quiet('settings', { ...app.state.settings, brain: want.brain, command: want.command, boss: name.value.trim(), welcomed: true });
+  const save = async () => {
+    const c = all.find((x) => x.id === want.company);
+    try {
+      await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command, boss: name.value.trim(), welcomed: true });
+      if (c && c.id !== (app.state.company || 'office')) await moveIn(app, c);
+    } catch { /* the page has said what went wrong */ }
+  };
   app.dialog((shut) => el('form', { class: 'sheet', on: { submit: (e) => { e.preventDefault(); shut(); } } },
-    el('h2', {}, 'Welcome to your office'),
-    el('p', { class: 'lead' }, 'These are your co-workers. Click one to talk, and add more when you need them. Two questions first.'),
+    el('h2', {}, all.length < 2 ? 'Welcome to your office' : 'Two more questions'),
+    all.length < 2 && el('p', { class: 'lead' }, 'These are your co-workers. Click one to talk, and add more when you need them. Two questions first.'),
     el('label', { class: 'field' }, el('span', {}, 'What should the team call you?'), name),
     el('h3', {}, 'Which AI should they think with?'),
     brains(app, want),
@@ -176,6 +191,7 @@ export function settingsDialog(app) {
     el('h2', {}, 'Settings'),
     el('h3', {}, 'Which AI does the team think with?'),
     brains(app, want),
+    companyLine(app),
     seating(app, want),
     el('label', { class: 'field' }, el('span', {}, 'What the team calls you'), name),
     !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),

@@ -14,8 +14,9 @@ flowchart LR
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the cat. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
 | `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, the rest is chat and forms. |
-| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
+| `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
 | `tests/` | Checks what the office makes of spoken words: `node tests/orders.mjs`. |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
@@ -92,9 +93,9 @@ A meeting is only talk. Whoever may change files or run programs at their desk c
 
 ## The log and the reset
 
-`.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, meeting, change to the handbook, reset and undo. Nothing in the office removes lines from it, a reset included.
+`.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, meeting, change to the handbook, company that moves in, reset and undo. Nothing in the office removes lines from it, a reset included.
 
-The first time the office opens, it copies `team/`, `bench/` and `skills/` to `.office/first/`. A reset moves today's files to a dated folder in `.office/aside/` and puts that copy in their place. Undoing it swaps the two. Each move either happens in full or is taken back, and the shared folder is not part of it (`office/reset.blood`). Old folders in `.office/aside/` are never deleted for you, so clear them out by hand if they get in the way.
+The first time the office opens, it copies `team/`, `bench/` and `skills/` to `.office/first/`. A reset moves today's files to a dated folder in `.office/aside/` and puts that copy in their place. Undoing it swaps the two. Another company moving in works the same way, with its own files in place of that copy (`office/companies.blood`). The people who were here wait in `bench/`, and only the last reset or move can be undone. Each move either happens in full or is taken back, and the shared folder is not part of it (`office/reset.blood`). Old folders in `.office/aside/` are never deleted for you, so clear them out by hand if they get in the way.
 
 The handbook starts empty, so a reset only moves `company/` aside. An SOP that you take out goes to `.office/sops/`.
 

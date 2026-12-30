@@ -15,6 +15,9 @@ pub struct Undo {
     pub parts: Vec<str>,
     /// The folder with what was moved aside.
     pub from: str,
+    /// The company that moved in, if it was not a reset, and how the desks stood before.
+    pub what: str = "",
+    pub desks: str = "",
 }
 
 /// The files and folders behind a part, from the office folder.
@@ -48,10 +51,10 @@ priv fn leaf(path: str) -> str {
     parts[parts.len() - 1].clone()
 }
 
-priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+pub fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
 /// Copies a folder and everything in it.
-priv fn copy_tree(from: str, to: str) -> bool needs { std.sys.Fs } {
+pub fn copy_tree(from: str, to: str) -> bool needs { std.sys.Fs } {
     let made: Option<()> = try std.sys.Fs.make_dir_all(to)
     if made is .None { return false }
     let inside: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(from)
@@ -115,11 +118,15 @@ pub fn first_day_again(dir: str, parts: Vec<str>, at: u64) -> Option<Undo> needs
     if parts.contains("team") {
         for p in paths("team") { if !copy_tree(std.path.join(dir, ".office/first/$p"), std.path.join(fresh, p)) { return .None } }
     }
-    if !swap(dir, parts, std.path.join(dir, from), fresh) { return .None }
+    swap_in(dir, parts, fresh, Undo { at, parts: parts.clone(), from })
+}
+
+/// Puts what is in `fresh` in the place of `parts`, and remembers how to undo that.
+pub fn swap_in(dir: str, parts: Vec<str>, fresh: str, undo: Undo) -> Option<Undo> needs { std.sys.Fs } {
+    if !swap(dir, parts, std.path.join(dir, undo.from), fresh) { return .None }
     let _: Option<()> = try std.sys.Fs.remove(fresh)
-    let undo = Undo { at, parts: parts.clone(), from }
     let _: Option<()> = try std.sys.write_text(std.path.join(dir, ".office/undo.json"), std.json.encode<Undo>(undo))
-    .Some(undo)
+    .Some(undo.clone())
 }
 
 /// Puts back what a reset moved aside. What has been done since then is moved aside instead.

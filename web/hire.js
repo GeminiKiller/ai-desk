@@ -2,6 +2,7 @@
 // in plain words, with the person standing beside it.
 import { el, icon } from './kit.js';
 import { brainName } from './connect.js';
+import { others } from './companies.js';
 
 const HAIR = ['Short', 'Bob', 'Bun', 'Curls', 'Long', 'Quiff', 'Headscarf', 'Bald'];
 const WEARS = ['Glasses', 'Headphones', 'Cap', 'Beanie', 'Scarf', 'Tie', 'Badge', 'Apron'];
@@ -63,7 +64,8 @@ function choose(app, desk) {
         el('ul', { class: 'bench' }, app.state.bench.map((p) => el('li', {}, app.face(p, 128),
           el('div', {}, el('b', {}, p.name), el('i', {}, p.role), el('p', {}, fired(app, p) ?? p.about)),
           el('button', { type: 'button', class: 'main', on: { click: () => add(p) } }, fired(app, p) ? `Hire ${p.name} back` : `Add ${p.name}`)))),
-      ]);
+      ],
+      others(app, add));
   }, { wide: true });
 }
 

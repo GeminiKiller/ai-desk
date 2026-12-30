@@ -2,6 +2,7 @@
 // before each answer.
 import { el, icon } from './kit.js';
 import { readText } from './word.js';
+import { blanks, fillIn } from './companies.js';
 
 // The same limit as in office/handbook.blood.
 const FULL = 40000;
@@ -42,6 +43,7 @@ export function handbookDialog(app) {
     el('p', {}, 'The whole team reads this before each answer.'),
     el('form', { class: 'field', on: { submit: async (e) => { e.preventDefault(); if (await keep()) app.note('Saved. Everyone reads it before their next answer.'); } } },
       el('label', { class: 'field' }, el('span', {}, 'What the company does'), about),
+      draft === null && blanks(s.about) > 0 && el('p', { class: 'careful' }, el('b', {}, `${blanks(s.about) === 1 ? '1 blank' : `${blanks(s.about)} blanks`} to fill in.`), ' ', el('button', { type: 'button', class: 'link', on: { click: () => fillIn(app) } }, 'Fill them in')),
       el('small', {}, 'What you sell, to whom, your prices and hours, and what you never do. What is not written here, they have to ask you. Leave out passwords and private details of people: the handbook goes to the AI with every answer.'),
       wrong,
       el('div', { class: 'row end' }, state, save)),

@@ -80,6 +80,41 @@ A skill is something a person is good at. How *your company* wants a job done is
 
 The layout is the one Claude Code uses for its own skills ([Skills](https://code.claude.com/docs/en/skills)), with `title` added for the page. **Warning:** a co-worker or skill from someone else is a set of instructions for your AI. Read it before you use it.
 
+## A company
+
+A company is a folder in `companies` with a team and a handbook of its own. The office offers every folder it finds there, under "Change company" in Settings and the first time it opens.
+
+```
+companies/
+  bakery/
+    company.md
+    team/lina.md, team/omar.md
+    sops/open-in-the-morning.md
+  skills/test-a-recipe/SKILL.md
+```
+
+People and SOPs are written as described on this page. `companies/skills` is one shelf for all companies: whoever moves in brings the skills that their file names. `company.md` holds the rest:
+
+```markdown
+---
+name: Bakery
+order: 6
+description: "Plans the week, tests recipes and answers the cafes."
+careful: "Check allergies yourself. The team only knows what you tell it."
+desks: horseshoe
+---
+
+We are [name], a bakery in [town]. We open at [time].
+```
+
+| Line | What it does |
+| --- | --- |
+| `order` | Where it stands in the list. The small office is always first. |
+| `careful` | What people should know before they choose it. Leave it out if there is nothing. |
+| `desks` | How the desks stand: `groups`, `horseshoe`, `table`, `scattered` or `rows` |
+
+The text below the second `---` goes in the handbook. Words in `[square brackets]` become fields to fill in, and the words are the hint. What stays empty stays in brackets, and the team is told to ask instead of guessing. A company has at most twelve people, one for each desk.
+
 ## The company handbook
 
 The page writes it for you, behind the "Handbook" button. The files are plain text as well. What the company does is in `company/about.md`. Each SOP is a file such as `company/sops/give-a-refund.md`:

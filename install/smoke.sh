@@ -6,7 +6,7 @@ program="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 port=4799
 at="http://127.0.0.1:$port"
 place="$(mktemp -d)"
-cp -R web team bench skills shared "$place/"
+cp -R web team bench skills companies shared "$place/"
 cp "$program" "$place/"
 cd "$place"
 "./$(basename "$program")" --no-open --port "$port" > log.txt 2>&1 &
@@ -67,6 +67,28 @@ wait_for '"id":"give-a-refund"'
 grep -q 'We bake bread in Zürich' company/about.md
 grep -q 'for: \[dot\]' company/sops/give-a-refund.md
 curl -fsS "$at/api/state" | grep -q 'We bake bread in Zürich'
+
+# Another company moves in, with its people, skills and handbook. Undoing it brings everybody back.
+curl -fsS "$at/api/companies" | grep -q '"id":"trading"'
+hired="$(ls team)"
+post move '{"who":"trading"}'
+[ -e team/boris.md ] && [ -e bench/dot.md ] && [ ! -e team/dot.md ]
+[ -e skills/size-the-risk/SKILL.md ]
+grep -q 'percent' company/about.md
+state | grep -q '"company":"trading"'
+state | grep -q '"desks":"table"'
+state | grep -q '"chats":{}'
+if (post move '{"who":"../team"}') > /dev/null 2>&1; then echo "Moved in a company that is not there"; exit 1; fi
+post undo '{}'
+[ "$(ls team)" = "$hired" ]
+grep -q 'We bake bread in Zürich' company/about.md
+state | grep -q '"desks":"groups"'
+state | grep -q 'From the meeting'
+# One person from another company brings their skills along.
+post hire "$(curl -fsS "$at/api/companies" | tr -d '\n' | sed 's/.*\({"id":"greta".*\),{"id":"kenji".*/{"person":\1,"replacing":false}/')"
+wait_for '"name":"Greta"'
+[ -e skills/keep-a-trade-journal/SKILL.md ]
+post fire '{"who":"greta"}'
 
 # Fire someone, reset the office, and undo it. The log and the shared folder must come through.
 echo "mine" > shared/mine.txt

@@ -40,7 +40,7 @@ pub struct Settings {
 @derive(std.Json)
 pub struct Entry {
     pub at: u64,
-    /// `hired`, `changed`, `fired`, `skill`, `handbook`, `notice`, `meeting`, `reset` or `undo`.
+    /// `hired`, `changed`, `fired`, `skill`, `handbook`, `notice`, `meeting`, `reset`, `moved` or `undo`.
     pub kind: str,
     /// The co-worker it is about, if any.
     pub who: str,
@@ -139,6 +139,8 @@ pub struct State {
     /// The company handbook: what the company does, and its SOPs.
     about: str,
     sops: Vec<Sop>,
+    /// The ready-made company that moved in, or nothing.
+    kind: str,
     tools: Tools,
     chats: Vec<Chat>,
     status: Vec<Status>,
@@ -473,7 +475,7 @@ priv fn test_state() -> State {
 
 pub fn State.new(dir: str) -> State {
     State {
-        dir: dir.clone(), settings: Settings {}, team: [], bench: [], skills: [], about: "", sops: [], tools: Tools {}, chats: [], status: [], sessions: [],
+        dir: dir.clone(), settings: Settings {}, team: [], bench: [], skills: [], about: "", sops: [], kind: "", tools: Tools {}, chats: [], status: [], sessions: [],
         waiting: [], rounds: [], checks: true, signin: false, signing: false, meet: .None, plan: [], plan_new: false, past: [], moves: [], notes: "", standing: [], log: [], spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
     }
 }
@@ -638,5 +640,5 @@ pub fn State.view(s: State) -> str {
     let system = system_name()
     let nobody = Coworker.parse("nobody", "")
     let undo = if s.undo is .Some(u) { std.json.encode<Undo>(u) } else { "null" }
-    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
+    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
 }

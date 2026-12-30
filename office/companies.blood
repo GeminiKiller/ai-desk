@@ -1,0 +1,114 @@
+/// Ready-made companies: a team, its SOPs and the start of a handbook, to move in as a whole.
+///
+/// Each one is a folder in `companies` with `company.md`, `team` and `sops`. Skills that they share
+/// are in `companies/skills`, and are copied to `skills` when someone who has them starts work.
+namespace office
+
+@derive(std.Json)
+pub struct Company {
+    pub id: str,
+    pub name: str,
+    /// What it does, in one sentence.
+    pub about: str,
+    /// What to know before you rely on it.
+    pub careful: str,
+    /// How its desks stand.
+    pub desks: str,
+    /// What goes in the handbook. [Square brackets] mark what you still have to fill in.
+    pub says: str,
+    pub team: Vec<Coworker>,
+    pub sops: Vec<Sop>,
+}
+
+/// The team that was here on the first day counts as a company too, so there is a way back to it.
+pub const FIRST: str = "office"
+
+/// The folder with the people of a company, from the office folder.
+pub fn people_of(id: str) -> str { if id == FIRST { ".office/first/team" } else { "companies/$id/team" } }
+
+pub fn load_companies(dir: str) -> Vec<Company> needs { std.sys.Fs } {
+    let out: Vec<Company> = [Company {
+        id: FIRST.clone(), name: "Small office", about: "A mixed team for a bit of everything: writing, numbers, research, design and building.",
+        careful: "", desks: "groups", says: "", team: load_team(std.path.join(dir, people_of(FIRST))), sops: [],
+    }]
+    let found: Vec<(str, Company)> = []
+    for e in std.sys.Fs.list(std.path.join(dir, "companies")) ?? [] {
+        let id = e.name.clone()
+        if slug(id) != id || id == FIRST { continue }
+        let home = std.path.join(dir, "companies/$id")
+        let text = std.sys.Fs.read_text(std.path.join(home, "company.md")) ?? continue
+        let f = Front.parse(text)
+        let name = f.get("name")
+        let team = load_team(std.path.join(home, "team"))
+        if team.len() == 0 { continue }
+        let place = f.get("order")
+        found.push(("${if place.is_empty() { "~" } else { place }} $id", Company {
+            id: id.clone(), name: if name.is_empty() { title_case(id) } else { name }, about: f.get("description"), careful: f.get("careful"),
+            desks: f.get("desks"), says: f.body.trim().clone(), team, sops: load_sops(std.path.join(home, "sops")),
+        }))
+    }
+    while found.len() > 0 {
+        let best: u64 = 0
+        for i in 0..found.len() { let (a, _) = found[i]; let (b, _) = found[best]; if a < b { best = i } }
+        let (_, c) = found[best]
+        out.push(c.clone())
+        let _: Option<(str, Company)> = try found.remove(best)
+    }
+    out
+}
+
+/// Copies the skills in `ids` that `to` does not have yet. Returns the ones that came.
+pub fn bring_skills(dir: str, to: str, ids: Vec<str>) -> Vec<Skill> needs { std.sys.Fs } {
+    let came: Vec<Skill> = []
+    for id in ids {
+        if slug(id) != id || there(std.path.join(to, "$id/SKILL.md")) { continue }
+        for from in ["companies/skills/$id", ".office/first/skills/$id"] {
+            let home = std.path.join(dir, from)
+            let text: Option<str> = try std.sys.Fs.read_text(std.path.join(home, "SKILL.md"))
+            if text is .Some(t) {
+                if copy_tree(home, std.path.join(to, id)) { came.push(Skill.parse(id, t)) }
+                break
+            }
+        }
+    }
+    came
+}
+
+/// Lets `c` take the place of the company that is here now. Its people wait with the others who are
+/// ready to start, and chats begin again. Everything that was here is moved aside, as in a reset.
+/// Returns how to undo that, or nothing if nothing changed.
+pub fn move_company(dir: str, c: Company, at: u64, desks: str) -> Option<Undo> needs { std.sys.Fs } {
+    let fresh = std.path.join(dir, ".office/aside/$at.new")
+    let team = std.path.join(fresh, "team")
+    let bench = std.path.join(fresh, "bench")
+    let skills = std.path.join(fresh, "skills")
+    if !copy_tree(std.path.join(dir, people_of(c.id)), team) || !copy_tree(std.path.join(dir, "skills"), skills) { return .None }
+    let made: Option<()> = try std.sys.Fs.make_dir_all(bench)
+    if made is .None { return .None }
+    for from in ["team", "bench", ".office/first/bench"] {
+        for e in std.sys.Fs.list(std.path.join(dir, from)) ?? [] {
+            if !e.name.ends_with(".md") || there(std.path.join(team, e.name)) || there(std.path.join(bench, e.name)) { continue }
+            let text: Option<str> = try std.sys.Fs.read_text(std.path.join(std.path.join(dir, from), e.name))
+            let saved: Option<()> = try std.sys.write_text(std.path.join(bench, e.name), text ?? continue)
+            if saved is .None { return .None }
+        }
+    }
+    for p in c.team { let _ = bring_skills(dir, skills, p.skills) }
+    let book = std.path.join(fresh, "company")
+    let begun: Option<()> = try std.sys.Fs.make_dir_all(book)
+    if begun is .None { return .None }
+    if c.id != FIRST && there(std.path.join(dir, "companies/${c.id}/sops")) {
+        if !copy_tree(std.path.join(dir, "companies/${c.id}/sops"), std.path.join(book, "sops")) { return .None }
+    }
+    for (name, text) in [("about.md", c.says.clone()), ("kind.txt", c.id.clone())] {
+        let saved: Option<()> = try std.sys.write_text(std.path.join(book, name), "$text\n")
+        if saved is .None { return .None }
+    }
+    swap_in(dir, ["chats", "team", "company"], fresh, Undo { at, parts: ["chats", "team", "company"], from: ".office/aside/$at", what: c.name.clone(), desks: desks.clone() })
+}
+
+/// Which ready-made company is here, if any.
+pub fn kind_of(dir: str) -> str needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, "company/kind.txt"))
+    (text ?? "").trim().clone()
+}

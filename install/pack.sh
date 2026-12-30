@@ -7,7 +7,7 @@ to="dist/$kind/AI Desk"
 rm -rf "dist/$kind"
 rm -f "dist/ai-desk-$kind".*
 mkdir -p "$to"
-cp -R web team bench skills shared LICENSE NOTICES.txt install/READ-ME-FIRST.txt "$to/"
+cp -R web team bench skills companies shared LICENSE NOTICES.txt install/READ-ME-FIRST.txt "$to/"
 cp "$program" "$to/"
 case "$kind" in
   mac) cp "install/Start AI Desk.command" "$to/" ;;
