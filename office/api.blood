@@ -12,6 +12,8 @@ priv const R_FILE: u32 = 4
 
 @derive(std.Json) priv struct Say { to: str, text: str }
 @derive(std.Json) priv struct Who { who: str }
+@derive(std.Json) priv struct Fire { who: str, why: str = "" }
+@derive(std.Json) priv struct Reset { parts: Vec<str>, word: str }
 @derive(std.Json) priv struct Hire { person: Coworker, replacing: bool = false }
 
 pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.SseHub, std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -81,7 +83,9 @@ priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Pr
         "stop" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.stop(m.who); "" }
         "fresh" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.fresh(m.who); "" }
         "seen" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.seen(m.who); "" }
-        "leave" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.leave(m.who) }
+        "fire" => { let m = std.json.decode_bytes<Fire>(body) ?? return bad; Room.fire(m.who, m.why) }
+        "reset" => { let m = std.json.decode_bytes<Reset>(body) ?? return bad; Room.reset(m.parts, m.word) }
+        "undo" => Room.undo_reset(),
         "hire" => { let m = std.json.decode_bytes<Hire>(body) ?? return bad; Room.hire(m.person, m.replacing) }
         "teach" => { let m = std.json.decode_bytes<Skill>(body) ?? return bad; Room.teach(m) }
         "settings" => { let m = std.json.decode_bytes<Settings>(body) ?? return bad; Room.settle_in(m) }

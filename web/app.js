@@ -5,6 +5,7 @@ import { el, icon, call } from './kit.js';
 import { Chat } from './chat.js';
 import { hireDialog } from './hire.js';
 import { welcomeDialog, settingsDialog, brainName } from './connect.js';
+import { boardDialog } from './board.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
@@ -18,6 +19,8 @@ export const app = {
   quiet: (name, body) => { call(name, body).catch((e) => note(e.message, true)); },
   note, face, show, hire, connect, settings, dialog,
   person: (id) => app.state.team.find((p) => p.id === id),
+  // Also people who no longer work here, for what they said when they did.
+  known: (id) => app.person(id) ?? app.state.bench.find((p) => p.id === id),
   status: (id) => (app.state.status[id] ??= { doing: 0, draft: '', step: '' }),
   preview: null,
 };
@@ -55,7 +58,7 @@ function listen() {
     const load = async () => {
       live = false; early = [];
       const reply = await fetch('/api/state').catch(() => null);
-      if (!reply?.ok) { setTimeout(load, 1000); return; }
+      if (!reply?.ok) { await new Promise((again) => setTimeout(again, 1000)); return load(); }
       take(await reply.json());
       live = true;
       for (const e of early) hear(e);
@@ -101,7 +104,8 @@ function hear(e) {
   } else if (e.kind === 'meet') {
     s.meeting = e.on;
     world?.meet(e.on);
-  } else if (e.kind === 'team') app.reload();
+  } else if (e.kind === 'spent') s.spent = e.spent;
+  else if (e.kind === 'team') app.reload();
 }
 
 function take(s) {
@@ -320,8 +324,8 @@ function controls() {
   inset();
 }
 
-const back = el('button', { type: 'button', id: 'back', hidden: true, on: { click: () => lost(false) } }, 'Reset the view');
-document.body.append(back);
+const back = el('button', { type: 'button', id: 'back', hidden: true, on: { click: () => lost(false) } }, 'Back to the usual view');
+$('bar').append(back);
 
 const look = () => world?.focus(app.open === 'all' ? HIT.table : app.open ? app.person(app.open).desk : null);
 
@@ -335,6 +339,7 @@ function press(hit) {
   if (hit < DESKS) { const p = app.state.team.find((q) => q.desk === hit); if (p) chat.show(p.id); }
   else if (hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS) hire(hit - HIT.freeDesk);
   else if (hit === HIT.table) chat.show('all');
+  else if (hit === HIT.board) boardDialog(app);
   else if (hit === HIT.cat) { world.pet(); note('Kopi, the office cat. No skills. Very good at naps.'); }
 }
 
@@ -346,7 +351,7 @@ function hover() {
   if (hit !== over) {
     over = hit;
     const p = app.state.team.find((q) => q.desk === hit);
-    const text = p ? `Talk to ${p.name}` : hit === HIT.table ? 'Ask everyone' : hit === HIT.cat ? 'Kopi' : hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS ? 'Free desk: add a co-worker' : '';
+    const text = p ? `Talk to ${p.name}` : hit === HIT.table ? 'Ask everyone' : hit === HIT.board ? 'Notice board' : hit === HIT.cat ? 'Kopi' : hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS ? 'Free desk: add a co-worker' : '';
     hint.textContent = text;
     hint.hidden = !text;
     $('view').style.cursor = text ? 'pointer' : '';
@@ -411,6 +416,7 @@ $('bar').addEventListener('click', (e) => {
   const what = e.target.closest('button')?.dataset.do;
   if (what === 'everyone') chat.show('all');
   if (what === 'hire') hire();
+  if (what === 'board') boardDialog(app);
   if (what === 'settings') settings();
   if (what === 'folder') { app.quiet('folder'); note(`Opening ${app.state.folder}`); }
 });

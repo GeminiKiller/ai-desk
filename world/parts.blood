@@ -29,7 +29,9 @@ pub const PART_EAR: u64 = 31
 pub const PART_KEEPSAKE: u64 = 32
 pub const KEEPSAKES: u64 = 8
 pub const PART_CUP: u64 = 40
-pub const PART_COUNT: u64 = 41
+/// The box that someone carries out when they leave for good.
+pub const PART_BOX: u64 = 41
+pub const PART_COUNT: u64 = 42
 
 /// Where one part sits in the shared index buffer.
 @derive(Copy, Eq)
@@ -76,6 +78,7 @@ priv fn draw_part(mut m: Mesh, part: u64) {
         30 => m.block(0.0, 0.45, 0.0, 0.07, 1.1, 0.02, 0.01)
         31 => m.rod(0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 8)
         40 => cup(mut m)
+        41 => moving_box(mut m)
         _ => keepsake(mut m, part - PART_KEEPSAKE)
     }
 }
@@ -307,6 +310,26 @@ priv fn fan(mut m: Mesh) {
         m.paint(0xdfe8e2, MAT_GLOSS)
         m.block(0.42, 0.0, 0.0, 0.64, 0.012, 0.13, 0.006)
     }
+}
+
+/// An open cardboard box with a plant and a rolled poster sticking out.
+priv fn moving_box(mut m: Mesh) {
+    m.paint(0xc79a63, MAT_PAINT)
+    m.block(0.0, 0.0, 0.0, 0.34, 0.20, 0.25, 0.008)
+    m.paint(0x7a5a38, MAT_PAINT)
+    m.brick(0.0, 0.102, 0.0, 0.31, 0.004, 0.22)
+    m.paint(0xe9dcb8, MAT_PAINT)
+    m.brick(0.0, 0.0, 0.0, 0.05, 0.204, 0.254)
+    m.paint(0xb5854f, MAT_PAINT)
+    m.brick(0.0, 0.125, 0.135, 0.33, 0.055, 0.008)
+    m.brick(0.0, 0.125, -0.135, 0.33, 0.055, 0.008)
+    m.paint(0xdb5a42, MAT_GLOSS)
+    m.rod(-0.09, 0.08, 0.0, 0.040, 0.050, 0.09, 12)
+    m.paint(0x3f8f5f, MAT_PAINT)
+    m.ball(-0.09, 0.23, 0.0, 0.065, 0.075, 0.065, 12)
+    m.ball(-0.05, 0.20, 0.02, 0.040, 0.050, 0.040, 10)
+    m.paint(0xf7efd2, MAT_PAINT)
+    m.strut(v3(0.09, 0.08, 0.03), v3(0.14, 0.34, -0.02), 0.020, 10)
 }
 
 /// A kopitiam cup and saucer.

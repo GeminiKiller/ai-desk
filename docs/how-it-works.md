@@ -14,10 +14,10 @@ flowchart LR
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the cat. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
 | `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, the rest is chat and forms. |
-| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `live` keeps the files, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `live` keeps the files, `reset` goes back to the first day, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
-| `.office/` | Made when you first start: settings, chats and which conversation belongs to whom. Delete it to start afresh. |
+| `.office/` | Made when you first start: settings, chats, the office log and which conversation belongs to whom. |
 
 The people, the furniture and the room are made of shapes described in code. There are no model files, no pictures and no assets from elsewhere, apart from the typeface.
 
@@ -33,7 +33,7 @@ blood build world --emit cdylib --target wasm32-unknown-unknown -o web/office.wa
 
 `install/smoke.sh ./deskmates` starts the program on a copy of the files and checks that people answer. `web/office.wasm` is kept in the repository so that the page works without that last build.
 
-A tag such as `v1.0.0` makes the [build](../.github/workflows/build.yml) publish the downloads that `install.sh` and `install.ps1` fetch.
+To put out a new version, [make a release](https://github.com/GeminiKiller/ai-desk/releases/new) with a new tag such as `v1.0.0`. The [build](../.github/workflows/build.yml) then adds the downloads that `install.sh` and `install.ps1` fetch, which takes a few minutes.
 
 ### A version to show people
 
@@ -46,6 +46,14 @@ A tag such as `v1.0.0` makes the [build](../.github/workflows/build.yml) publish
 3. The worker starts the AI in the shared folder, with a briefing: who they are, their skills, who else is there.
 4. Words appear as they arrive. The office passes them on over a news feed (server-sent events).
 5. If the reply ends with lines such as `@otto: check the prices`, those people get a job each, at most three. When the last one has answered, the first person gets all the answers and finishes the reply. The people who were asked cannot pass work on again, so a question can't go round for ever.
+
+## The log and the reset
+
+`.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, reset and undo. Nothing in the office removes lines from it, a reset included.
+
+The first time the office opens, it copies `team/`, `bench/` and `skills/` to `.office/first/`. A reset moves today's files to a dated folder in `.office/aside/` and puts that copy in their place. Undoing it swaps the two. Each move either happens in full or is taken back, and the shared folder is not part of it (`office/reset.blood`). Old folders in `.office/aside/` are never deleted for you, so clear them out by hand if they get in the way.
+
+The limit in Settings counts answers that Claude or ChatGPT started in the last 24 hours. An answer that is handed on needs one more for each teammate and one to finish, so the office checks that all of them fit before it passes work on.
 
 ## The AIs
 

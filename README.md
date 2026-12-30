@@ -37,6 +37,10 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Ask everyone.** They gather round the table, and each gives a short answer.
 - **Share files.** Put them in the shared folder. You choose, for each person, whether they may read or change what is in it.
 - **Add co-workers.** Five are ready to start, or make your own, looks included. You can also write new skills.
+- **Fire them, too.** Open the "..." menu in someone's chat. They pack a box and walk out, the office log keeps the date and your reason, and you can hire them back.
+- **Pin up a notice.** Everyone reads the notice board before each answer, so you explain your project once. The office log hangs there as well.
+- **Keep what is useful.** Copy a reply, or save a whole chat as a file.
+- **Start over, carefully.** Settings has "Reset the office". You choose what goes back to the first day, you have to type the word *reset*, and you can undo it. It never touches your shared folder.
 
 ![Marlo at a desk, passing parts of a job to Dot and Iqbal](docs/pictures/talk.jpg)
 
@@ -62,7 +66,7 @@ Each co-worker is one text file, so you can send a friend yours. See [Making co-
 
 **Answers can be wrong.** They come from an AI. Check anything that matters.
 
-**It uses up your AI plan.** Every reply is a message on your own plan. A job for Marlo that involves two others takes four replies, and "Ask everyone" takes one for each person.
+**It uses up your AI plan.** Every reply is a message on your own plan. A job for Marlo that involves two others takes four replies, and "Ask everyone" takes one for each person. You can set the most answers in 24 hours under Settings.
 
 **Your own computer, your own account.** What the companies' rules say today:
 
@@ -82,7 +86,7 @@ So do not put Deskmates on a server for other people, or sell access to it, with
 
 If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
 
-**What has been tested.** Linux on ordinary PCs, with real Claude answers, and with the real Codex program against a stand-in model. A signed-in ChatGPT account, Mac and Windows have not been tried by hand yet. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
+**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers, and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, and people answer in practice mode, get hired and fired, and survive a reset. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
 
 ## For developers
 

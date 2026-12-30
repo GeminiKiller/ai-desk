@@ -33,4 +33,25 @@ post say '{"to":"dot","text":"Hello"}'
 wait_for 'practice mode'
 post hire '{"person":{"id":"","name":"Zoë","role":"Tester","about":"Tests things.","brain":"","model":"","access":"read","web":false,"skills":["break-it"],"desk":99,"looks":{"hair":1,"hairColor":2826784,"skin":9067068,"top":14375490,"bottom":2375774,"wears":0,"wearColor":2306093,"keepsake":1},"pitch":1,"rate":1,"ask":[],"persona":"You test things."},"replacing":false}'
 wait_for '"name":"Zoë"'
+
+# Fire someone, reset the office, and undo it. The log and the shared folder must come through.
+echo "mine" > shared/mine.txt
+post fire '{"who":"pim","why":"Too many fonts"}'
+wait_for 'Too many fonts'
+grep -q 'Too many fonts' .office/log.jsonl
+[ ! -e team/pim.md ]
+[ -e bench/pim.md ]
+if printf '%s' '{"parts":["team"],"word":"yes"}' | curl -fsS -X POST -H 'X-Office: 1' -H 'Content-Type: application/json' --data-binary @- "$at/api/reset" 2>/dev/null; then echo "Reset without the word"; exit 1; fi
+people() { set -- team/*.md; echo "$#"; }
+hired="$(people)"
+post reset '{"parts":["chats","team","settings"],"word":"reset"}'
+[ -e team/pim.md ]
+[ "$(people)" -eq 7 ]
+[ "$(cat shared/mine.txt)" = "mine" ]
+curl -fsS "$at/api/state" | grep -q '"chats":{}'
+post undo '{}'
+[ ! -e team/pim.md ]
+[ "$(people)" -eq "$hired" ]
+curl -fsS "$at/api/state" | grep -q '"boss":"Kim"'
+grep -q 'The reset was undone' .office/log.jsonl
 echo "The office works."

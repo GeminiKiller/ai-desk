@@ -3,10 +3,10 @@
 
 export const DESKS = 12;
 export const INSTANCE_FLOATS = 16;
-const PARTS = 41;
+const PARTS = 42;
 const MAX_INSTANCES = 4096;
 
-export const HIT = { none: 255, freeDesk: 100, cat: 200, table: 201 };
+export const HIT = { none: 255, freeDesk: 100, cat: 200, table: 201, board: 202 };
 export const DOING = { idle: 0, thinking: 1, working: 2, talking: 3, ready: 4, stuck: 5 };
 
 export async function loadWorld(url) {

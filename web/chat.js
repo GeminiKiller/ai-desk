@@ -1,8 +1,9 @@
 // The chat panel: one conversation at a time, with a co-worker or with everybody.
-import { el, icon, prose, plain } from './kit.js';
+import { el, icon, prose, plain, copyReply } from './kit.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
 import { brainName } from './connect.js';
+import { fireDialog } from './board.js';
 
 const REACH = {
   talk: 'can only talk, and sees none of your files',
@@ -97,8 +98,19 @@ export class Chat {
         item(`Change ${p.name}`, () => hireDialog(app, { edit: p })),
         voice,
         item('Start a new chat', () => this.#ask(`Start a new chat with ${p.name}?`, `${p.name} forgets this conversation.${app.state.preview ? '' : ' A copy stays in the office folder, under .office/chats.'}`, 'Start a new chat', () => app.quiet('fresh', { who: p.id }))),
-        item(`Let ${p.name} go`, () => this.#ask(`Let ${p.name} go?`, `The desk becomes free. You can bring ${p.name} back later from "Add a co-worker".`, `Let ${p.name} go`, () => { app.quiet('leave', { who: p.id }); app.note(`${p.name} is packing up.`); }))));
+        !app.state.preview && item('Save this chat as a file', () => this.#save(p)),
+        item(`Fire ${p.name}`, () => fireDialog(app, p))));
     return menu;
+  }
+
+  #save(p) {
+    const lines = this.app.state.chats[p.id] ?? [];
+    if (!lines.length) { this.app.note(`You have not talked to ${p.name} yet.`); return; }
+    const name = (l) => (l.who === 'you' ? this.app.state.settings.boss || 'You' : this.app.known(l.who)?.name ?? l.who);
+    const text = lines.filter((l) => l.kind !== 'trouble').map((l) => `${name(l)}, ${new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}\n${l.text}`).join('\n\n');
+    const link = el('a', { href: URL.createObjectURL(new Blob([`Chat with ${p.name}, ${p.role}\n\n${text}\n`], { type: 'text/plain;charset=utf-8' })), download: `Chat with ${p.name}.txt` });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
 
   #ask(title, text, yes, fn) {
@@ -128,16 +140,17 @@ export class Chat {
     const { app } = this, when = new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
     if (l.who === 'you') return el('div', { class: 'msg you', title: when }, prose(l.text));
     if (l.kind === 'trouble') return el('div', { class: 'msg trouble', title: when }, prose(l.text));
-    const from = app.person(l.who);
+    const from = app.known(l.who);
     if (l.kind === 'ask') return el('div', { class: 'msg pass', title: when }, from && app.face(from, 56), el('div', {}, prose(l.text)));
     if (l.kind === 'team') {
       return el('details', { class: 'msg team', title: when },
         el('summary', {}, from && app.face(from, 56), el('span', {}, el('b', {}, `${from?.name ?? l.who} answered`), el('i', {}, plain(l.text).slice(0, 90)))),
         el('div', {}, prose(l.text)));
     }
-    const body = this.#reply(l.text);
-    if (app.open !== 'all') return el('div', { class: 'msg', title: when }, body);
-    return el('div', { class: 'msg from', title: when }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body));
+    const body = el('div', {}, this.#reply(l.text));
+    const copy = el('button', { type: 'button', class: 'take', 'aria-label': `Copy what ${from?.name ?? l.who} said`, on: { click: () => copyReply(l.text, body, copy) } }, 'Copy');
+    if (app.open !== 'all') return el('div', { class: 'msg', title: when }, body, copy);
+    return el('div', { class: 'msg from', title: when }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, copy));
   }
 
   // A reply, with the lines that hand work to a teammate shown as slips.

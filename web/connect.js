@@ -1,6 +1,7 @@
 // Which AI answers for the team, and how to get one onto this computer. The office never asks for a
 // password or a key: signing in happens in the AI company's own window.
 import { el, icon, copyText } from './kit.js';
+import { resetDialog } from './board.js';
 
 export const brainName = (b) => ({ claude: 'Claude', chatgpt: 'ChatGPT', command: 'your own program', practice: 'practice mode' }[b] ?? b);
 
@@ -113,10 +114,12 @@ export function settingsDialog(app) {
   const s = app.state.settings, want = { brain: s.brain, command: s.command };
   const name = el('input', { type: 'text', value: s.boss, maxLength: 40 });
   const folder = el('input', { type: 'text', value: s.folder, placeholder: app.state.folder, spellcheck: false });
+  const limit = el('input', { type: 'number', min: 0, max: 100000, step: 1, inputMode: 'numeric', value: s.limit || '', placeholder: 'No limit' });
+  const used = app.state.spent.filter((t) => t > Date.now() - 864e5).length;
   const wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
   app.dialog((shut) => el('form', { class: 'sheet', on: { submit: async (e) => {
     e.preventDefault();
-    try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), welcomed: true }); }
+    try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), limit: Math.max(0, Math.floor(Number(limit.value) || 0)), welcomed: true }); }
     catch (err) { wrong.textContent = err.message; wrong.hidden = false; return; }
     shut();
     app.note('Saved.');
@@ -126,6 +129,8 @@ export function settingsDialog(app) {
     brains(app, want),
     el('label', { class: 'field' }, el('span', {}, 'What the team calls you'), name),
     !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
+    el('label', { class: 'field' }, el('span', {}, 'Most answers in 24 hours'), limit, el('small', {}, `Keeps the team from using up your AI plan. ${used} so far in the last 24 hours. Practice mode does not count.`)),
+    el('div', { class: 'row' }, el('button', { type: 'button', class: 'risky', on: { click: () => resetDialog(app) } }, 'Reset the office')),
     wrong,
     el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main' }, 'Save'))));
 }

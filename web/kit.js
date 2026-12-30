@@ -129,4 +129,16 @@ export async function copyText(text, button) {
   setTimeout(() => { button.textContent = was; }, 1600);
 }
 
+// Copies a reply so that it looks right both in a plain text box and in a letter or an email.
+export async function copyReply(text, node, button) {
+  const body = node.cloneNode(true);
+  for (const b of body.querySelectorAll('button, canvas')) b.remove();
+  const words = text.replace(/^#{1,6}\s+/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^```.*$\n?/gm, '').replace(/`([^`\n]+)`/g, '$1').trim();
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([words], { type: 'text/plain' }), 'text/html': new Blob([body.innerHTML], { type: 'text/html' }) })]);
+    button.textContent = 'Copied';
+    setTimeout(() => { button.textContent = 'Copy'; }, 1600);
+  } catch { copyText(words, button); }
+}
+
 export const plain = (text) => text.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/[*_`#>|]/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim();

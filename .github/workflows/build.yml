@@ -95,7 +95,8 @@ jobs:
           path: dist/deskmates-*
           if-no-files-found: error
 
-  # A tag such as v1.0.0 publishes the downloads that install.sh and install.ps1 fetch.
+  # A tag such as v1.0.0 publishes the downloads that install.sh and install.ps1 fetch. Making a
+  # release on GitHub makes the tag too, and then the downloads are added to that release.
   publish:
     if: ${{ !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     needs: [build, windows]
@@ -114,4 +115,6 @@ jobs:
           cd dist
           sha256sum deskmates-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Deskmates ${GITHUB_REF_NAME#v}" --generate-notes ./*
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Deskmates ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber ./*

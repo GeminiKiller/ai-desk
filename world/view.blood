@@ -128,6 +128,7 @@ pub const HIT_NONE: u32 = 255
 pub const HIT_FREE_DESK: u32 = 100
 pub const HIT_CAT: u32 = 200
 pub const HIT_TABLE: u32 = 201
+pub const HIT_BOARD: u32 = 202
 
 priv fn hit_ball(from: math.Vec3, dir: math.Vec3, center: math.Vec3, r: f32) -> f32 {
     let to = math.Vec3.sub(center, from)
@@ -153,6 +154,13 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
     }
     let c = hit_ball(v.eye, dir, v3(s.cat.at.x, 0.15, s.cat.at.z), 0.30)
     if c < best { best = c; hit = HIT_CAT }
+    if dir.x < -0.001 {
+        // The pinboard on the left wall.
+        let t = (0.13 - ROOM_X - v.eye.x) / dir.x
+        let y = v.eye.y + dir.y * t
+        let z = v.eye.z + dir.z * t
+        if t > 0.0 && t < best && std.f32.abs(y - BOARD_Y) < 0.56 && std.f32.abs(z - BOARD_Z) < 0.98 { best = t; hit = HIT_BOARD }
+    }
     if dir.y < -0.001 {
         let t = (DESK_H - v.eye.y) / dir.y
         if t > 0.0 && t < best {
@@ -244,6 +252,8 @@ test "the pointer finds the person it is over" {
     let q = v.project(v3(d.x, DESK_H, d.z))
     assert v.pick(s, q.x, q.y) == HIT_FREE_DESK + 7
     assert v.pick(s, 0.99, 0.99) == HIT_NONE
+    let b = v.project(v3(0.13 - ROOM_X, BOARD_Y, BOARD_Z))
+    assert v.pick(s, b.x, b.y) == HIT_BOARD
 }
 
 test "the sun is always above the horizon and behind the breeze blocks" {

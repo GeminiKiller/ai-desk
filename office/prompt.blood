@@ -9,7 +9,7 @@ pub const MAX_HANDOFFS: u64 = 3
 pub struct Handoff { pub to: str, pub ask: str }
 
 /// The system prompt for `c`: who they are, how the office works, who else is there, their skills.
-pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, boss: str) -> str {
+pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, boss: str, notice: str) -> str {
     let person = if boss.is_empty() { "the person who runs the office" } else { boss }
     let out = "You are ${c.name}, ${c.role} in a small office. ${c.persona}\n\n# How this office works\n\n"
     out = "${out}You are talking with $person, who sees you at your desk in a 3D office and reads your replies in a chat panel. "
@@ -17,6 +17,7 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, boss: str)
     out = "${out}Stay in character without acting it out. No stage directions. "
     out = "${out}If you are unsure, say so. Never say you did, read or tested something unless you did.\n\n"
     out = "${out}${reach(c)}\n"
+    if !notice.trim().is_empty() { out = "${out}\n# On the notice board\n\n$person wrote this for the whole team. Keep to it.\n\n${notice.trim()}\n" }
     let others: Vec<str> = []
     for t in team { if t.id != c.id && t.desk < DESKS { others.push("- @${t.id}: ${t.name}, ${t.role}. ${t.about}") } }
     if others.len() > 0 {
@@ -109,9 +110,11 @@ test "handoff lines are found, and ordinary text is left alone" {
 
 test "the briefing holds the persona, the team and only their own skills" {
     let skills: Vec<Skill> = [Skill.parse("debugging", "---\ntitle: Debugging\n---\nFind the cause."), Skill.parse("other", "Never shown.")]
-    let text = briefing(crew()[0], crew(), skills, "Sam")
+    let text = briefing(crew()[0], crew(), skills, "Sam", "We open on Monday.")
     assert text.contains("You like small changes.")
     assert text.contains("@otto: Otto, Tester")
     assert text.contains("Find the cause.") && !text.contains("Never shown.")
     assert text.contains("Sam") && !text.contains("@ghost")
+    assert text.contains("We open on Monday.")
+    assert !briefing(crew()[0], crew(), skills, "Sam", " ").contains("notice board")
 }

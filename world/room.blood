@@ -28,6 +28,9 @@ pub const MEET_X: f32 = 7.2
 pub const MEET_Z: f32 = 1.2
 pub const MEET_SEATS: u32 = 12
 pub const CLOCK_Z: f32 = 2.6
+/// The middle of the pinboard on the left wall.
+pub const BOARD_Y: f32 = 1.75
+pub const BOARD_Z: f32 = -0.9
 
 priv fn room(mut m: Mesh) {
     floor(mut m)
@@ -160,9 +163,9 @@ priv fn left_wall(mut m: Mesh) {
 
     // Pinboard.
     m.paint(TEAK, MAT_WOOD)
-    m.block(x + 0.10, 1.75, -0.9, 0.04, 1.06, 1.90, 0.012)
+    m.block(x + 0.10, BOARD_Y, BOARD_Z, 0.04, 1.06, 1.90, 0.012)
     m.paint(0xc79a63, MAT_WEAVE)
-    m.brick(x + 0.118, 1.75, -0.9, 0.02, 0.96, 1.80)
+    m.brick(x + 0.118, BOARD_Y, BOARD_Z, 0.02, 0.96, 1.80)
     let notes: [u32; 6] = [0xf7efd2, 0xf3b7a6, 0xbfe0d2, 0xf0dfa8, 0xf7efd2, 0xbcd3e6]
     for i in 0..9u64 {
         let nz = -1.56 + (i % 5).to_f32() * 0.33 + (i / 5).to_f32() * 0.14

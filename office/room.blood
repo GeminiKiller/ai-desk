@@ -25,6 +25,23 @@ pub struct Settings {
     pub boss: str = "",
     /// The welcome screen has been seen.
     pub welcomed: bool = false,
+    /// What hangs on the notice board. Everyone reads it before each answer.
+    pub notice: str = "",
+    /// The most answers from Claude or ChatGPT in 24 hours, or 0 for no limit.
+    pub limit: u64 = 0,
+}
+
+/// One line in the office log.
+@derive(std.Json)
+pub struct Entry {
+    pub at: u64,
+    /// `hired`, `changed`, `fired`, `skill`, `notice`, `reset` or `undo`.
+    pub kind: str,
+    /// The co-worker it is about, if any.
+    pub who: str,
+    pub text: str,
+    /// The reason you gave.
+    pub why: str,
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -78,8 +95,10 @@ pub const STUCK: u32 = 5
 
 /// Lines kept per chat in memory and sent to the page. The files keep everything.
 pub const KEEP: u64 = 200
+pub const DAY_MS: u64 = 86_400_000
 /// The longest message taken from the page.
 pub const MAX_TEXT: u64 = 60_000
+pub const MAX_NOTICE: u64 = 8_000
 
 pub struct State {
     dir: str,
@@ -101,6 +120,10 @@ pub struct State {
     /// Who still has to speak in the stand-up.
     standing: Vec<u64>,
     meeting: bool,
+    log: Vec<Entry>,
+    /// When the answers of the last 24 hours that count on an AI plan were started.
+    spent: Vec<u64>,
+    undo: Option<Undo>,
     next: u64,
     seq: u64,
     closing: bool,
@@ -149,6 +172,59 @@ pub fn State.brain_for(s: State, c: Coworker) -> str {
     }
 }
 
+/// Whether an answer from `c` uses up an AI plan.
+pub fn State.costs(s: State, c: Coworker) -> bool { s.brain_for(c) is "claude" | "chatgpt" }
+
+/// Counts an answer that starts now.
+pub fn State.spend(mut s: State, at: u64) {
+    s.spent.push(at)
+    s.forget_spent(at)
+    s.tell("\"kind\":\"spent\",\"spent\":${std.json.encode<Vec<u64>>(s.spent)}")
+}
+
+priv fn State.forget_spent(mut s: State, at: u64) {
+    let recent: Vec<u64> = []
+    for t in s.spent { if t + DAY_MS > at { recent.push(t) } }
+    s.spent = recent
+}
+
+/// Whether `n` more answers fit under the limit, on top of what is already waiting its turn.
+pub fn State.fits(mut s: State, n: u64, at: u64) -> bool {
+    if s.settings.limit == 0 || n == 0 { return true }
+    s.forget_spent(at)
+    // Each open round still needs one answer to finish it.
+    let promised = s.rounds.len()
+    for j in s.waiting { if s.person(j.who) is .Some(c) { if s.costs(c) { promised += 1 } } }
+    s.spent.len() + promised + n <= s.settings.limit
+}
+
+pub fn State.over_limit(s: State) -> str {
+    let n = s.settings.limit
+    "That would go over the limit you set: $n ${if n == 1 { "answer" } else { "answers" }} in 24 hours. Wait a while, or change the limit in Settings."
+}
+
+/// Adds a line to the office log. Returns it, so that it can be filed.
+pub fn State.record(mut s: State, kind: str, who: str, text: str, why: str, at: u64) -> Entry {
+    let e = Entry { at, kind: kind.clone(), who: who.clone(), text: text.clone(), why: why.trim().clone() }
+    s.log.push(e.clone())
+    if s.log.len() > KEEP { let _: Option<Entry> = try s.log.remove(0) }
+    e
+}
+
+/// Stops everything that is going on. Answers still on their way are thrown away.
+pub fn State.down_tools(mut s: State) {
+    s.waiting = []
+    s.rounds = []
+    s.standing = []
+    if s.meeting { s.meeting = false; s.tell("\"kind\":\"meet\",\"on\":false") }
+    for i in 0..s.status.len() {
+        s.status[i].job = 0
+        s.status[i].draft = ""
+        let who = s.status[i].who.clone()
+        s.set_doing(who, IDLE, "")
+    }
+}
+
 pub fn State.folder(s: State) -> str {
     if s.settings.folder.is_empty() { std.path.join(s.dir, "shared") } else { s.settings.folder.clone() }
 }
@@ -182,7 +258,7 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
             command: s.settings.command.clone(),
             // Someone who may only talk works in an empty room.
             folder: if c.access == "talk" { std.path.join(s.dir, ".office/empty") } else { s.folder() },
-            briefing: briefing(c, s.team, s.skills, s.settings.boss),
+            briefing: briefing(c, s.team, s.skills, s.settings.boss, s.settings.notice),
             session,
             recent: s.recent(c.id),
             tools: s.tools.clone(),
@@ -244,6 +320,72 @@ test "a reply with a handoff walks through the whole office" {
     assert s.take() is .None && s.waiting.len() == 0 && s.rounds.len() == 0
 }
 
+test "firing someone who owes an answer does not leave the others waiting" {
+    let s = test_state()
+    let _ = s.queue("marlo", "Ship it", .Ask, 0)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "@bex: build it", done: true }, 1)
+    // Fired with the job still waiting.
+    let _ = s.team.remove(1)?
+    let lines = s.clear_desk("bex", 2)
+    assert lines.len() == 1 && s.rounds.len() == 0
+    let (last, _, _) = s.take() ?? return
+    assert last.kind == JobKind.WrapUp && last.text.contains("no longer works here")
+
+    // Fired halfway through the answer.
+    let s = test_state()
+    let _ = s.queue("marlo", "Ship it", .Ask, 0)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "@bex: build it", done: true }, 1)
+    let (work, _, _) = s.take() ?? return
+    let _ = s.team.remove(1)?
+    let _ = s.clear_desk("bex", 2)
+    assert s.rounds.len() == 1
+    let _ = s.settle(work, Answer { text: "Half", done: true }, 3)
+    let (last, _, _) = s.take() ?? return
+    assert last.kind == JobKind.WrapUp
+}
+
+test "firing the last speaker ends the meeting" {
+    let s = test_state()
+    s.meeting = true
+    let id = s.queue("bex", "Hello all", .Standup, 0)
+    s.standing.push(id)
+    let _ = s.team.remove(1)?
+    let _ = s.clear_desk("bex", 1)
+    assert !s.meeting
+}
+
+test "the daily limit counts what is waiting, and lets go after a day" {
+    let s = test_state()
+    s.tools.claude_ready = true
+    s.settings.limit = 3
+    s.spend(1000)
+    assert s.fits(2, 2000) && !s.fits(3, 2000)
+    let _ = s.queue("bex", "one", .Ask, 0)
+    assert s.fits(1, 2000) && !s.fits(2, 2000)
+    // Marlo would need Bex's answer and one more to finish.
+    let _ = s.queue("marlo", "two", .Ask, 0)
+    let _ = s.take()
+    let (job, _, _) = s.take() ?? return
+    s.spend(3000)
+    s.spend(3000)
+    let _ = s.settle(job, Answer { text: "@bex: build it", done: true }, 4000)
+    assert s.waiting.len() == 0 && s.rounds.len() == 0
+    assert s.fits(1, 1000 + DAY_MS)
+    s.settings.limit = 0
+    assert s.fits(99, 4000)
+}
+
+test "a reset throws away answers that were on their way" {
+    let s = test_state()
+    let _ = s.queue("bex", "one", .Ask, 0)
+    let (job, _, _) = s.take() ?? return
+    s.down_tools()
+    assert s.settle(job, Answer { text: "Late", done: true }, 1).len() == 0
+    assert s.chats.len() == 0
+}
+
 test "one person gets one job at a time, others carry on" {
     let s = test_state()
     let _ = s.queue("bex", "one", .Ask, 0)
@@ -281,7 +423,7 @@ priv fn test_state() -> State {
 pub fn State.new(dir: str) -> State {
     State {
         dir: dir.clone(), settings: Settings {}, team: [], bench: [], skills: [], tools: Tools {}, chats: [], status: [], sessions: [],
-        waiting: [], rounds: [], checks: true, signin: false, signing: false, standing: [], meeting: false, next: 0, seq: 0, closing: false, news: [],
+        waiting: [], rounds: [], checks: true, signin: false, signing: false, standing: [], meeting: false, log: [], spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
     }
 }
 
@@ -305,11 +447,14 @@ pub fn State.say(mut s: State, chat: str, who: str, text: str, kind: str, at: u6
 pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Line)> {
     let out: Vec<(str, Line)> = []
     let i = s.slot(job.who)
+    // The office was reset while this one was on its way.
+    if s.status[i].job != job.id { return out }
     let stopped = s.status[i].stop
     s.status[i].job = 0
     s.status[i].stop = false
     s.status[i].draft = ""
-    let me = s.person(job.who) ?? return out
+    // Fired while answering.
+    let me = s.person(job.who) ?? return s.missed(job, at)
     let brain = s.brain_for(me)
     if !a.session.is_empty() { s.remember(job.who, brain, a.session) }
     let trouble = if stopped { "" } else { a.trouble }
@@ -322,7 +467,13 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
 
     if job.kind is .Ask && !stopped && trouble.is_empty() {
         let given = handoffs(text, job.who, s.team)
-        if given.len() > 0 {
+        let costs: u64 = 0
+        for h in given { if s.person(h.to) is .Some(c) { if s.costs(c) { costs += 1 } } }
+        if costs > 0 && s.costs(me) { costs += 1 }
+        if !s.fits(costs, at) {
+            trouble = "I did not pass this on. ${s.over_limit()}"
+            out.push((chat.clone(), s.say(chat, job.who, trouble, "trouble", at)))
+        } else if given.len() > 0 {
             s.next += 1
             let round = s.next
             s.rounds.push(Round { id: round, owner: job.who.clone(), left: given.len(), answers: [] })
@@ -334,16 +485,11 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
             }
         }
     }
-    if job.kind is .Handoff { for l in s.answered(job, me, if text.is_empty() { trouble } else { text }, at) { out.push(l.clone()) } }
-    if job.kind is .Standup {
-        let still: Vec<u64> = []
-        for id in s.standing { if id != job.id { still.push(id) } }
-        s.standing = still
-        if s.standing.len() == 0 && s.meeting {
-            s.meeting = false
-            s.tell("\"kind\":\"meet\",\"on\":false")
-        }
+    if job.kind is .Handoff {
+        let answer: str = if !text.is_empty() { text.clone() } else if !trouble.is_empty() { trouble.clone() } else { "No answer: they were stopped." }
+        for l in s.answered(job, me.name, answer, at) { out.push(l.clone()) }
     }
+    if job.kind is .Standup { s.spoke(job.id) }
     let more = false
     for j in s.waiting { if j.who == job.who { more = true } }
     // What was said at the table has been heard already, and an answer for a teammate reaches you
@@ -353,15 +499,52 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     out
 }
 
+/// Someone has had their turn at the table. After the last one, the meeting is over.
+priv fn State.spoke(mut s: State, id: u64) {
+    let still: Vec<u64> = []
+    for x in s.standing { if x != id { still.push(x) } }
+    s.standing = still
+    if s.standing.len() == 0 && s.meeting {
+        s.meeting = false
+        s.tell("\"kind\":\"meet\",\"on\":false")
+    }
+}
+
+/// A job that nobody will do any more, because the person was fired. Whoever waits for it hears so.
+pub fn State.missed(mut s: State, job: Job, at: u64) -> Vec<(str, Line)> {
+    if job.kind is .Standup { s.spoke(job.id) }
+    if !(job.kind is .Handoff) { return [] }
+    let name = job.who.clone()
+    for b in s.bench { if b.id == job.who { name = b.name.clone() } }
+    s.answered(job, name, "No answer: $name no longer works here.", at)
+}
+
+/// Takes everything off the desk of someone who has just left.
+pub fn State.clear_desk(mut s: State, who: str, at: u64) -> Vec<(str, Line)> {
+    let theirs: Vec<Job> = []
+    let kept: Vec<Job> = []
+    for j in s.waiting { if j.who == who { theirs.push(j.clone()) } else { kept.push(j.clone()) } }
+    s.waiting = kept
+    let i = s.slot(who)
+    if s.status[i].job != 0 { s.status[i].stop = true } else { s.status[i].doing = IDLE }
+    let out: Vec<(str, Line)> = []
+    for j in theirs { for l in s.missed(j, at) { out.push(l.clone()) } }
+    // What they asked others for no longer matters to anyone.
+    let rounds: Vec<Round> = []
+    for r in s.rounds { if r.owner != who { rounds.push(Round { id: r.id, owner: r.owner.clone(), left: r.left, answers: r.answers.clone() }) } }
+    s.rounds = rounds
+    out
+}
+
 /// A teammate has answered. When the last one has, the person who asked gets to finish.
-pub fn State.answered(mut s: State, job: Job, me: Coworker, text: str, at: u64) -> Vec<(str, Line)> {
+pub fn State.answered(mut s: State, job: Job, name: str, text: str, at: u64) -> Vec<(str, Line)> {
     let out: Vec<(str, Line)> = []
     for i in 0..s.rounds.len() {
         if s.rounds[i].id != job.round { continue }
         let owner = s.rounds[i].owner.clone()
         out.push((owner.clone(), s.say(owner, job.who, text, "team", at)))
         s.tell("\"kind\":\"visit\",\"who\":${js(job.who)},\"to\":${js(owner)}")
-        s.rounds[i].answers.push((me.name.clone(), text.clone()))
+        s.rounds[i].answers.push((name.clone(), text.clone()))
         s.rounds[i].left -= 1
         if s.rounds[i].left == 0 {
             let ask = wrap_up(s.rounds[i].answers)
@@ -390,5 +573,6 @@ pub fn State.view(s: State) -> str {
     for c in s.team { brains.push("${js(c.id)}:${js(s.brain_for(c))}") }
     let system = system_name()
     let nobody = Coworker.parse("nobody", "")
-    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting},\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
+    let undo = if s.undo is .Some(u) { std.json.encode<Undo>(u) } else { "null" }
+    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
 }

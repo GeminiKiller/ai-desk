@@ -40,6 +40,14 @@ export function hireDialog(app, { edit, desk } = {}) {
   else choose(app, desk);
 }
 
+// What the log says about someone who used to work here.
+function fired(app, p) {
+  const last = app.state.log.findLast((e) => e.who === p.id);
+  if (last?.kind !== 'fired') return null;
+  const day = new Date(last.at).toLocaleDateString([], { dateStyle: 'medium' });
+  return last.why ? `Fired on ${day}. Reason: ${last.why}` : `Fired on ${day}.`;
+}
+
 function choose(app, desk) {
   app.dialog((shut) => {
     const add = async (p) => {
@@ -53,8 +61,8 @@ function choose(app, desk) {
       app.state.bench.length > 0 && [
         el('h3', {}, 'Or bring in someone who is ready to start'),
         el('ul', { class: 'bench' }, app.state.bench.map((p) => el('li', {}, app.face(p, 128),
-          el('div', {}, el('b', {}, p.name), el('i', {}, p.role), el('p', {}, p.about)),
-          el('button', { type: 'button', class: 'main', on: { click: () => add(p) } }, `Add ${p.name}`)))),
+          el('div', {}, el('b', {}, p.name), el('i', {}, p.role), el('p', {}, fired(app, p) ?? p.about)),
+          el('button', { type: 'button', class: 'main', on: { click: () => add(p) } }, fired(app, p) ? `Hire ${p.name} back` : `Add ${p.name}`)))),
       ]);
   }, { wide: true });
 }

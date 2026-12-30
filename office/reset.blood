@@ -1,0 +1,142 @@
+/// Going back to the first day, and changing your mind about it.
+///
+/// Nothing is erased. The office keeps a copy of the team and skills as they were when it first
+/// opened. A reset moves today's files aside and puts that copy in their place, and undoing it
+/// swaps the two back. The shared folder and the office log are never part of it.
+namespace office
+
+/// What can be reset, in the order the page shows it.
+pub const PARTS: [str; 3] = ["chats", "team", "settings"]
+
+/// The last reset, for as long as it can be undone.
+@derive(std.Json)
+pub struct Undo {
+    pub at: u64,
+    pub parts: Vec<str>,
+    /// The folder with what was moved aside.
+    pub from: str,
+}
+
+/// The files and folders behind a part, from the office folder.
+priv fn paths(part: str) -> Vec<str> {
+    match part {
+        "chats" => [".office/chats", ".office/sessions.json"],
+        "team" => ["team", "bench", "skills"],
+        "settings" => [".office/settings.json"],
+        _ => [],
+    }
+}
+
+pub fn part_words(parts: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for p in parts { out.push(match p { "chats" => "chats", "team" => "team and skills", _ => "settings and notice" }) }
+    std.text.join(out, ", ")
+}
+
+/// Keeps the parts that exist, once each.
+pub fn known_parts(asked: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in PARTS { if asked.contains(p) { out.push(p.clone()) } }
+    out
+}
+
+priv fn leaf(path: str) -> str {
+    let parts: Vec<str> = []
+    for p in path.split("/") { parts.push(p.clone()) }
+    parts[parts.len() - 1].clone()
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Copies a folder and everything in it.
+priv fn copy_tree(from: str, to: str) -> bool needs { std.sys.Fs } {
+    let made: Option<()> = try std.sys.Fs.make_dir_all(to)
+    if made is .None { return false }
+    let inside: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(from)
+    let entries = inside ?? return false
+    for e in entries {
+        let a = std.path.join(from, e.name)
+        let b = std.path.join(to, e.name)
+        let st: Option<std.sys.Stat> = try std.sys.Fs.stat(a)
+        let folder = st is .Some(x) && x.kind is .Dir
+        if folder { if !copy_tree(a, b) { return false }; continue }
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read(a)
+        let whole = bytes ?? return false
+        let done: Option<()> = try std.sys.Fs.write(b, whole)
+        if done is .None { return false }
+    }
+    true
+}
+
+/// Remembers the team and skills as they are the first time the office opens.
+pub fn keep_first_day(dir: str) needs { std.sys.Fs } {
+    let first = std.path.join(dir, ".office/first")
+    if there(first) { return () }
+    // Copied under another name first, so that half a copy is never taken for the real one.
+    let half = std.path.join(dir, ".office/first.part")
+    for p in paths("team") { if !copy_tree(std.path.join(dir, p), std.path.join(half, p)) { return () } }
+    let _: Option<()> = try std.sys.Fs.rename(half, first)
+}
+
+/// Moves today's files for `parts` to `aside` and what `from` holds into their place. Either all of
+/// it happens or none of it.
+priv fn swap(dir: str, parts: Vec<str>, aside: str, from: str) -> bool needs { std.sys.Fs } {
+    let made: Option<()> = try std.sys.Fs.make_dir_all(aside)
+    if made is .None { return false }
+    let steps: Vec<(str, str)> = []
+    for part in parts {
+        for p in paths(part) {
+            steps.push((std.path.join(dir, p), std.path.join(aside, leaf(p))))
+            steps.push((std.path.join(from, leaf(p)), std.path.join(dir, p)))
+        }
+    }
+    let done: Vec<(str, str)> = []
+    for (a, b) in steps {
+        if !there(a) { continue }
+        let moved: Option<()> = try std.sys.Fs.rename(a, b)
+        if moved is .Some(_) { done.push((a.clone(), b.clone())); continue }
+        for i in 0..done.len() {
+            let (was, is_now) = done[done.len() - 1 - i]
+            let _: Option<()> = try std.sys.Fs.rename(is_now, was)
+        }
+        return false
+    }
+    true
+}
+
+/// Takes `parts` back to the first day. Returns how to undo that, or nothing if nothing changed.
+pub fn first_day_again(dir: str, parts: Vec<str>, at: u64) -> Option<Undo> needs { std.sys.Fs } {
+    let from = ".office/aside/$at"
+    let fresh = std.path.join(dir, ".office/aside/$at.new")
+    let made: Option<()> = try std.sys.Fs.make_dir_all(fresh)
+    if made is .None { return .None }
+    if parts.contains("team") {
+        for p in paths("team") { if !copy_tree(std.path.join(dir, ".office/first/$p"), std.path.join(fresh, p)) { return .None } }
+    }
+    if !swap(dir, parts, std.path.join(dir, from), fresh) { return .None }
+    let _: Option<()> = try std.sys.Fs.remove(fresh)
+    let undo = Undo { at, parts: parts.clone(), from }
+    let _: Option<()> = try std.sys.write_text(std.path.join(dir, ".office/undo.json"), std.json.encode<Undo>(undo))
+    .Some(undo)
+}
+
+/// Puts back what a reset moved aside. What has been done since then is moved aside instead.
+pub fn put_back(dir: str, undo: Undo, at: u64) -> bool needs { std.sys.Fs } {
+    if !swap(dir, undo.parts, std.path.join(dir, ".office/aside/$at"), std.path.join(dir, undo.from)) { return false }
+    let _: Option<()> = try std.sys.Fs.remove(std.path.join(dir, ".office/undo.json"))
+    true
+}
+
+pub fn saved_undo(dir: str) -> Option<Undo> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/undo.json"))
+    let undo: Option<Undo> = try std.json.decode<Undo>(text ?? return .None)
+    let u = undo ?? return .None
+    if there(std.path.join(dir, u.from)) { .Some(u) } else { .None }
+}
+
+test "only real parts can be reset, once each" {
+    assert known_parts(["team", "shared", "chats", "team", "../.."]) == ["chats", "team"]
+    assert paths("shared").len() == 0
+    assert part_words(["chats", "team"]) == "chats, team and skills"
+    assert leaf(".office/sessions.json") == "sessions.json"
+}
