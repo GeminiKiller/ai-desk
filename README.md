@@ -1,4 +1,4 @@
-# Deskmates
+# AI Desk
 
 A small 3D office for AI co-workers, on your own computer. You see them at their desks, click one, and talk. Need someone new? Give them a name, a job and a few skills, and they walk in through the door.
 
