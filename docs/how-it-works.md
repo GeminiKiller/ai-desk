@@ -14,12 +14,12 @@ flowchart LR
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the cat. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
 | `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, the rest is chat and forms. |
-| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
 | `tests/` | Checks what the office makes of spoken words: `node tests/orders.mjs`. |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
-| `.office/` | Made when you first start: settings, chats, the office log and which conversation belongs to whom. |
+| `.office/` | Made when you first start: settings, chats, the to-do list, the office log and which conversation belongs to whom. |
 
 The people, the furniture and the room are made of shapes described in code. There are no model files, no pictures and no assets from elsewhere, apart from the typeface.
 
@@ -48,6 +48,22 @@ To put out a new version, [make a release](https://github.com/GeminiKiller/ai-de
 3. The worker starts the AI in the shared folder, with a briefing: who they are, the company handbook, the notice board, who else is there, their skills.
 4. Words appear as they arrive. The office passes them on over a news feed (server-sent events).
 5. If the reply ends with lines such as `@otto: check the prices` or `@dot and @marlo: do this`, those people get a job each, at most three. When the last one has answered, the first person gets all the answers and finishes the reply. The people who were asked cannot pass work on again, so a question can't go round for ever.
+6. If the reply ends with `@you: which colour?`, the co-worker cannot go on without you. They keep a hand up until you write back or press "No answer needed", also after a restart. The briefing tells them to do what they can first, and never to use it out of politeness.
+
+## The to-do list
+
+A job is `todo`, `doing`, `asks` (they wait for your answer), `ready` (they say it is finished) or `done`. Only you can make it `done` (`office/plan.blood`).
+
+1. When the notes of a meeting are in, the office reads their `@name: job` lines, at most twelve, and puts each on the list. Lines for `@you` are questions that only you can answer.
+2. Starting a job sends it to that person as a message, with the meeting it came from. "Start all" checks first that all of them fit under your limit, and starts none if they do not.
+3. If the person hands parts of it on, the job stays `doing` until the others have answered and the reply is finished. If they ask you something, your next message goes on with the same job. If the AI fails or you stop it, the job goes back to `todo`.
+4. Your answer to a question from a meeting goes with the notes, so everyone reads it before their next reply. No AI is asked for that.
+
+The list is in `.office/chats/plan.json`, so a reset of the chats takes it along.
+
+## Earlier chats and meetings
+
+A new chat, or a new meeting, moves the last one from `.office/chats/dot.jsonl` to `.office/chats/dot.NUMBER.old.jsonl`, where the number is the time. Nothing deletes these files. The page lists the newest 200 and reads one when you open it. "Go on with this chat" moves the file back, together with what lets Claude Code or Codex pick up the conversation. Claude Code keeps a conversation "for 30 days by default" ([Data usage](https://code.claude.com/docs/en/data-usage), "Local caching"). If the AI no longer has it, or if you changed to another AI, the office starts a new conversation and the co-worker reads the last messages of the chat first.
 
 ## Speaking, step by step
 
@@ -67,7 +83,8 @@ No spoken sentence can fire anyone, or reset or clear anything. The page does no
 3. From the second round on, a person with nothing new to say passes. When everyone in the room has passed in a row, the meeting goes straight to the notes, and so it does when you press "Wrap up".
 4. What you type during a discussion reaches the next speaker. It costs no answer of its own.
 5. The person with "manager", "lead" or "planner" in their role speaks last and writes the notes: the decision, the reasons, who does what, and what is still open. Without such a person it is the one at the first desk.
-6. The latest notes go into everyone's briefing until the next meeting, or until you clear the meeting room.
+6. The latest notes, with your answers to their questions, go into everyone's briefing until the next meeting, or until you clear the meeting room.
+7. The jobs in the notes go on the to-do list. They wait there, unless you switched on that work from a meeting starts by itself.
 
 A meeting is only talk. Whoever may change files or run programs at their desk can only read the shared folder while they speak there.
 

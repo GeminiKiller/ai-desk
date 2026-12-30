@@ -9,10 +9,13 @@ priv const R_STATE: u32 = 1
 priv const R_FEED: u32 = 2
 priv const R_POST: u32 = 3
 priv const R_FILE: u32 = 4
+priv const R_PAST: u32 = 5
 
 @derive(std.Json) priv struct Say { to: str, text: str, spoken: bool = false }
 @derive(std.Json) priv struct Meet { text: str, who: Vec<str>, rounds: u64 = 1 }
 @derive(std.Json) priv struct Who { who: str }
+@derive(std.Json) priv struct Jobs { act: str, ids: Vec<u64> = [], who: str = "", text: str = "" }
+@derive(std.Json) priv struct Again { who: str, at: u64 }
 @derive(std.Json) priv struct Fire { who: str, why: str = "" }
 @derive(std.Json) priv struct Reset { parts: Vec<str>, word: str }
 @derive(std.Json) priv struct About { text: str }
@@ -23,6 +26,7 @@ pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.S
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(http.Method.Get, "/api/state", R_STATE, http.BodyPlan.Discard)?
         b.add_with_plan(http.Method.Get, "/api/feed", R_FEED, http.BodyPlan.Discard)?
+        b.add_with_plan(http.Method.Get, "/api/past/{who}/{at}", R_PAST, http.BodyPlan.Discard)?
         b.add_with_plan(http.Method.Post, "/api/{call}", R_POST, http.BodyPlan.Buffer {})?
         b.add_with_plan(http.Method.Get, "/*file", R_FILE, http.BodyPlan.Discard)?
     }
@@ -47,6 +51,10 @@ pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.S
                 let path = std.bytes.to_str(req.path()) ?? "/"
                 if path == "/" { path = "/index.html" }
                 .Reply(http.serve_file(std.path.OsPath.from_str(web), path, req))
+            }
+            5 => {
+                let at: Option<u64> = try std.num.parse_u64(req.param(1) ?? "")
+                .Reply(http.Response.bytes(200, std.bytes.of_str(Room.past(req.param(0) ?? "", at ?? 0))).with_content_type("application/json"))
             }
             _ => .Reply(http.Response.status(meta.match_status))
         }
@@ -84,6 +92,8 @@ priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Pr
             Room.say(m.to, m.text, m.spoken)
         }
         "meet" => { let m = std.json.decode_bytes<Meet>(body) ?? return bad; Room.meet(m.text, m.who, m.rounds) }
+        "todo" => { let m = std.json.decode_bytes<Jobs>(body) ?? return bad; Room.todo(m.act, m.ids, m.who, m.text) }
+        "resume" => { let m = std.json.decode_bytes<Again>(body) ?? return bad; Room.resume(m.who, m.at) }
         "wrap" => { Room.wrap_up(); "" }
         "stop" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.stop(m.who); "" }
         "fresh" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.fresh(m.who); "" }

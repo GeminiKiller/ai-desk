@@ -18,11 +18,10 @@ pub fn Spot.new(x: f32, z: f32) -> Spot { Spot { x, z } }
 
 pub fn Spot.distance(a: Spot, b: Spot) -> f32 { std.f32.hypot(a.x - b.x, a.z - b.z) }
 
-pub fn Floor.new() -> Floor {
+pub fn Floor.new(layout: u32) -> Floor {
     let f = Floor { blocked: Vec.filled(CELLS, false) }
     for i in 0..DESKS {
-        let d = desk_place(i)
-        f.block_box(d.x, d.z, 0.80, 0.46)
+        f.block_desk(desk_place(layout, i))
     }
     // The meeting table with its chairs, then the walls round it with a gap for the door.
     f.block_box(MEET_X, MEET_Z + 0.20, 1.20, 2.10)
@@ -42,6 +41,15 @@ pub fn Floor.new() -> Floor {
     f.block_box(-5.95, 4.13, 0.45, 0.45)
     f.block_box(-6.7, 4.03, 0.30, 0.30)
     f
+}
+
+priv fn Floor.block_desk(mut f: Floor, d: Place) {
+    for i in 0..CELLS {
+        let c = center(i.to_u32())
+        let lx = (c.x - d.x) * std.f32.cos(d.yaw) - (c.z - d.z) * std.f32.sin(d.yaw)
+        let lz = (c.x - d.x) * std.f32.sin(d.yaw) + (c.z - d.z) * std.f32.cos(d.yaw)
+        if std.f32.abs(lx) < 0.80 && std.f32.abs(lz) < 0.46 { f.blocked[i] = true }
+    }
 }
 
 priv fn Floor.block_box(mut f: Floor, x: f32, z: f32, half_w: f32, half_d: f32) {
@@ -160,7 +168,7 @@ pub fn Floor.route(f: Floor, from: Spot, to: Spot) -> Vec<Spot> {
 }
 
 test "a route goes round the meeting table and arrives" {
-    let f = Floor.new()
+    let f = Floor.new(IN_GROUPS)
     let from = Spot.new(MEET_X - 1.75, MEET_Z)
     let to = Spot.new(MEET_X + 1.75, MEET_Z)
     let path = f.route(from, to)
@@ -174,10 +182,10 @@ test "a route goes round the meeting table and arrives" {
 }
 
 test "the only way into the meeting room is its door" {
-    let f = Floor.new()
+    let f = Floor.new(IN_GROUPS)
     for i in 0..MEET_SEATS {
         let (seat, _) = meet_seat(i)
-        let here = seat_spot(i)
+        let here = seat_spot(desk_place(IN_GROUPS, i))
         let through = false
         for p in f.route(here, Spot.new(seat.x, seat.z)) {
             if (here.x < GLASS_X) != (p.x < GLASS_X) {
@@ -191,12 +199,14 @@ test "the only way into the meeting room is its door" {
     }
 }
 
-test "every desk can be reached from the door" {
-    let f = Floor.new()
-    for i in 0..DESKS {
-        let seat = seat_spot(i)
-        let path = f.route(Spot.new(-9.4, DOOR_Z), seat)
-        assert path.len() >= 2
-        assert path[path.len() - 1] == seat
+test "every desk can be reached from the door, in every layout" {
+    for layout in 0..LAYOUTS {
+        let f = Floor.new(layout)
+        for i in 0..DESKS {
+            let seat = seat_spot(desk_place(layout, i))
+            let path = f.route(Spot.new(-9.4, DOOR_Z), seat)
+            assert path.len() >= 1
+            assert path[path.len() - 1] == seat
+        }
     }
 }

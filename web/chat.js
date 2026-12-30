@@ -1,11 +1,14 @@
 // The chat panel: one conversation at a time, with a co-worker or in the meeting room.
-import { el, icon, prose, plain, copyReply, handoff, withoutHandoffs } from './kit.js';
+import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, withoutHandoffs } from './kit.js';
 import { canHear, voice, voiceDialog, listen, listening, doneTalking, stopListening, speak, hush, obey } from './voice.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
 import { brainName } from './connect.js';
 import { fireDialog } from './board.js';
 import { sopDialog, sopIn } from './handbook.js';
+import { answerBox, jobStrip } from './plan.js';
+
+const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 const REACH = {
   talk: 'can only talk, and sees none of your files',
@@ -32,6 +35,8 @@ export class Chat {
     this.aloud = localStorage.getItem('aloud') === 'yes';
     // Who you last spoke to with your voice. They answer aloud.
     this.byVoice = null;
+    // An earlier chat that you are reading, or `list` for the list of them.
+    this.old = null;
     document.addEventListener('speaking', (e) => { this.reading = e.detail; this.#soon(); });
   }
 
@@ -40,6 +45,7 @@ export class Chat {
   show(id) {
     if (this.app.open === id) { this.box?.focus(); return; }
     this.#quiet();
+    this.old = null;
     this.app.open = id;
     this.root.hidden = false;
     this.#build();
@@ -90,14 +96,15 @@ export class Chat {
         el('div', { class: 'who' }, el('h2', {}, all ? 'Meeting room' : name), this.sub = el('p', {}, p?.role)),
         all ? this.#roomMenu() : this.#menu(p),
         el('button', { type: 'button', class: 'round', 'aria-label': 'Close the chat', on: { click: () => this.close() } }, icon('close'))),
+      this.top = el('div', { class: 'strip' }),
       this.log,
-      this.tray = el('div', { class: 'tray', hidden: !all }),
-      el('form', { on: { submit: (e) => { e.preventDefault(); this.#send(); }, pointerdown: (e) => { if (!this.button.contains(e.target)) this.#hold(); }, keydown: () => this.#hold() } },
+      this.tray = el('div', { class: 'tray' }),
+      this.form = el('form', { on: { submit: (e) => { e.preventDefault(); this.#send(); }, pointerdown: (e) => { if (!this.button.contains(e.target)) this.#hold(); }, keydown: () => this.#hold() } },
         el('div', { class: 'write' }, this.box, this.mic, this.button),
         this.soon = el('p', { class: 'soon', role: 'status', hidden: true }),
         this.foot = el('small', {}, !all && this.#foot())));
     this.#fill();
-    if (all) this.meeting();
+    if (all) this.meeting(); else this.planned();
     this.#grow();
     this.busy(app.open);
     this.#soon();
@@ -184,7 +191,8 @@ export class Chat {
   // Everything in the panel that changes while a meeting goes on.
   meeting() {
     const { app } = this, m = app.state.meeting;
-    if (app.open !== 'all') return;
+    if (app.open !== 'all' || this.old) return;
+    this.strip();
     const name = (id) => app.known(id)?.name ?? id, now = m?.now.map(name) ?? [];
     const busy = !!m && (m.quick || m.writing);
     this.sub.textContent = m ? `${m.who.length} ${m.who.length === 1 ? 'person' : 'people'} in here` : 'Nobody in here';
@@ -233,16 +241,18 @@ export class Chat {
     const { app } = this, s = app.state, guests = this.guests;
     const paid = guests.filter((p) => s.brains[p.id] === 'claude' || s.brains[p.id] === 'chatgpt').length, way = guests.length < 2 ? 1 : this.way;
     if (!guests.length) return 'Choose at least one person.';
+    if (!paid && guests.some((p) => s.brains[p.id] === 'command')) return 'Answers come from your own program and can be wrong.';
     if (!paid) return ['Practice mode: they follow a script. ', el('button', { type: 'button', class: 'link', on: { click: () => app.connect() } }, 'Connect an AI')];
     if (way === 1) return `This takes ${paid} ${paid === 1 ? 'answer' : 'answers'} from your AI plan. Answers can be wrong.`;
-    return `This takes up to ${paid * way + 1} answers from your AI plan: ${paid} people, ${way} times each, and the notes. Answers can be wrong.`;
+    const then = s.settings.auto ? ' The jobs that come out of it start by themselves and take more.' : '';
+    return `This takes up to ${paid * way + 1} answers from your AI plan: ${paid} people, ${way} times each, and the notes.${then} Answers can be wrong.`;
   }
 
   #roomMenu() {
     const { app } = this;
     return this.#more('the meeting room', (item) => [
-      !app.state.preview && item('save', 'Save the meetings as a file', () => this.#save()),
-      item('close', 'Clear the meeting room', () => this.#ask('Clear the meeting room?', `Everything said here goes, and the team forgets the notes.${app.state.preview ? '' : ' A copy stays in the office folder, under .office/chats.'}`, 'Clear it', () => app.quiet('fresh', { who: 'all' }))),
+      !app.state.preview && item('save', 'Save this meeting as a file', () => this.#save()),
+      item('close', 'Clear the meeting room', () => this.#ask('Clear the meeting room?', 'The team forgets the notes. You can still read the meeting under "Past meetings", and the to-do list stays.', 'Clear it', () => app.quiet('fresh', { who: 'all' }))),
     ]);
   }
 
@@ -267,15 +277,15 @@ export class Chat {
     return this.#more(p.name, (item) => [
       item('edit', `Change ${p.name}`, () => hireDialog(app, { edit: p })),
       voice(item),
-      item('chat', 'Start a new chat', () => this.#ask(`Start a new chat with ${p.name}?`, `${p.name} forgets this conversation.${app.state.preview ? '' : ' A copy stays in the office folder, under .office/chats.'}`, 'Start a new chat', () => app.quiet('fresh', { who: p.id }))),
+      item('chat', 'Start a new chat', () => this.#anew()),
       !app.state.preview && item('save', 'Save this chat as a file', () => this.#save(p)),
       item('box', `Fire ${p.name}`, () => fireDialog(app, p), 'fire'),
     ]);
   }
 
   // Saves the chat with `p`, or what was said in the meeting room.
-  #save(p) {
-    const { app } = this, lines = app.state.chats[p?.id ?? 'all'] ?? [], title = p ? `Chat with ${p.name}` : 'Meetings';
+  #save(p, lines = this.app.state.chats[p?.id ?? 'all'] ?? []) {
+    const { app } = this, title = p ? `Chat with ${p.name}` : 'Meeting';
     if (!lines.length) { app.note(p ? `You have not talked to ${p.name} yet.` : 'There has been no meeting yet.'); return; }
     const name = (l) => (l.who === 'you' ? app.state.settings.boss || 'You' : app.known(l.who)?.name ?? l.who);
     const text = lines.filter((l) => l.kind !== 'trouble' && l.kind !== 'end').map((l) => `${name(l)}${l.kind === 'notes' ? ' wrote the notes' : ''}, ${new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}\n${p ? l.text : this.names(l.text)}`).join('\n\n');
@@ -290,6 +300,8 @@ export class Chat {
   }
 
   #fill() {
+    this.strip();
+    if (this.old) { this.#past(); return; }
     const { app } = this, lines = app.state.chats[app.open] ?? [];
     this.log.replaceChildren();
     if (!lines.length) this.log.append(this.#hello());
@@ -308,26 +320,27 @@ export class Chat {
   }
 
   #entry(l) {
-    const { app } = this, when = new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-    if (l.kind === 'end') return el('p', { class: 'msg aside', title: when }, l.text);
-    if (l.who === 'you') return el('div', { class: 'msg you', title: when }, prose(l.text));
+    const { app } = this, time = when(l.at);
+    if (l.kind === 'end') return el('p', { class: 'msg aside', title: time }, l.text);
+    if (l.kind === 'answer') { const [q, ...rest] = l.text.split('\n\n'); return el('div', { class: 'msg you', title: time }, el('small', {}, q), prose(rest.join('\n\n'))); }
+    if (l.who === 'you') return el('div', { class: 'msg you', title: time }, prose(l.text));
     const from = app.known(l.who);
-    if (l.kind === 'trouble') return el('div', { class: 'msg trouble', title: when }, app.open === 'all' && el('b', {}, from?.name ?? l.who), prose(l.text));
-    if (l.kind === 'ask') return el('div', { class: 'msg pass', title: when }, from && app.face(from, 56), el('div', {}, prose(l.text)));
+    if (l.kind === 'trouble') return el('div', { class: 'msg trouble', title: time }, app.open === 'all' && el('b', {}, from?.name ?? l.who), prose(l.text));
+    if (l.kind === 'ask') return el('div', { class: 'msg pass', title: time }, from && app.face(from, 56), el('div', {}, prose(l.text)));
     if (l.kind === 'team') {
-      return el('details', { class: 'msg team', title: when },
+      return el('details', { class: 'msg team', title: time },
         el('summary', {}, from && app.face(from, 56), el('span', {}, el('b', {}, `${from?.name ?? l.who} answered`), el('i', {}, plain(l.text).slice(0, 90)))),
         el('div', {}, prose(l.text)));
     }
-    if (l.kind === 'pass') return el('p', { class: 'msg aside', title: when }, `${from?.name ?? l.who} has nothing to add.`);
-    if (l.kind === 'notes') return this.#notes(l, from, when);
+    if (l.kind === 'pass') return el('p', { class: 'msg aside', title: time }, `${from?.name ?? l.who} has nothing to add.`);
+    if (l.kind === 'notes') return this.#notes(l, from, time);
     const room = app.open === 'all', body = el('div', {}, room ? prose(this.names(l.text)) : this.#reply(l.text));
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': `Copy what ${from?.name ?? l.who} said`, on: { click: () => copyReply(room ? this.names(l.text) : l.text, body, copy) } }, 'Copy');
     if (!room) {
       const sop = sopIn(l.text);
-      return el('div', { class: 'msg', title: when }, body, copy, sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'));
+      return el('div', { class: 'msg', title: time }, body, copy, sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'));
     }
-    return el('div', { class: 'msg from', title: when }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, copy));
+    return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, copy));
   }
 
   // In the meeting room people write `@otto` to call on someone. You read the name.
@@ -338,22 +351,36 @@ export class Chat {
   }
 
   // What a meeting ended with. Each job in it can be given out from here.
-  #notes(l, from, when) {
+  #notes(l, from, time) {
     const { app } = this, text = this.names(l.text);
-    const give = (to, job) => el('button', { type: 'button', class: 'give', on: { click: () => this.offer(to.id, `From the meeting: ${job}`) } }, `Ask ${to.name} to start`);
-    const body = el('div', {}, this.#reply(l.text, (to, job) => el('div', { class: 'slip' }, app.face(to, 56), el('div', {}, el('b', {}, to.name), prose(this.names(job)), give(to, this.names(job))))));
+    const on = (id, job) => app.state.plan.find((t) => t.who === id && t.text.split('\n\nYour answer: ')[0] === job);
+    const press = (words, fn, kind = 'give') => el('button', { type: 'button', class: kind, on: { click: fn } }, words);
+    // How far the job is, if it is on the to-do list. Older notes offer to ask.
+    const step = (to, job) => {
+      const t = on(to.id, job), go = () => this.show(to.id);
+      if (!t) return press(`Ask ${to.name} to start`, () => this.offer(to.id, `From the meeting: ${this.names(job)}`));
+      return { todo: () => press(`Ask ${to.name} to start`, (e) => { e.target.disabled = true; app.call('todo', { act: 'start', ids: [t.id] }).catch(() => { e.target.disabled = false; }); }),
+        doing: () => press(`${to.name} is on it`, go, 'give calm'), asks: () => press(`${to.name} needs your answer`, go, 'give hot'), ready: () => press('Finished. Look at it', go), done: () => el('span', { class: 'ticked' }, icon('check'), 'Done') }[t.state]();
+    };
+    const mine = (q) => {
+      const t = on('you', q), said = t?.state === 'done' && t.text.split('\n\nYour answer: ')[1];
+      return el('div', { class: 'slip mine' }, el('div', {}, el('b', {}, 'A question for you'), prose(this.names(q)), t?.state === 'asks' ? answerBox(app, t) : said ? el('p', { class: 'ticked' }, icon('check'), said) : null));
+    };
+    const body = el('div', {}, this.#reply(l.text, (to, job) => el('div', { class: 'slip' }, app.face(to, 56), el('div', {}, el('b', {}, to.name), prose(this.names(job)), step(to, job))), mine));
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': 'Copy the notes', on: { click: () => copyReply(text, body, copy) } }, 'Copy the notes');
-    return el('div', { class: 'msg notes', title: when }, el('div', { class: 'by' }, from && app.face(from, 72), el('div', {}, el('b', {}, 'Notes from the meeting'), `Written by ${from?.name ?? l.who}`)), body, copy);
+    return el('div', { class: 'msg notes', title: time }, el('div', { class: 'by' }, from && app.face(from, 72), el('div', {}, el('b', {}, 'Notes from the meeting'), `Written by ${from?.name ?? l.who}`)), body, copy);
   }
 
   // A reply, with the lines that hand work to a teammate shown as slips.
-  #reply(text, slip = (to, job) => el('div', { class: 'slip' }, this.app.face(to, 56), el('div', {}, el('b', {}, `Passed to ${to.name}`), prose(job)))) {
+  #reply(text, slip = (to, job) => el('div', { class: 'slip' }, this.app.face(to, 56), el('div', {}, el('b', {}, `Passed to ${to.name}`), prose(job))),
+    mine = (q) => el('div', { class: 'slip mine' }, el('div', {}, el('b', {}, 'A question for you'), prose(q)))) {
     const out = document.createDocumentFragment();
     let part = [], fenced = false;
     const flush = () => { if (part.join('').trim()) out.append(prose(this.app.open === 'all' ? this.names(part.join('\n')) : part.join('\n'))); part = []; };
     for (const line of text.split('\n')) {
       if (/^\s*```/.test(line)) fenced = !fenced;
       const m = !fenced && handoff(line);
+      if (m && forYou(m.names, this.app.state.settings.boss)) { flush(); out.append(mine(m.job)); continue; }
       const to = m ? this.app.state.team.filter((p) => p.id !== this.app.open && (m.names.includes(p.id) || m.names.includes(p.name.toLowerCase()))) : [];
       if (to.length) { flush(); out.append(...to.map((p) => slip(p, m.job))); }
       else part.push(line);
@@ -364,16 +391,85 @@ export class Chat {
 
   line(chat, l) {
     const { app } = this;
-    if (chat !== app.open) return;
+    if (chat !== app.open || this.old) return;
     const near = this.#near();
     this.log.querySelector('.hello')?.remove();
     if (l.who === chat || (chat === 'all' && l.who !== 'you')) { this.live?.remove(); this.live = null; }
     this.log.append(this.#entry(l));
     if (this.live) this.log.append(this.live);
     if (near || l.who === 'you') this.log.scrollTop = this.log.scrollHeight;
+    if (this.log.childElementCount < 3) this.strip();
     const asked = this.byVoice === chat;
     // While teammates work on it, the last word is still to come.
-    if (l.kind === 'say' && l.who === chat && !listening() && (this.aloud || (asked && voice.back))) speak(this.person, l.text, () => { if (asked && voice.again && withoutHandoffs(l.text) === l.text && this.app.open === chat && !this.box.value && !document.hidden) this.hear(true); });
+    if (l.kind === 'say' && l.who === chat && !listening() && (this.aloud || (asked && voice.back))) speak(this.person, withoutHandoffs(l.text, app.state.settings.boss), () => { if (asked && voice.again && !handsOver(l.text, app.state.settings.boss) && this.app.open === chat && !this.box.value && !document.hidden) this.hear(true); });
+  }
+
+  // Everything that depends on the to-do list.
+  planned() {
+    const { app } = this;
+    if (!app.open || this.old) return;
+    if (app.open !== 'all') { const strip = jobStrip(app, app.open); this.tray.replaceChildren(...(strip ? [strip] : [])); this.tray.hidden = !strip; return; }
+    // The jobs in the notes show how far they are.
+    if (!(app.state.chats.all ?? []).some((l) => l.kind === 'notes')) return;
+    const at = this.log.scrollTop, typing = this.log.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.value;
+    if (typing) return;
+    this.#fill();
+    this.log.scrollTop = at;
+  }
+
+  // The line above the chat: earlier ones, and a way to begin again.
+  strip() {
+    const { app } = this, all = app.open === 'all';
+    if (!app.open) return;
+    const past = app.state.past.filter((p) => p.who === app.open), said = app.state.chats[app.open]?.length;
+    const b = (sign, text, fn) => el('button', { type: 'button', on: { click: fn } }, icon(sign), text);
+    const kids = this.old ? [b('back', all ? 'Back to the meeting room' : 'Back to the chat', () => this.#look(null)), this.old !== 'list' && past.length > 1 && b('list', 'All', () => this.#look('list'))]
+      : [past.length > 0 && b('list', all ? `Past meetings (${past.length})` : `Earlier chats (${past.length})`, () => this.#look('list')),
+        said > 0 && !(all && app.state.meeting) && b('plus', all ? 'New meeting' : 'Start a new chat', () => this.#anew())];
+    this.top.replaceChildren(...kids.filter(Boolean));
+    this.top.hidden = !this.top.childElementCount;
+  }
+
+  #anew() {
+    const { app } = this;
+    // The room is cleared when the next meeting starts, so until then you can still read the notes.
+    if (app.open === 'all') { this.planning = true; this.meeting(); this.box.focus(); return; }
+    if (this.waiting) { app.note(`${this.person.name} is still answering. Wait for that, or press stop first.`, true); return; }
+    app.call('fresh', { who: app.open }).then(() => { app.note('A new chat. The last one is under "Earlier chats".'); this.box.focus(); }).catch(() => {});
+  }
+
+  // Shows an earlier chat, the list of them, or with nothing the chat of today again.
+  async #look(what) {
+    const { app } = this, who = app.open;
+    if (what?.who) {
+      const lines = await fetch(`/api/past/${who}/${what.at}`).then((r) => r.json()).catch(() => []);
+      if (app.open !== who) return;
+      if (!lines.length) { app.note('That one is not there any more.', true); return; }
+      what = { ...what, lines };
+    }
+    this.#quiet();
+    this.old = what;
+    this.#build();
+    if (what) { this.log.scrollTop = 0; this.log.focus({ preventScroll: true }); } else this.box.focus({ preventScroll: true });
+  }
+
+  #past() {
+    const { app } = this, all = app.open === 'all', o = this.old;
+    this.form.hidden = this.tray.hidden = true;
+    this.live = null;
+    if (all) {
+      this.sub.textContent = o === 'list' ? 'Everything that was said in here' : 'You are reading an earlier meeting';
+      this.pics.replaceChildren(...(o.lines ? [...new Set(o.lines.map((l) => l.who))].map(app.known).filter(Boolean) : app.state.team).slice(0, 3).map((q) => app.face(q, 80)));
+    }
+    if (o === 'list') {
+      const past = app.state.past.filter((p) => p.who === app.open).reverse();
+      this.log.replaceChildren(el('h3', {}, all ? 'Past meetings' : `Earlier chats with ${this.person.name}`), el('div', { class: 'ideas shelf' }, past.map((p) => el('button', { type: 'button', on: { click: () => this.#look(p) } }, el('b', {}, app.chat.names(p.title) || 'Without words'), el('i', {}, `${when(p.began)}, ${p.lines} ${p.lines === 1 ? 'message' : 'messages'}`)))));
+      return;
+    }
+    const again = () => app.call('resume', { who: app.open, at: o.at }).then(() => this.#look(null)).catch(() => {});
+    this.log.replaceChildren(el('div', { class: 'old' }, el('b', {}, all ? 'Meeting' : 'Chat', ` from ${when(o.began)}`),
+      el('div', {}, !all && el('button', { type: 'button', on: { click: again } }, 'Go on with this chat'), !app.state.preview && el('button', { type: 'button', on: { click: () => this.#save(this.person, o.lines) } }, 'Save as a file'))),
+      ...o.lines.map((l) => this.#entry(l)));
   }
 
   // Whose words are on their way in this chat. In a quick round there are too many to show.
@@ -381,7 +477,7 @@ export class Chat {
 
   draft(who) {
     const { app } = this;
-    if (!who || who !== this.#speaker) return;
+    if (!who || this.old || who !== this.#speaker) return;
     const st = app.status(who), busy = st.doing > 0 && st.doing < DOING.ready;
     if (!busy) { this.live?.remove(); this.live = null; return; }
     if (this.queued) return;
@@ -389,7 +485,7 @@ export class Chat {
     requestAnimationFrame(() => {
       this.queued = false;
       const id = this.#speaker;
-      if (!id) return;
+      if (!id || this.old) return;
       const now = app.status(id), room = app.open === 'all', p = app.known(id);
       if (!p || !(now.doing > 0 && now.doing < DOING.ready)) return;
       const near = this.#near(), here = now.room === room;
@@ -410,7 +506,7 @@ export class Chat {
   busy(who) {
     const { app } = this;
     if (app.open === 'all') this.waiting = false;
-    else if (who === app.open) { const d = app.status(who).doing; this.waiting = d > 0 && d < DOING.ready; this.draft(who); }
+    else if (who === app.open) { const d = app.status(who).doing; this.waiting = d > 0 && d < DOING.ready; this.draft(who); this.planned(); }
     else return;
     const stop = this.waiting && !this.box.value.trim();
     this.button.replaceChildren(icon(stop ? 'stop' : 'send'));
@@ -419,7 +515,7 @@ export class Chat {
     this.button.classList.toggle('stop', stop);
   }
 
-  cleared(who) { if (who === this.app.open) this.#fill(); }
+  cleared(who) { if (who === this.app.open) { this.#fill(); if (!this.old && who !== 'all') this.planned(); } }
 
   #near() { return this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 90; }
 

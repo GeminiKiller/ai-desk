@@ -12,6 +12,12 @@ pub shareable service Room {
     fn say(to: str, text: str, spoken: bool) -> str;
     /// Calls people to the meeting room to answer or to discuss. Returns what went wrong, or nothing.
     fn meet(text: str, who: Vec<str>, rounds: u64) -> str;
+    /// Changes the to-do list. Returns what went wrong, or nothing.
+    fn todo(act: str, ids: Vec<u64>, who: str, text: str) -> str;
+    /// What was said in a finished chat or meeting, as JSON.
+    fn past(who: str, at: u64) -> str;
+    /// Goes on with a finished chat. The one that is open now takes its place on the shelf.
+    fn resume(who: str, at: u64) -> str;
     /// Goes to the notes as soon as the one who is speaking has finished.
     fn wrap_up();
     /// Stops someone's reply, or ends the meeting for `all`.
@@ -74,10 +80,66 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
             if s.meet is .Some(m) { if trouble.is_empty() { entry = .Some(s.record("meeting", "", "A meeting with ${m.who.len()} ${if m.who.len() == 1 { "person" } else { "people" }}, about: ${first_words(m.topic)}", "", at)) } }
             (trouble, lines, entry)
         }
+        move_past(state, dir)
         file_lines(dir, lines)
         if entry is .Some(e) { file_entry(dir, e) }
         publish(state)
         trouble
+    }
+
+    fn todo(act: str, ids: Vec<u64>, who: str, text: str) -> str {
+        if text.len() > MAX_TEXT { return "That is too long for the to-do list. Put it in a file in the shared folder instead." }
+        let at = now_ms()
+        let (trouble, lines, notes) = state.with { mut s =>
+            let (trouble, lines) = s.change_todos(act, ids, who, text, at)
+            (trouble, lines, s.notes.clone())
+        }
+        file_lines(dir, lines)
+        if act == "answer" { let _ = save(std.path.join(dir, ".office/chats/notes.md"), notes) }
+        save_plan(state, dir)
+        publish(state)
+        trouble
+    }
+
+    fn past(who: str, at: u64) -> str {
+        if slug(who) != who { return "[]" }
+        std.json.encode<Vec<Line>>(read_lines(std.path.join(dir, ".office/chats/$who.$at.old.jsonl")))
+    }
+
+    fn resume(who: str, at: u64) -> str {
+        let gone = "This chat is not there any more."
+        if slug(who) != who || who == "all" { return gone }
+        let from = std.path.join(dir, ".office/chats/$who.$at.old")
+        let lines = read_lines("$from.jsonl")
+        if lines.len() == 0 { return gone }
+        let now = now_ms()
+        let wrong = state.with { mut s =>
+            let c = s.person(who) ?? return "Nobody here by that name."
+            if s.busy(who) { return "${c.name} is busy. Wait for the answer first." }
+            s.shelve(who, now)
+            ""
+        }
+        if !wrong.is_empty() { return wrong }
+        move_past(state, dir)
+        let moved: Option<()> = try std.sys.Fs.rename("$from.jsonl", std.path.join(dir, ".office/chats/$who.jsonl"))
+        if moved is .None { publish(state); return "Could not open that chat again." }
+        let talks: Option<str> = try std.sys.Fs.read_text("$from.json")
+        let known: Option<Vec<Session>> = try std.json.decode<Vec<Session>>(talks ?? "[]")
+        let _: Option<()> = try std.sys.Fs.remove("$from.json")
+        let sessions = state.with { mut s =>
+            let first = if lines.len() > KEEP { lines.len() - KEEP } else { 0 }
+            s.chats.push(Chat { who: who.clone(), lines: lines.slice(first, lines.len()) })
+            for x in known ?? [] { s.remember(who, x.brain, x.id) }
+            let past: Vec<Past> = []
+            for p in s.past { if p.who != who || p.at != at { past.push(p.clone()) } }
+            s.past = past
+            s.raise_hands()
+            s.tell("\"kind\":\"team\"")
+            std.json.encode<Vec<Session>>(s.sessions)
+        }
+        save(std.path.join(dir, ".office/sessions.json"), sessions)
+        publish(state)
+        ""
     }
 
     fn wrap_up() {
@@ -89,28 +151,29 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         let at = now_ms()
         let lines = state.with { mut s => s.halt(who, at) }
         file_lines(dir, lines)
+        save_plan(state, dir)
         publish(state)
     }
 
     fn fresh(who: str) {
+        let at = now_ms()
         let sessions = state.with { mut s =>
             if who == "all" && s.meet is .Some(_) { s.end_meeting() }
-            let chats: Vec<Chat> = []
-            for c in s.chats { if c.who != who { chats.push(c.clone()) } }
-            s.chats = chats
+            // Clearing the meeting room also makes everyone forget its notes.
+            if who == "all" { s.notes = "" }
+            // Set aside, not erased. A job they had a question about starts again from the beginning.
+            if who != "all" { s.mark_todo(s.asked_about(who), "todo") }
+            s.shelve(who, at)
             let kept: Vec<Session> = []
             for x in s.sessions { if x.who != who { kept.push(x.clone()) } }
             s.sessions = kept
             s.set_doing(who, IDLE, "")
-            s.tell("\"kind\":\"cleared\",\"who\":${js(who)}")
             std.json.encode<Vec<Session>>(s.sessions)
         }
-        if slug(who) == who {
-            // The old chat is set aside, not erased.
-            let old = std.path.join(dir, ".office/chats/$who.jsonl")
-            let _: Option<()> = try std.sys.Fs.rename(old, std.path.join(dir, ".office/chats/$who.${now_ms()}.old.jsonl"))
-        }
+        move_past(state, dir)
+        if who == "all" { let _ = save(std.path.join(dir, ".office/chats/notes.md"), "") }
         save(std.path.join(dir, ".office/sessions.json"), sessions)
+        save_plan(state, dir)
         publish(state)
     }
 
@@ -171,6 +234,7 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         }
         file_lines(dir, lines)
         file_entry(dir, entry)
+        save_plan(state, dir)
         publish(state)
         ""
     }
@@ -363,13 +427,17 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn finish(job: Job, a: Answer) {
         let at = now_ms()
-        let (lines, sessions, live) = state.with { mut s =>
+        let (lines, sessions, live, notes) = state.with { mut s =>
             let i = s.slot(job.who)
             let live = s.status[i].job == job.id
+            let before = s.notes.clone()
             let lines = s.settle(job, a, at)
-            (lines, std.json.encode<Vec<Session>>(s.sessions), live)
+            let notes: Option<str> = if s.notes == before { .None } else { .Some(s.notes.clone()) }
+            (lines, std.json.encode<Vec<Session>>(s.sessions), live, notes)
         }
         file_lines(dir, lines)
+        save_plan(state, dir)
+        if notes is .Some(text) { let _ = save(std.path.join(dir, ".office/chats/notes.md"), text) }
         if live && !a.session.is_empty() { save(std.path.join(dir, ".office/sessions.json"), sessions) }
         publish(state)
     }
@@ -415,6 +483,73 @@ priv fn file_lines(dir: str, lines: Vec<(str, Line)>) needs { std.sys.Fs } {
     }
 }
 
+/// Saves the to-do list if it has changed.
+priv fn save_plan(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
+    let plan: Option<str> = state.with { mut s =>
+        if !s.plan_new { return .None }
+        s.plan_new = false
+        .Some(std.json.encode<Vec<Todo>>(s.plan))
+    }
+    if plan is .Some(text) { let _ = save(std.path.join(dir, ".office/chats/plan.json"), text) }
+}
+
+/// Moves the files of talks that were put on the shelf.
+priv fn move_past(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
+    let moves = state.with { mut s =>
+        let out: Vec<Move> = []
+        for m in s.moves { out.push(Move { who: m.who.clone(), at: m.at, sessions: m.sessions.clone() }) }
+        s.moves = []
+        out
+    }
+    for m in moves {
+        if slug(m.who) != m.who { continue }
+        let to = std.path.join(dir, ".office/chats/${m.who}.${m.at}.old")
+        let _: Option<()> = try std.sys.Fs.rename(std.path.join(dir, ".office/chats/${m.who}.jsonl"), "$to.jsonl")
+        if m.sessions.len() > 0 { let _ = save("$to.json", std.json.encode<Vec<Session>>(m.sessions)) }
+    }
+}
+
+/// The lines of a chat file. Damaged ones are left out.
+priv fn read_lines(path: str) -> Vec<Line> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    let lines: Vec<Line> = []
+    for raw in (text ?? "").split("\n") {
+        let line: Option<Line> = try std.json.decode<Line>(raw.clone())
+        if line is .Some(l) { lines.push(l) }
+    }
+    lines
+}
+
+/// The finished talks in the chat folder, oldest first.
+priv fn load_past(dir: str) -> Vec<Past> needs { std.sys.Fs } {
+    let folder = std.path.join(dir, ".office/chats")
+    let inside: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(folder)
+    let names: Vec<(str, u64)> = []
+    for e in inside ?? [] { if past_name(e.name) is .Some(n) { names.push(n) } }
+    let out: Vec<Past> = []
+    // The newest ones first, until there are enough.
+    while names.len() > 0 && out.len() < MAX_PAST {
+        let best: u64 = 0
+        for i in 0..names.len() { let (_, a) = names[i]; let (_, b) = names[best]; if a > b { best = i } }
+        let (who, at) = names[best].clone()
+        let _: Option<(str, u64)> = try names.remove(best)
+        let lines = read_lines(std.path.join(folder, "$who.$at.old.jsonl"))
+        if lines.len() > 0 { out.push(past_of(who, at, lines)) }
+    }
+    let sorted: Vec<Past> = []
+    for i in 0..out.len() { sorted.push(out[out.len() - 1 - i].clone()) }
+    sorted
+}
+
+/// Whoever ended on a question for you still has their hand up.
+priv fn State.raise_hands(mut s: State) {
+    for c in s.team {
+        if !s.waits(c.id) { continue }
+        let i = s.slot(c.id)
+        if s.status[i].doing == IDLE { s.status[i].doing = ASKS }
+    }
+}
+
 priv fn file_entry(dir: str, e: Entry) needs { std.sys.Fs } {
     let _: Option<()> = try append_text(std.path.join(dir, ".office/log.jsonl"), "${std.json.encode<Entry>(e)}\n")
 }
@@ -433,6 +568,10 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
         let chats: Vec<Chat> = []
         for c in now.chats { chats.push(c.clone()) }
         s.chats = chats
+        s.plan = now.plan.clone()
+        s.past = now.past.clone()
+        s.notes = now.notes.clone()
+        s.raise_hands()
         if now.next > s.next { s.next = now.next }
         s.tell("\"kind\":\"team\"")
     }
@@ -477,15 +616,23 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
     let who: Vec<str> = ["all"]
     for c in s.team { who.push(c.id.clone()) }
     for id in who {
-        let text: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/chats/$id.jsonl"))
-        let lines: Vec<Line> = []
-        for raw in (text ?? "").split("\n") {
-            let line: Option<Line> = try std.json.decode<Line>(raw.clone())
-            if line is .Some(l) { if l.id > s.next { s.next = l.id }; lines.push(l) }
-        }
+        let lines = read_lines(std.path.join(dir, ".office/chats/$id.jsonl"))
+        for l in lines { if l.id > s.next { s.next = l.id } }
         let from = if lines.len() > KEEP { lines.len() - KEEP } else { 0 }
         if lines.len() > 0 { s.chats.push(Chat { who: id.clone(), lines: lines.slice(from, lines.len()) }) }
     }
+    s.past = load_past(dir)
+    let plan: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/chats/plan.json"))
+    let todos: Option<Vec<Todo>> = try std.json.decode<Vec<Todo>>(plan ?? "[]")
+    s.plan = todos ?? []
+    for i in 0..s.plan.len() {
+        if s.plan[i].id > s.next { s.next = s.plan[i].id }
+        // Whoever was busy with it when the office closed is not any more.
+        if s.plan[i].state == "doing" { s.plan[i].state = "todo" }
+    }
+    let notes: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/chats/notes.md"))
+    s.notes = if notes is .Some(text) { text.clone() } else { notes_in(s.chats) }
+    s.raise_hands()
     s
 }
 
@@ -501,7 +648,10 @@ pub fn State.take_message(mut s: State, to: str, text: str, spoken: bool, at: u6
     let c = s.person(to) ?? return ("Nobody here by that name.", lines)
     if !s.fits(if s.costs(c) { 1 } else { 0 }, at) { return (s.over_limit(), lines) }
     lines.push((to.clone(), s.say(to, "you", text, "say", at)))
-    let _ = s.queue(to, if spoken { spoken_text(text) } else { text }, .Ask, 0)
+    // An answer to their question goes on with the job it was about.
+    let todo = s.asked_about(to)
+    if todo != 0 { s.mark_todo(todo, "doing") }
+    let _ = s.queue(to, if spoken { spoken_text(text) } else { text }, .Ask, todo)
     ("", lines)
 }
 
@@ -519,22 +669,12 @@ priv fn State.halt(mut s: State, who: str, at: u64) -> Vec<(str, Line)> {
         let owed = j.kind is .Handoff || j.kind.in_meeting()
         if j.who != who || owed { kept.push(j.clone()) }
         if j.who == who && owed { more = true }
+        if j.who == who && !owed && j.round != 0 { s.mark_todo(j.round, "todo") }
     }
     s.waiting = kept
     let i = s.slot(who)
     if s.status[i].job != 0 { s.status[i].stop = true } else if !more { s.set_doing(who, IDLE, "") }
     []
-}
-
-/// The start of a text, short enough for one line in the log.
-priv fn first_words(text: str) -> str {
-    let out = ""
-    for word in text.replace("\n", " ").split(" ") {
-        if word.is_empty() { continue }
-        if out.len() + word.len() > 90 { return "$out ..." }
-        out = if out.is_empty() { word.clone() } else { "$out $word" }
-    }
-    out
 }
 
 /// Gives `c` a desk and adds them to the team.

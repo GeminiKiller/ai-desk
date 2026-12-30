@@ -1,0 +1,378 @@
+/// The to-do list and the shelf of finished talks.
+///
+/// Jobs come out of the notes of a meeting, or you write them down yourself. You start them, or let
+/// the office start what a meeting decided. A co-worker never ticks a job off: they say that it is
+/// ready, and you look at it.
+namespace office
+
+@derive(std.Json)
+pub struct Todo {
+    pub id: u64,
+    /// Whose job it is. `you` for a question that only you can answer.
+    pub who: str,
+    pub text: str,
+    /// `todo`, `doing`, `asks` while they wait for your answer, `ready` for you to look at, `done`.
+    pub state: str = "todo",
+    /// What the meeting it came from was about, or nothing.
+    pub from: str = "",
+    /// Who wrote the notes with this question in it.
+    pub by: str = "",
+    pub at: u64 = 0,
+}
+
+/// A chat or a meeting that is over. What was said is in `.office/chats/WHO.AT.old.jsonl`.
+@derive(std.Json)
+pub struct Past { pub who: str, pub at: u64, pub title: str = "", pub began: u64 = 0, pub lines: u64 = 0 }
+
+/// The most jobs on the list, and the most that one meeting can add.
+priv const MAX_TODOS: u64 = 200
+priv const MAX_FROM_MEETING: u64 = 12
+/// The most finished talks that the page lists. The files keep everything.
+pub const MAX_PAST: u64 = 200
+
+pub fn State.tell_plan(mut s: State) {
+    s.plan_new = true
+    s.tell("\"kind\":\"plan\",\"plan\":${std.json.encode<Vec<Todo>>(s.plan)}")
+}
+
+pub fn State.todo(s: State, id: u64) -> Option<Todo> {
+    for t in s.plan { if t.id == id { return .Some(t.clone()) } }
+    .None
+}
+
+/// Marks a job, if it is still on the list.
+pub fn State.mark_todo(mut s: State, id: u64, state: str) {
+    for i in 0..s.plan.len() {
+        if s.plan[i].id != id || s.plan[i].state == state { continue }
+        s.plan[i].state = state.clone()
+        s.tell_plan()
+        return
+    }
+}
+
+/// Puts a job on the list. When it is full, the oldest one that is done makes room.
+pub fn State.add_todo(mut s: State, who: str, text: str, from: str, by: str, at: u64) -> u64 {
+    if s.plan.len() >= MAX_TODOS {
+        let old: u64 = 0
+        for i in 0..s.plan.len() { if s.plan[s.plan.len() - 1 - i].state == "done" { old = s.plan.len() - 1 - i } }
+        let _: Option<Todo> = try s.plan.remove(old)
+    }
+    s.next += 1
+    s.plan.push(Todo { id: s.next, who: who.clone(), text: text.clone(), state: if who == "you" { "asks" } else { "todo" }, from: from.clone(), by: by.clone(), at })
+    s.next
+}
+
+/// Takes the jobs and the questions for you out of the notes of a meeting. Returns the jobs' numbers.
+pub fn State.todos_from(mut s: State, notes: str, topic: str, lead: str, at: u64) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    let n: u64 = 0
+    for j in jobs_in(notes, s.team, s.settings.boss) {
+        if n >= MAX_FROM_MEETING { break }
+        n += 1
+        let id = s.add_todo(j.to, j.ask, first_words(topic), lead, at)
+        if j.to != "you" { ids.push(id) }
+    }
+    if n > 0 { s.tell_plan() }
+    ids
+}
+
+/// Hands out jobs from the list. Returns what went wrong, or nothing, and the lines to file. Either
+/// all of them fit under the limit, or none is started.
+pub fn State.start_todos(mut s: State, ids: Vec<u64>, at: u64) -> (str, Vec<(str, Line)>) {
+    let lines: Vec<(str, Line)> = []
+    let ready: Vec<Todo> = []
+    let costs: u64 = 0
+    for t in s.plan {
+        if !ids.contains(t.id) || t.state != "todo" { continue }
+        let c = s.person(t.who) ?? continue
+        if s.costs(c) { costs += 1 }
+        ready.push(t.clone())
+    }
+    if ready.len() == 0 { return ("There is nobody at work for that job. Give it to someone else first.", lines) }
+    if !s.fits(costs, at) { return (s.over_limit(), lines) }
+    for t in ready {
+        let ask = if t.from.is_empty() { t.text.clone() } else { "From the meeting about \"${t.from}\":\n\n${t.text}" }
+        lines.push((t.who.clone(), s.say(t.who, "you", ask, "say", at)))
+        let _ = s.queue(t.who, todo_text(t.text, t.from, s.boss_name()), .Ask, t.id)
+        s.mark_todo(t.id, "doing")
+    }
+    ("", lines)
+}
+
+/// What you do with jobs on the list: `add`, `start`, `done`, `open` again, `drop`, `give` to someone
+/// else, `answer` a question from a meeting, or `leave` someone's question unanswered. Returns what
+/// went wrong, or nothing, and the lines to file.
+pub fn State.change_todos(mut s: State, act: str, ids: Vec<u64>, who: str, text: str, at: u64) -> (str, Vec<(str, Line)>) {
+    let lines: Vec<(str, Line)> = []
+    if act == "start" { return s.start_todos(ids, at) }
+    if act == "add" {
+        if text.trim().is_empty() { return ("Write down what has to be done.", lines) }
+        if s.person(who) is .None { return ("Choose who does it.", lines) }
+        let _ = s.add_todo(who, text.trim().clone(), "", "", at)
+        s.tell_plan()
+        return ("", lines)
+    }
+    if act == "answer" { return s.answer_todo(ids, text.trim().clone(), at) }
+    if act == "leave" {
+        if s.person(who) is .None { return ("Nobody here by that name.", lines) }
+        lines.push((who.clone(), s.say(who, "you", "No answer needed.", "end", at)))
+        s.mark_todo(s.asked_about(who), "ready")
+        s.hand_down(who)
+        return ("", lines)
+    }
+    if act == "give" && s.person(who) is .None { return ("Nobody here by that name.", lines) }
+    let kept: Vec<Todo> = []
+    for t in s.plan {
+        if !ids.contains(t.id) { kept.push(t.clone()); continue }
+        // What somebody is busy with has to be stopped in their chat first.
+        if t.state == "doing" { return ("Somebody is working on that. Stop them in their chat first.", lines) }
+        let was = t.state.clone()
+        let x = t.clone()
+        match act {
+            "drop" => continue,
+            "done" => x.state = "done",
+            "open" => x.state = if t.who == "you" { "asks" } else { "todo" },
+            "give" => { x.who = who.clone(); x.state = "todo" }
+            _ => return ("The office does not know how to do that.", lines),
+        }
+        if was == "asks" && t.who != "you" {
+            // Their question is settled, also after a restart.
+            lines.push((t.who.clone(), s.say(t.who, "you", "No answer needed.", "end", at)))
+            s.hand_down(t.who)
+        }
+        kept.push(x)
+    }
+    s.plan = kept
+    s.tell_plan()
+    ("", lines)
+}
+
+/// Your answer to a question that a meeting left open. It goes with the notes, which everyone reads
+/// before their next reply, so it reaches the whole team and takes nothing from your AI plan.
+priv fn State.answer_todo(mut s: State, ids: Vec<u64>, answer: str, at: u64) -> (str, Vec<(str, Line)>) {
+    let lines: Vec<(str, Line)> = []
+    if answer.is_empty() { return ("Write your answer first.", lines) }
+    for i in 0..s.plan.len() {
+        let t = s.plan[i].clone()
+        if !ids.contains(t.id) || t.who != "you" { continue }
+        let known = "${s.notes}\n\nAnswer from ${s.boss_name()} to \"${t.text}\": $answer"
+        if known.len() > MAX_NOTES { return ("That is too long for the notes of the meeting. Put it on the notice board, which everyone reads too.", lines) }
+        s.notes = known.trim().clone()
+        s.plan[i].state = "done"
+        s.plan[i].text = "${t.text}\n\nYour answer: $answer"
+        lines.push(("all", s.say("all", "you", "${t.text}\n\n$answer", "answer", at)))
+        s.tell_plan()
+        return ("", lines)
+    }
+    ("That question is not on the list any more.", lines)
+}
+
+/// Whether `who` still waits for your answer: about a job, or because their last words were a
+/// question for you.
+pub fn State.waits(s: State, who: str) -> bool {
+    if s.asked_about(who) != 0 { return true }
+    for c in s.chats {
+        if c.who != who || c.lines.len() == 0 { continue }
+        let l = c.lines[c.lines.len() - 1]
+        return l.who == who && l.kind == "say" && !question_in(l.text, s.settings.boss).is_empty()
+    }
+    false
+}
+
+/// Someone stops waiting for your answer.
+pub fn State.hand_down(mut s: State, who: str) {
+    let i = s.slot(who)
+    if s.status[i].doing == ASKS { s.set_doing(who, IDLE, "") }
+}
+
+/// The job that `who` waits for you with, or 0.
+pub fn State.asked_about(s: State, who: str) -> u64 {
+    let id: u64 = 0
+    for t in s.plan { if t.who == who && t.state == "asks" { id = t.id } }
+    id
+}
+
+/// Nobody works on these any more, so they can be started again.
+pub fn State.put_down(mut s: State, who: str) {
+    let some = false
+    for i in 0..s.plan.len() {
+        if s.plan[i].state != "doing" || (!who.is_empty() && s.plan[i].who != who) { continue }
+        s.plan[i].state = "todo"
+        some = true
+    }
+    if some { s.tell_plan() }
+}
+
+/// Takes a finished talk out of sight and lists it with the others. The file moves later, once the
+/// lock is free.
+pub fn State.shelve(mut s: State, who: str, at: u64) {
+    let kept: Vec<Chat> = []
+    let shelved = false
+    for c in s.chats {
+        if c.who != who { kept.push(c.clone()); continue }
+        if c.lines.len() == 0 { continue }
+        let p = past_of(who, at, c.lines)
+        s.past.push(p)
+        shelved = true
+    }
+    s.chats = kept
+    if !shelved { return }
+    if s.past.len() > MAX_PAST { let _: Option<Past> = try s.past.remove(0) }
+    let mine: Vec<Session> = []
+    let rest: Vec<Session> = []
+    for x in s.sessions { if x.who == who { mine.push(x.clone()) } else { rest.push(x.clone()) } }
+    s.sessions = rest
+    s.moves.push(Move { who: who.clone(), at, sessions: mine })
+    s.tell("\"kind\":\"cleared\",\"who\":${js(who)}")
+    s.tell_past()
+}
+
+pub fn State.tell_past(mut s: State) { s.tell("\"kind\":\"past\",\"past\":${std.json.encode<Vec<Past>>(s.past)}") }
+
+/// How a finished talk is listed: by the first thing that you said in it.
+pub fn past_of(who: str, at: u64, lines: Vec<Line>) -> Past {
+    let title = ""
+    for l in lines { if title.is_empty() && l.who == "you" && l.kind == "say" { title = first_words(l.text) } }
+    if title.is_empty() && lines.len() > 0 { title = first_words(lines[0].text) }
+    Past { who: who.clone(), at, title, began: if lines.len() > 0 { lines[0].at } else { at }, lines: lines.len() }
+}
+
+/// `WHO.AT.old.jsonl` is the file of a finished talk. Returns whose, and its number.
+pub fn past_name(file: str) -> Option<(str, u64)> {
+    if !file.ends_with(".old.jsonl") { return .None }
+    let bare = file[0..file.len() - 10].clone()
+    let dot = bare.find(".") ?? return .None
+    let who = bare[0..dot].clone()
+    let at = std.num.parse_u64(bare[dot + 1..bare.len()]) ?? return .None
+    if slug(who) != who { return .None }
+    .Some((who, at))
+}
+
+/// The start of a text, short enough for one line in a list.
+pub fn first_words(text: str) -> str {
+    let out = ""
+    for word in text.replace("\n", " ").split(" ") {
+        if word.is_empty() { continue }
+        if out.len() + word.len() > 90 { return "$out ..." }
+        out = if out.is_empty() { word.clone() } else { "$out $word" }
+    }
+    out
+}
+
+priv fn mate(id: str, role: str, desk: u32) -> Coworker { Coworker.parse(id, "---\nname: $id\nrole: $role\ndesk: $desk\n---\n") }
+
+priv fn planned() -> State {
+    let s = State.new("/office")
+    s.team = [mate("ann", "Builder", 0), mate("bob", "Office manager", 1)]
+    s
+}
+
+test "a meeting leaves jobs behind, which are started, answered and looked at" {
+    let s = planned()
+    let ids = s.todos_from("**Who does what**\n@ann: paint the door\n@ann: buy the paint\n@bob: call the shop\n\n**Still open**\n@you: which blue?\nNobody has measured the door.", "The front door", "bob", 1)
+    assert ids.len() == 3 && s.plan.len() == 4
+    assert s.plan[3].who == "you" && s.plan[3].state == "asks" && s.plan[3].by == "bob" && s.plan[3].from == "The front door"
+    let (wrong, lines) = s.change_todos("start", [ids[0]], "", "", 2)
+    assert wrong == "" && lines.len() == 1 && s.plan[0].state == "doing"
+    let (job, _, _) = s.take() ?? return
+    assert job.who == "ann" && job.text.contains("paint the door") && job.text.contains("The front door")
+    // They need an answer, and what you say next belongs to the same job.
+    let _ = s.settle(job, Answer { text: "Sanded it.\n@you: gloss or matt?", done: true }, 3)
+    assert s.plan[0].state == "asks" && s.status[s.slot("ann")].doing == ASKS
+    let _ = s.take_message("ann", "Matt", false, 4)
+    assert s.plan[0].state == "doing"
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "Painted.", done: true }, 5)
+    assert s.plan[0].state == "ready" && s.status[s.slot("ann")].doing == READY
+    let _ = s.change_todos("done", [ids[0]], "", "", 6)
+    assert s.plan[0].state == "done"
+}
+
+test "your answer to a question from a meeting reaches everyone through the notes" {
+    let s = planned()
+    let _ = s.todos_from("**Still open**\n@you: which blue?", "The front door", "bob", 1)
+    let id = s.plan[0].id
+    let (empty, _) = s.change_todos("answer", [id], "", " ", 2)
+    let (wrong, lines) = s.change_todos("answer", [id], "", "Navy", 2)
+    assert empty != "" && wrong == "" && lines[0].0 == "all"
+    assert s.plan[0].state == "done" && s.last_notes().contains("which blue?") && s.last_notes().contains("Navy")
+    assert s.waiting.len() == 0
+}
+
+test "a raised hand comes back after a meeting, and goes down when you say so" {
+    let s = planned()
+    let _ = s.take_message("ann", "Paint it", false, 1)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "@you: red or blue?", done: true }, 2)
+    assert s.status[s.slot("ann")].doing == ASKS
+    let _ = s.call_meeting("Lunch", ["ann", "bob"], 1, 3)
+    let (job, _, _) = s.take() ?? return
+    let (other, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "Soup", done: true }, 4)
+    let _ = s.settle(other, Answer { text: "Rice", done: true }, 4)
+    assert s.status[s.slot("ann")].doing == ASKS && s.status[s.slot("bob")].doing == IDLE
+    let _ = s.change_todos("leave", [], "ann", "", 5)
+    assert s.status[s.slot("ann")].doing == IDLE && !s.waits("ann")
+}
+
+test "a job that is handed on is only ready once the others have answered" {
+    let s = planned()
+    let id = s.add_todo("bob", "Open the shop", "", "", 1)
+    let _ = s.start_todos([id], 1)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "@ann: build a counter", done: true }, 2)
+    assert s.plan[0].state == "doing"
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "Built", done: true }, 3)
+    assert s.plan[0].state == "doing"
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "Open!", done: true }, 4)
+    assert s.plan[0].state == "ready"
+}
+
+test "a job that failed or whose person has left can be started again by someone else" {
+    let s = planned()
+    let id = s.add_todo("ann", "Paint", "", "", 1)
+    let _ = s.start_todos([id], 1)
+    let (job, _, _) = s.take() ?? return
+    let (busy, _) = s.change_todos("drop", [id], "", "", 2)
+    assert busy != "" && s.plan.len() == 1
+    let _ = s.settle(job, Answer { trouble: "No AI", done: false }, 2)
+    assert s.plan[0].state == "todo"
+    let _ = s.start_todos([id], 3)
+    let _ = s.clear_desk("ann", 4)
+    assert s.plan[0].state == "todo"
+    s.team = [mate("bob", "Office manager", 1)]
+    let (nobody, _) = s.start_todos([id], 5)
+    assert nobody != ""
+    let _ = s.change_todos("give", [id], "bob", "", 6)
+    let (fine, _) = s.start_todos([id], 7)
+    assert fine == "" && s.plan[0].who == "bob"
+}
+
+test "jobs from the list keep to the daily limit, all or nothing" {
+    let s = planned()
+    s.settings.brain = "claude"
+    s.settings.limit = 1
+    let a = s.add_todo("ann", "One", "", "", 1)
+    let b = s.add_todo("bob", "Two", "", "", 1)
+    let (wrong, lines) = s.start_todos([a, b], 2)
+    assert wrong.contains("limit") && lines.len() == 0 && s.plan[0].state == "todo"
+    let (fine, _) = s.start_todos([a], 2)
+    assert fine == ""
+}
+
+test "a finished talk goes on the shelf with a name" {
+    let s = planned()
+    let _ = s.say("ann", "you", "Can you\npaint it?", "say", 5)
+    let _ = s.say("ann", "ann", "Yes", "say", 6)
+    s.remember("ann", "claude", "s1")
+    s.shelve("ann", 9)
+    assert s.chats.len() == 0 && s.sessions.len() == 0 && s.moves.len() == 1 && s.moves[0].sessions.len() == 1
+    assert s.past[0].title == "Can you paint it?" && s.past[0].began == 5 && s.past[0].lines == 2
+    s.shelve("ann", 10)
+    assert s.past.len() == 1
+    let (who, at) = past_name("ann.123.old.jsonl") ?? return
+    assert who == "ann" && at == 123
+    assert past_name("ann.jsonl") is .None && past_name("../x.1.old.jsonl") is .None && past_name("ann.x.old.jsonl") is .None
+}

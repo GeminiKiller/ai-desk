@@ -80,10 +80,18 @@ pub fn View.inset(mut v: View, x: f32, y: f32, room: f32) {
 /// Pulls up a chair in front of `p`.
 pub fn View.sit_with(mut v: View, p: Person) {
     v.at_table = false
-    v.to_yaw = p.yaw + (if p.desk % 2 == 0 { 0.38 } else { -0.38 })
-    v.to_yaw = v.yaw + turn_between(v.yaw, v.to_yaw)
     v.to_pitch = 0.36
     v.to_dist = std.f32.clamp(5.2 / std.f32.max(v.aspect * v.room, 0.4), 4.6, 8.5)
+    let side: f32 = if p.desk % 2 == 0 { 1.0 } else { -1.0 }
+    let straight = if p.at_desk() { p.home.yaw } else { p.yaw }
+    v.to_yaw = straight + side * 0.38
+    // Two walls would be in the way of a chair behind them, so it moves round until it is in the room.
+    for off in [0.38f32, -0.38, 0.75, -0.75, 1.1, -1.1, 1.45, -1.45, 1.8, -1.8] {
+        let yaw = straight + side * off
+        let out = v.to_dist * std.f32.cos(v.to_pitch)
+        if p.at.x + std.f32.sin(yaw) * out > 0.7 - ROOM_X && p.at.z + std.f32.cos(yaw) * out > 0.5 - ROOM_Z { v.to_yaw = yaw; break }
+    }
+    v.to_yaw = v.yaw + turn_between(v.yaw, v.to_yaw)
 }
 
 /// Stands in front of someone at the origin who faces the breeze blocks, with `tall` metres in view.
@@ -176,7 +184,7 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
             let pz = v.eye.z + dir.z * t
             if px > GLASS_X && px < ROOM_X && pz > GLASS_BACK && pz < GLASS_FRONT { best = t; hit = HIT_TABLE }
             for i in 0..DESKS {
-                let d = desk_place(i)
+                let d = s.people[i.to_u64()].desk_at
                 let lx = (px - d.x) * std.f32.cos(d.yaw) - (pz - d.z) * std.f32.sin(d.yaw)
                 let lz = (px - d.x) * std.f32.sin(d.yaw) + (pz - d.z) * std.f32.cos(d.yaw)
                 if std.f32.abs(lx) < 0.78 && std.f32.abs(lz) < 0.42 {
@@ -256,7 +264,7 @@ test "the pointer finds the person it is over" {
     let p = v.project(s.people[4].head_at())
     assert p.z > 0.0
     assert v.pick(s, p.x, p.y) == 4
-    let d = desk_place(7)
+    let d = desk_place(IN_GROUPS, 7)
     let q = v.project(v3(d.x, DESK_H, d.z))
     assert v.pick(s, q.x, q.y) == HIT_FREE_DESK + 7
     assert v.pick(s, 0.99, 0.99) == HIT_NONE

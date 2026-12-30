@@ -50,6 +50,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #cards [data-doing="5"] em { background: var(--ink); }
 #cards [aria-current="true"] em { color: var(--ink); }
 
+#cards .list .pic { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 4px; background: var(--wash); color: var(--deep); font: 700 27px/1 var(--sign); }
+#cards .list[data-yours="true"] .pic { background: var(--coral); color: #fff; } #cards .list[data-yours="true"] .who i { color: var(--danger); font-weight: 600; }
+#cards [data-doing="6"] em { padding: 1px 7px; border-radius: 3px; color: #fff; background: var(--coral); transform: rotate(-2deg); } #cards [data-doing="6"] button { box-shadow: inset 5px 0 0 var(--coral); }
+
 /* The buttons along the bottom */
 #bar { position: fixed; left: calc(232px + var(--gap) * 2); bottom: var(--gap); display: flex; gap: 6px; flex-wrap: wrap; }
 #bar button, #back, .sheet .main, .sheet .row button, .sheet button.plain { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 15px; border: 0; border-radius: 6px; background: var(--deep); color: #fff; font: 600 18px/1 var(--sign); }
@@ -67,8 +71,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .tag b { padding: 2px 8px 3px; border-radius: 4px; background: #16302bd9; color: #fff; font: 600 16px/1.1 var(--sign); white-space: nowrap; }
 .tag p { position: relative; width: max-content; max-width: 210px; margin-bottom: 9px; padding: 6px 10px 7px; border-radius: 10px; background: #fff; font-size: 14px; line-height: 1.3; box-shadow: 0 2px 10px #16302b33; }
 .tag p::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 11px; height: 11px; margin-left: -6px; background: inherit; transform: rotate(45deg); }
-.tag[data-doing="4"] p { background: var(--coral); color: #fff; font-weight: 600; }
-.tag[data-doing="4"] b { background: var(--coral); }
+.tag[data-doing="4"] p, .tag[data-doing="6"] p { background: var(--coral); color: #fff; font-weight: 600; }
+.tag[data-doing="4"] b, .tag[data-doing="6"] b { background: var(--coral); }
 .tag[data-doing="5"] p { background: var(--ink); color: #fff; font-weight: 600; }
 #hint { position: fixed; left: 0; top: 0; padding: 3px 9px 4px; border-radius: 4px; background: var(--ink); color: #fff; font-size: 14px; pointer-events: none; z-index: 3; }
 
@@ -130,6 +134,28 @@ h2:focus { outline: 0; box-shadow: none; }
 #chat small { display: block; margin-top: 8px; font-size: 14px; line-height: 1.35; color: var(--soft); }
 .link { padding: 0; border: 0; background: none; color: var(--jade); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
 
+/* Earlier chats and meetings */
+.strip { display: flex; gap: 4px; padding: 5px 9px; background: var(--wash); border-bottom: 1px solid var(--line); } .strip button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 9px; border: 0; border-radius: 5px; background: none; color: var(--deep); font: 600 17px/1 var(--sign); } .strip button:hover { background: var(--line); } .strip svg { width: 17px; height: 17px; stroke-width: 2.4; } .strip button + button { margin-left: auto; }
+.log h3 { font: 700 23px/1.1 var(--sign); } .log > h3:first-child, .log > .old:first-child { margin-top: 0; } .shelf { margin-top: 0; } .shelf b { display: block; font-weight: 600; } .shelf i { font-style: normal; font-size: 14px; color: var(--soft); }
+.old { padding: 11px 13px; border-radius: 6px; background: #f6e9bf; } .old b { display: block; font: 600 18px/1.2 var(--sign); } .old div { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; } .old button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--deep); color: #fff; font: 600 16px/1 var(--sign); } .old button:hover { background: var(--jade); }
+.msg.you small { color: inherit; opacity: .85; margin: 0 0 3px; }
+
+/* Questions for you, and jobs from the list */
+.slip.mine { background: var(--blush); box-shadow: inset 5px 0 0 var(--coral); padding-left: 16px; } .slip.mine b { color: var(--danger); } .slip.mine > div { flex: 1; }
+.answer { display: flex; gap: 7px; margin-top: 9px; } .answer input { flex: 1; min-width: 0; min-height: 40px; padding: 7px 11px; border: 1.5px solid var(--line); border-radius: 6px; background: #fff; } .answer button { flex: none; padding: 0 13px; border: 0; border-radius: 6px; background: var(--coral); color: #fff; font: 600 17px/1 var(--sign); } .answer button:hover { background: var(--danger); } #chat .answer { padding: 0; }
+.give.calm { background: var(--wash); color: var(--ink); } .give.calm:hover { background: var(--line); } .give.hot { background: var(--coral); } .give.hot:hover { background: var(--danger); } .ticked { display: flex; align-items: center; gap: 6px; margin-top: 7px; color: #1f6a4c; font-weight: 600; } .ticked svg { width: 18px; height: 18px; stroke-width: 3; }
+.floor.job span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .floor .go { background: var(--jade); color: #fff; } .floor .go:hover { background: var(--deep); } .floor .link { background: none; color: var(--jade); padding: 0 4px; } .floor .link:hover { background: none; }
+
+/* The to-do list */
+.todo { gap: 20px; } .addjob { display: grid; grid-template-columns: minmax(0, 1fr) 170px auto; gap: 8px; align-items: start; } .addjob textarea { min-height: 44px; field-sizing: content; max-height: 160px; } .addjob button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 17px; border: 0; border-radius: 6px; background: var(--custard); font: 600 18px/1 var(--sign); } .addjob button:hover { background: #f2d27a; }
+.groups { display: grid; gap: 24px; } .group { display: grid; gap: 9px; } .group .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; } .group h3 { display: flex; align-items: center; gap: 9px; margin: 0; font: 700 25px/1.1 var(--sign); } .group h3 span { min-width: 27px; padding: 3px 7px 4px; border-radius: 99px; background: var(--wash); font-size: 17px; line-height: 1.1; text-align: center; } .group[data-id=yours] h3 span { background: var(--coral); color: #fff; }
+.group summary { width: max-content; cursor: pointer; font: 600 19px/1.3 var(--sign); color: var(--soft); } .group .top button { min-height: 38px; padding: 0 15px; border: 0; border-radius: 6px; background: var(--jade); color: #fff; font: 600 17px/1 var(--sign); } .group .top button:hover { background: var(--deep); }
+.jobs { padding: 0; list-style: none; display: grid; gap: 7px; } .jobs li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 4px 13px; padding: 12px 14px 12px 12px; border-radius: 8px; background: var(--card); } .jobs canvas, .jobs .mark { width: 44px; height: 44px; border-radius: 5px; } .jobs .mark { display: grid; place-items: center; background: var(--coral); color: #fff; font: 700 27px/1 var(--sign); } .jobs [data-state=done] .mark { background: var(--line); }
+.jobs li > div { min-width: 0; overflow-wrap: anywhere; } .jobs p:first-of-type::first-letter, .slip p:first-of-type::first-letter, .asks::first-letter { text-transform: uppercase; } .jobs b { font: 600 20px/1.15 var(--sign); } .jobs li > div > b { display: block; } .jobs em { margin-left: 8px; color: var(--danger); font-style: normal; font-size: 17px; } .jobs em.good { color: #1f6a4c; } .jobs p + p, .jobs ul { margin-top: 7px; } .jobs i { display: block; margin-top: 4px; font-style: normal; font-size: 14px; color: var(--soft); }
+.jobs .asks { margin-top: 7px; padding: 7px 11px; border-radius: 5px; background: var(--blush); color: #6e2413; } .jobs [data-state=done] p { color: var(--soft); }
+.acts { display: flex; align-items: center; gap: 8px; align-self: start; } .acts button:not(.link) { min-height: 36px; padding: 0 13px; border: 0; border-radius: 5px; background: var(--wash); font: 600 17px/1 var(--sign); } .acts button:not(.link):hover { background: var(--line); } .acts .go:not(.link) { background: var(--jade); color: #fff; } .acts .go:not(.link):hover { background: var(--deep); } .jobs [data-state=asks] .go:not(.link) { background: var(--coral); } .acts button:disabled { opacity: .5; } .sheet .acts select { width: auto; min-height: 36px; padding: 5px 9px; } .acts .link { font-weight: 500; font-size: 15px; color: var(--soft); }
+.sheet.todo > .tick { padding: 14px 0 12px; border-top: 1px solid var(--line); }
+
 /* The meeting room */
 .tray { border-top: 1px solid var(--line); background: var(--card); }
 .plan { padding: 0 14px; } .plan[open] { padding-bottom: 12px; }
@@ -179,6 +205,10 @@ dialog::backdrop { background: #14332c8c; }
 input[type=radio], input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--jade); flex: none; }
 .body { padding: 0 15px 15px 48px; display: grid; gap: 11px; justify-items: start; } .body > button:not(.main), .newskill > button, .person aside button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 6px; background: var(--wash); font: 600 17px/1 var(--sign); } .body > button:hover:not(.main), .newskill > button:hover, .person aside button:hover { background: var(--line); }
 .steps { padding-left: 20px; display: grid; gap: 8px; } .line { display: flex; gap: 8px; align-items: stretch; margin-top: 6px; } .line code { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 6px; background: var(--ink); color: #e3eee9; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; user-select: all; } .line button { padding: 0 14px; border: 0; border-radius: 6px; background: var(--custard); font: 600 17px/1 var(--sign); }
+.plans { grid-template-columns: repeat(5, 1fr); gap: 8px; } .plans legend { font: 600 19px/1.2 var(--sign); } .plans label { cursor: pointer; text-align: center; font: 600 15px/1.15 var(--sign); color: var(--soft); } .plans input { position: absolute; opacity: 0; pointer-events: none; }
+.plans svg { display: block; width: 100%; height: auto; stroke: none; margin-bottom: 5px; border: 1.5px solid var(--line); border-radius: 6px; background: #fff; fill: #a9bdb6; } .plans label:hover svg { border-color: var(--jade); }
+.plans input:checked ~ svg { border-color: var(--jade); box-shadow: 0 0 0 1.5px var(--jade); fill: var(--jade); } .plans input:checked ~ span { color: var(--ink); } .plans input:focus-visible ~ svg { box-shadow: 0 0 0 4px #2f7d6b55; } .plans small { grid-column: 1 / -1; font-size: 15px; color: var(--soft); }
+@media (max-width: 520px) { .plans { grid-template-columns: repeat(3, 1fr); } }
 fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 9px; min-width: 0; } legend { margin-bottom: 7px; padding: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chips button { padding: 7px 13px; border: 1.5px solid var(--line); border-radius: 99px; background: var(--card); line-height: 1.1; } .chips button:hover { border-color: var(--jade); } .chips button[aria-pressed="true"] { background: var(--jade); border-color: var(--jade); color: #fff; }
 .picks { display: grid; gap: 4px; } .picks.two { grid-template-columns: 1fr 1fr; gap: 4px 16px; } .pick { display: flex; gap: 11px; padding: 6px 0; cursor: pointer; } .pick b { display: block; font-weight: 600; line-height: 1.25; } .pick i { font-style: normal; font-size: 14px; line-height: 1.3; color: var(--soft); display: block; }
@@ -228,7 +258,9 @@ fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 9px; min-width:
   #plate { right: var(--gap); width: auto; display: flex; align-items: center; justify-content: space-between; gap: 14px; } #plate h1 { font-size: 23px; } #brain { width: auto; margin: 0; }
   #rack { right: 0; top: 66px; bottom: auto; width: auto; overflow: auto hidden; pointer-events: auto; } #cards { display: flex; padding-right: var(--gap); } #cards li { flex: none; width: 74px; }
   #cards button { grid-template-columns: 1fr; justify-items: center; gap: 2px; padding: 5px 4px 6px; min-height: 0; } #cards button:hover { transform: none; } #cards .who { max-width: 66px; } #cards .who i { display: none; } #cards .who b { font-size: 17px; }
-  #cards em { right: -2px; top: -2px; font-size: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--jade); } #cards [data-doing="4"] em, #cards [data-doing="5"] em { padding: 0; width: 16px; height: 16px; }
+  #cards em { right: -2px; top: -2px; font-size: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--jade); } #cards [data-doing="4"] em, #cards [data-doing="5"] em, #cards [data-doing="6"] em { padding: 0; width: 16px; height: 16px; } #cards .list .pic { width: 48px; }
+  .jobs li { grid-template-columns: 44px minmax(0, 1fr); } .acts { grid-column: 2; flex-wrap: wrap; margin-top: 6px; }
+  .addjob { grid-template-columns: minmax(0, 1fr) auto; } .addjob textarea { grid-column: 1 / -1; }
   #bar { left: var(--gap); right: var(--gap); display: grid; grid-template-columns: 1fr 1fr; } #bar button { justify-content: center; } #bar [data-do="talk"] { grid-column: 1 / -1; } #ear { left: 50%; bottom: var(--gap); }
   #chat { top: 36dvh; width: 100%; border-radius: 14px 14px 0 0; overflow: hidden; } .talking #plate, .talking #bar { display: none; } .talking #rack { top: var(--gap); }
   #chat header { padding: 8px 8px 8px 12px; } #chat header .pic canvas { width: 44px; height: 44px; }

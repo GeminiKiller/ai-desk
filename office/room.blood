@@ -30,6 +30,10 @@ pub struct Settings {
     pub notice: str = "",
     /// The most answers from Claude or ChatGPT in 24 hours, or 0 for no limit.
     pub limit: u64 = 0,
+    /// How the desks stand: `groups`, `horseshoe`, `table`, `scattered` or `rows`.
+    pub desks: str = "groups",
+    /// Start what a meeting decided without waiting for you.
+    pub auto: bool = false,
 }
 
 /// One line in the office log.
@@ -65,7 +69,7 @@ pub struct Job {
     pub who: str,
     pub text: str,
     pub kind: JobKind,
-    /// The handoff round or the meeting this belongs to, or 0.
+    /// The handoff round, the meeting or the job on the to-do list this belongs to, or 0.
     pub round: u64,
 }
 
@@ -84,6 +88,8 @@ pub struct Plan {
     /// Where the briefing can be written down for a program that reads it from a file.
     pub paper: str,
     pub session: str,
+    /// What to send instead if the AI no longer has that conversation: the chat so far comes first.
+    pub retell: str,
     pub recent: str,
     pub tools: Tools,
     pub team: Vec<Coworker>,
@@ -92,7 +98,11 @@ pub struct Plan {
 }
 
 /// Work one person passed on, and the answers so far.
-pub struct Round { id: u64, owner: str, left: u64, answers: Vec<(str, str)> }
+/// `todo` is the job on the to-do list that it is for, or 0.
+pub struct Round { id: u64, owner: str, left: u64, answers: Vec<(str, str)>, todo: u64 }
+
+/// A finished talk whose file has yet to move, with what lets the AI pick it up again.
+pub struct Move { who: str, at: u64, sessions: Vec<Session> }
 
 @derive(std.Json)
 pub struct Session { who: str, brain: str, id: str }
@@ -109,6 +119,8 @@ pub const WORKING: u32 = 2
 pub const TALKING: u32 = 3
 pub const READY: u32 = 4
 pub const STUCK: u32 = 5
+/// They cannot go on until you answer a question.
+pub const ASKS: u32 = 6
 
 /// Lines kept per chat in memory and sent to the page. The files keep everything.
 pub const KEEP: u64 = 200
@@ -138,6 +150,14 @@ pub struct State {
     /// The sign-in window is open right now.
     signing: bool,
     meet: Option<Meeting>,
+    /// The to-do list, and whether it has changed since it was last saved.
+    plan: Vec<Todo>,
+    plan_new: bool,
+    /// Finished chats and meetings, oldest first, and those whose files have yet to move.
+    past: Vec<Past>,
+    moves: Vec<Move>,
+    /// The notes of the last meeting, which everyone remembers, and your answers to them.
+    notes: str,
     /// The jobs that belong to the meeting.
     standing: Vec<u64>,
     log: Vec<Entry>,
@@ -243,6 +263,7 @@ pub fn State.down_tools(mut s: State) {
         let who = s.status[i].who.clone()
         s.set_doing(who, IDLE, "")
     }
+    s.put_down("")
 }
 
 pub fn State.folder(s: State) -> str {
@@ -277,6 +298,10 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
         let brain = s.brain_for(c)
         let session = ""
         for x in s.sessions { if x.who == c.id && x.brain == brain { session = x.id.clone() } }
+        // An AI that does not know this chat, because it is an old one or another AI began it, reads it first.
+        let before = if job.kind.in_meeting() { "" } else { s.recent(c.id) }
+        let retell = if before.is_empty() { job.text.clone() } else { "# This chat so far\n\n$before\n\n# The new message\n\n${job.text}" }
+        if session.is_empty() && (brain is "claude" | "chatgpt") { job.text = retell.clone() }
         let plan = Plan {
             brain,
             command: s.settings.command.clone(),
@@ -285,6 +310,7 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
             briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes()),
             paper: std.path.join(s.dir, ".office/briefings/${c.id}.md"),
             session,
+            retell,
             recent: s.recent(c.id),
             tools: s.tools.clone(),
             team: s.team.clone(),
@@ -448,7 +474,7 @@ priv fn test_state() -> State {
 pub fn State.new(dir: str) -> State {
     State {
         dir: dir.clone(), settings: Settings {}, team: [], bench: [], skills: [], about: "", sops: [], tools: Tools {}, chats: [], status: [], sessions: [],
-        waiting: [], rounds: [], checks: true, signin: false, signing: false, meet: .None, standing: [], log: [], spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
+        waiting: [], rounds: [], checks: true, signin: false, signing: false, meet: .None, plan: [], plan_new: false, past: [], moves: [], notes: "", standing: [], log: [], spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
     }
 }
 
@@ -493,8 +519,9 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     if !trouble.is_empty() { out.push((chat.clone(), s.say(chat, job.who, trouble, "trouble", at))) }
     if stopped && text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, "Stopped.", "trouble", at))) }
 
+    let given: Vec<Handoff> = []
     if job.kind is .Ask && !stopped && trouble.is_empty() {
-        let given = handoffs(text, job.who, s.team)
+        given = handoffs(text, job.who, s.team)
         let costs: u64 = 0
         for h in given { if s.person(h.to) is .Some(c) { if s.costs(c) { costs += 1 } } }
         if costs > 0 && s.costs(me) { costs += 1 }
@@ -504,7 +531,7 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
         } else if given.len() > 0 {
             s.next += 1
             let round = s.next
-            s.rounds.push(Round { id: round, owner: job.who.clone(), left: given.len(), answers: [] })
+            s.rounds.push(Round { id: round, owner: job.who.clone(), left: given.len(), answers: [], todo: job.round })
             for h in given {
                 let ask = "${me.name} asked: ${h.ask}"
                 out.push((h.to.clone(), s.say(h.to, job.who, ask, "ask", at)))
@@ -524,7 +551,12 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     // What was said at the table has been heard already, and an answer for a teammate reaches you
     // through that teammate.
     let heard = stopped || job.kind is .Handoff || job.kind.in_meeting()
-    s.set_doing(job.who, if more { THINKING } else if !trouble.is_empty() { STUCK } else if heard { IDLE } else { READY }, "")
+    let asks = !stopped && (job.kind is .Ask | .WrapUp) && trouble.is_empty() && !question_in(text, s.settings.boss).is_empty()
+    // While teammates work on it, the job is not finished.
+    if (job.kind is .Ask | .WrapUp) && job.round != 0 && (given.len() == 0 || !trouble.is_empty()) {
+        s.mark_todo(job.round, if stopped || !trouble.is_empty() { "todo" } else if asks { "asks" } else { "ready" })
+    }
+    s.set_doing(job.who, if more { THINKING } else if !trouble.is_empty() { STUCK } else if asks && given.len() == 0 { ASKS } else if stopped { IDLE } else if s.asked_about(job.who) != 0 || (heard && s.waits(job.who)) { ASKS } else if heard { IDLE } else { READY }, "")
     out
 }
 
@@ -557,11 +589,12 @@ pub fn State.clear_desk(mut s: State, who: str, at: u64) -> Vec<(str, Line)> {
     let i = s.slot(who)
     if s.status[i].job != 0 { s.status[i].stop = true } else { s.status[i].doing = IDLE }
     s.leave_meeting(who)
+    s.put_down(who)
     let out: Vec<(str, Line)> = []
     for j in theirs { for l in s.missed(j, at) { out.push(l.clone()) } }
     // What they asked others for no longer matters to anyone.
     let rounds: Vec<Round> = []
-    for r in s.rounds { if r.owner != who { rounds.push(Round { id: r.id, owner: r.owner.clone(), left: r.left, answers: r.answers.clone() }) } }
+    for r in s.rounds { if r.owner != who { rounds.push(Round { id: r.id, owner: r.owner.clone(), left: r.left, answers: r.answers.clone(), todo: r.todo }) } }
     s.rounds = rounds
     out
 }
@@ -578,8 +611,9 @@ pub fn State.answered(mut s: State, job: Job, name: str, text: str, at: u64) -> 
         s.rounds[i].left -= 1
         if s.rounds[i].left == 0 {
             let ask = wrap_up(s.rounds[i].answers)
+            let todo = s.rounds[i].todo
             let _: Option<Round> = try s.rounds.remove(i)
-            if s.person(owner) is .Some(_) { let _ = s.queue(owner, ask, .WrapUp, 0) }
+            if s.person(owner) is .Some(_) { let _ = s.queue(owner, ask, .WrapUp, todo) } else { s.mark_todo(todo, "todo") }
         }
         break
     }
@@ -604,5 +638,5 @@ pub fn State.view(s: State) -> str {
     let system = system_name()
     let nobody = Coworker.parse("nobody", "")
     let undo = if s.undo is .Some(u) { std.json.encode<Undo>(u) } else { "null" }
-    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting_json()},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
+    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
 }

@@ -17,6 +17,7 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str
     out = "${out}Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. "
     out = "${out}Stay in character without acting it out. No stage directions. "
     out = "${out}If you are unsure, say so. Never say you did, read or tested something unless you did.\n\n"
+    out = "${out}When you cannot go on until $person decides or tells you something, do what you can first. Then end your reply with one line that starts with @you: and your question. That raises your hand in the office, so do it only when you are really waiting for the answer. Never do it to be polite, or to offer more help.\n\n"
     out = "${out}${reach(c)}\n"
     out = "$out${handbook_text(c, team, about, sops, person)}"
     if !notice.trim().is_empty() { out = "${out}\n# On the notice board\n\n$person wrote this for the whole team. Keep to it.\n\n${notice.trim()}\n" }
@@ -55,6 +56,45 @@ priv fn reach(c: Coworker) -> str {
 /// particular, or for the writer, stay ordinary text.
 pub fn handoffs(reply: str, from: str, team: Vec<Coworker>) -> Vec<Handoff> {
     let out: Vec<Handoff> = []
+    for (names, ask) in called_lines(reply) {
+        for t in team {
+            if t.desk >= DESKS || t.id == from || !names_one(names, t) { continue }
+            let again = false
+            for h in out { if h.to == t.id { again = true } }
+            if !again && out.len() < MAX_HANDOFFS { out.push(Handoff { to: t.id.clone(), ask: ask.clone() }) }
+        }
+    }
+    out
+}
+
+/// Everything that the notes of a meeting give to someone, in order. Questions for the person who
+/// runs the office are for `you`.
+pub fn jobs_in(notes: str, team: Vec<Coworker>, boss: str) -> Vec<Handoff> {
+    let out: Vec<Handoff> = []
+    for (names, ask) in called_lines(notes) {
+        if names_boss(names, boss) { out.push(Handoff { to: "you", ask: ask.clone() }); continue }
+        for t in team { if t.desk < DESKS && names_one(names, t) { out.push(Handoff { to: t.id.clone(), ask: ask.clone() }) } }
+    }
+    out
+}
+
+/// What a reply ends on that only the person who runs the office can answer, or nothing.
+pub fn question_in(reply: str, boss: str) -> str {
+    let out = ""
+    for (names, ask) in called_lines(reply) { if names_boss(names, boss) { out = ask.clone() } }
+    out
+}
+
+priv fn names_one(names: Vec<str>, t: Coworker) -> bool { names.contains(t.id) || names.contains(std.text.ascii_lower_str(t.name)) }
+
+priv fn names_boss(names: Vec<str>, boss: str) -> bool {
+    names.contains("you") || names.contains("boss") || names.contains("the boss") || (!boss.is_empty() && names.contains(std.text.ascii_lower_str(boss)))
+}
+
+/// The lines that start with an `@name` and a colon: who is called, and the rest of the line. Code
+/// is left out.
+priv fn called_lines(reply: str) -> Vec<(Vec<str>, str)> {
+    let out: Vec<(Vec<str>, str)> = []
     let fenced = false
     for raw in reply.split("\n") {
         let line = raw.trim().clone()
@@ -63,17 +103,9 @@ pub fn handoffs(reply: str, from: str, team: Vec<Coworker>) -> Vec<Handoff> {
         for lead in ["- ", "* ", "**"] { if line.starts_with(lead) { line = line[lead.len()..line.len()].clone() } }
         if !line.starts_with("@") { continue }
         let colon = line.find(":") ?? continue
-        let names = called(line[1..colon])
         let ask = line[colon + 1..line.len()].trim().clone()
         if ask.starts_with("**") { ask = ask[2..ask.len()].trim().clone() }
-        if ask.is_empty() { continue }
-        for t in team {
-            if t.desk >= DESKS || t.id == from { continue }
-            if !names.contains(t.id) && !names.contains(std.text.ascii_lower_str(t.name)) { continue }
-            let again = false
-            for h in out { if h.to == t.id { again = true } }
-            if !again && out.len() < MAX_HANDOFFS { out.push(Handoff { to: t.id.clone(), ask: ask.clone() }) }
-        }
+        if !ask.is_empty() { out.push((called(line[1..colon]), ask)) }
     }
     out
 }
@@ -92,7 +124,14 @@ priv fn called(tag: str) -> Vec<str> {
 
 /// The message that goes to a teammate with a handoff.
 pub fn handoff_text(from: Coworker, ask: str) -> str {
-    "${from.name} (${from.role}) asks you: $ask\n\nReply to ${from.name}. Keep it to what they asked for. You cannot pass this on to anyone else."
+    "${from.name} (${from.role}) asks you: $ask\n\nReply to ${from.name}. Keep it to what they asked for. You cannot pass this on to anyone else. If something is missing that you cannot know, say so in your answer."
+}
+
+/// The message that goes with a job from the to-do list. Nobody watches while it is done, so it has
+/// to end in something finished, or in a question.
+pub fn todo_text(text: str, from: str, boss: str) -> str {
+    let origin = if from.is_empty() { "$boss put this job on the to-do list for you" } else { "This is your job from the meeting about \"$from\"" }
+    "$origin:\n\n$text\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only $boss can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end."
 }
 
 /// A message that was spoken. The answer is read aloud, and some words may have been misheard.
@@ -138,7 +177,7 @@ pub fn notes_text(topic: str, boss: str, said: Vec<str>) -> str {
     out = "${out}**What we decided**\nOne to three sentences. If the group did not agree, say so, and say what the choice is.\n\n"
     out = "${out}**Why**\nThe reasons that counted, in a few short lines.\n\n"
     out = "${out}**Who does what**\nOne line for each job, starting with the @id of a person who was there and a colon, like this:\n@${"name"}: what to do, with everything they need to know\n\n"
-    out = "${out}**Still open**\nWhat only $boss can answer, and anything that nobody has checked.\n\n"
+    out = "${out}**Still open**\nOne line for each thing that only $boss can answer, starting with @you: and the question. After those, anything that nobody has checked.\n\n"
     "${out}200 words at most. Put in only what was said. Do not make the group sound more certain or more agreed than it was. No greeting, and no words before or after the notes."
 }
 
@@ -157,6 +196,14 @@ test "handoff lines are found, and ordinary text is left alone" {
     let both = handoffs("@bex, @otto: look\n@otto and @bex: again", "marlo", team)
     assert both == [Handoff { to: "bex", ask: "look" }, Handoff { to: "otto", ask: "look" }]
     assert handoffs("@otto **@bex**: look", "bex", team).len() == 1
+}
+
+test "a question for you is told apart from work for a teammate" {
+    assert question_in("Done so far.\n\n@you: red or blue?", "") == "red or blue?"
+    assert question_in("**@Sam:** red or blue?", "Sam") == "red or blue?"
+    assert question_in("Write to me@you: no\n```\n@you: in code\n```\n@bex: look", "Sam") == ""
+    let jobs = jobs_in("@bex: a\n@bex: b\n@otto and @bex: c\n@boss: d\n@ghost: e", crew(), "")
+    assert jobs.len() == 5 && jobs[1].ask == "b" && jobs[4].to == "you"
 }
 
 test "a spoken message asks for a spoken answer, and the chat keeps only the words" {

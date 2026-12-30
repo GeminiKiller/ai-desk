@@ -43,6 +43,7 @@ const THINGS = [
   [/^(?:company )?(?:handbook|hand book)$/, 'book'], [/^(?:sops?|s o ps?|procedures?|standard operating procedures?)$/, 'book'],
   [/^(?:new|add) (?:sop|s o p|procedure)$/, 'sop'],
   [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'],
+  [/^(?:to[ -]?dos?(?:[ -]?list)?|action plan|job list|list of jobs|tasks?(?: list)?)$/, 'plan'],
   [/^(?:shared )?(?:folder|files)$/, 'folder'], [/^(?:meeting ?room|meeting)$/, 'meet'],
 ];
 

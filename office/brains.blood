@@ -170,7 +170,18 @@ priv fn Pipe.lines(mut p: Pipe) -> Vec<str> {
 }
 
 /// One reply from Claude Code.
-pub fn ask_claude(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, paper: str, session: str) -> Answer
+pub fn ask_claude(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, paper: str, session: str, retell: str) -> Answer
+    needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    let a = claude_once(job, c, tools, folder, briefing, paper, session)
+    if !a.lost { return a }
+    // The conversation is gone, so start a new one. The co-worker reads the chat so far first.
+    let again = job.clone()
+    again.text = retell.clone()
+    claude_once(again, c, tools, folder, briefing, paper, "")
+}
+
+priv fn claude_once(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, paper: str, session: str) -> Answer
     needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let written: Option<()> = if tools.flags.contains("--system-prompt-file") { try std.sys.write_text(paper, briefing) } else { .None }
@@ -201,12 +212,12 @@ priv fn codex_home(program: str) -> str needs { std.sys.Fs } {
 }
 
 /// One reply from ChatGPT, through Codex.
-pub fn ask_codex(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, session: str) -> Answer
+pub fn ask_codex(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, session: str, retell: str) -> Answer
     needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let cmd = command_for(tools.codex, ["app-server"])
     cmd.cwd = folder.clone()
-    let talk = Codex.new(c, codex_home(tools.codex), folder, briefing, job.text, session)
+    let talk = Codex.new(c, codex_home(tools.codex), folder, briefing, job.text, retell, session)
     let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Codex did not start. The computer said: $e", done: true } }
     let _: Option<()> = try p.io.write_all(std.bytes.of_str(talk.hello()))
     let until = std.sys.Clock.now() + PATIENCE_NS
@@ -284,8 +295,9 @@ pub fn open_for_user(what: str) needs { std.sys.Process, std.sys.Env } {
 
 /// Fills in why there is no answer when the program ended without one.
 priv fn finish(mut a: Answer, errors: str) {
-    if !a.text.is_empty() || !a.trouble.is_empty() { return }
+    if !a.text.is_empty() || !a.trouble.is_empty() || a.lost { return }
     let said = strip_ansi(errors)
+    if !a.session.is_empty() && is_lost(said) { a.lost = true; return }
     a.trouble = if said.trim().is_empty() { "The AI ended without saying anything. Try once more." } else { plain_trouble(said) }
 }
 

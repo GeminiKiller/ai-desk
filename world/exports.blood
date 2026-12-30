@@ -64,6 +64,20 @@ pub fn office_mark(h: u64, desk: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.mark(desk) }
 }
 
+/// Has the desks stand another way.
+@export("office_arrange")
+pub fn office_arrange(h: u64, layout: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.arrange(layout) }
+}
+
+/// Where the desks stand in `layout`, three floats each: `x`, `z` and the way they face.
+@export("office_plan")
+pub fn office_plan(layout: u32, mut out: [f32]) -> bool {
+    let v: Vec<f32> = []
+    for i in 0..DESKS { let d = desk_place(layout, i); v.push(d.x); v.push(d.z); v.push(d.yaw) }
+    copy_out(v, mut out)
+}
+
 /// How many binders stand on the shelf.
 @export("office_binders")
 pub fn office_binders(h: u64, n: u32) {
@@ -229,7 +243,7 @@ pub fn office_anchors(h: u64, mut out: [f32]) -> bool {
         let v: Vec<f32> = []
         for i in 0..DESK_COUNT {
             let p = o.stage.people[i]
-            let d = desk_place(i.to_u32())
+            let d = p.desk_at
             let head = p.head_at()
             let at = if p.here { v3(head.x, head.y + 0.34, head.z) } else { v3(d.x, DESK_H + 0.12, d.z) }
             put(mut v, o.view.project(at))

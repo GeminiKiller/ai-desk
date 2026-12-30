@@ -21,6 +21,8 @@ pub struct Answer {
     /// Why there is no answer, in words for the person at the desk.
     pub trouble: str = "",
     pub done: bool = false,
+    /// The AI no longer has the conversation it was told to pick up, so nothing was asked yet.
+    pub lost: bool = false,
 }
 
 /// One line of `claude -p --output-format stream-json`.
@@ -61,6 +63,7 @@ priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails
         }
     } else if kind == "result" {
         a.done = true
+        if root.bool_or("is_error", false)? && a.text.is_empty() && is_lost(line) { a.lost = true; return }
         let session = root.str_or("session_id", "")?
         if !session.is_empty() { a.session = session }
         let result = root.str_or("result", "")?
@@ -70,6 +73,11 @@ priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails
             a.text = result
         }
     }
+}
+
+/// Claude Code keeps its conversations for a while and then deletes them.
+pub fn is_lost(said: str) -> bool {
+    said.contains("resume_target_not_found") || said.contains("No conversation found with session ID")
 }
 
 priv fn tool_step(name: str, input: std.json.Cursor) -> str fails { std.json.Bad } {
@@ -123,6 +131,8 @@ pub struct Codex {
     pub stage: Stage,
     /// Set when the saved conversation is gone and a new one has to start.
     pub lost_thread: bool,
+    /// What to send then: the message, with the chat so far before it.
+    retell: str,
     model: str,
     folder: str,
     access: str,
@@ -132,11 +142,12 @@ pub struct Codex {
     ask: str,
 }
 
-pub fn Codex.new(c: Coworker, home: str, folder: str, briefing: str, ask: str, session: str) -> Codex {
+pub fn Codex.new(c: Coworker, home: str, folder: str, briefing: str, ask: str, retell: str, session: str) -> Codex {
     Codex {
         answer: Answer { session: session.clone() },
         stage: .Hello,
         lost_thread: false,
+        retell: retell.clone(),
         model: c.model.clone(),
         folder: folder.clone(),
         access: c.access.clone(),
@@ -202,6 +213,7 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
                 // The saved conversation is gone, so start over with a clean one.
                 c.answer.session = ""
                 c.lost_thread = true
+                c.ask = c.retell.clone()
                 return c.open_thread()
             }
             c.fail(why)
@@ -294,7 +306,7 @@ test "a signed-out Claude says what to do" {
 
 test "the talk with Codex goes hello, thread, turn, reply" {
     let bex = Coworker.parse("bex", "---\naccess: write\n---\n")
-    let c = Codex.new(bex, "/opt/codex", "/work", "You are Bex.", "Hi \"there\"", "")
+    let c = Codex.new(bex, "/opt/codex", "/work", "You are Bex.", "Hi \"there\"", "", "")
     assert c.hello().contains("initialize")
     let (open, _) = c.line("{\"id\":1,\"result\":{}}")
     assert open.contains("initialized") && open.contains("thread/start") && open.contains("\"write\"") && open.contains("/opt/codex")
@@ -310,17 +322,31 @@ test "the talk with Codex goes hello, thread, turn, reply" {
 
 test "Codex gets no message until it confirms the limits" {
     for reply in ["{}", "{\"activePermissionProfile\":null}", "{\"activePermissionProfile\":{\"id\":\":workspace\"}}"] {
-        let c = Codex.new(Coworker.parse("bex", ""), "", "/work", "", "Hi", "")
+        let c = Codex.new(Coworker.parse("bex", ""), "", "/work", "", "Hi", "", "")
         let _ = c.line("{\"id\":1,\"result\":{}}")
         let (send, _) = c.line("{\"id\":2,\"result\":$reply}")
         assert send.is_empty() && c.answer.done && c.answer.trouble.contains("shared folder")
     }
 }
 
-test "a lost Codex conversation starts over" {
-    let c = Codex.new(Coworker.parse("bex", ""), "", "/work", "", "Hi", "old")
+test "a lost Codex conversation starts over, with the chat so far" {
+    let c = Codex.new(Coworker.parse("bex", ""), "", "/work", "", "Hi", "We spoke before. Hi", "old")
     let (open, _) = c.line("{\"id\":1,\"result\":{}}")
     assert open.contains("thread/resume") && open.contains("old")
     let (again, _) = c.line("{\"id\":2,\"error\":{\"code\":-1,\"message\":\"no rollout found\"}}")
     assert again.contains("thread/start") && c.lost_thread && !c.answer.done
+    let (send, _) = c.line("{\"id\":2,\"result\":{\"activePermissionProfile\":{\"id\":\"ai-desk\"},\"thread\":{\"id\":\"new\"}}}")
+    assert send.contains("We spoke before") && c.answer.session == "new"
+}
+
+test "a lost Claude conversation is noticed, and other errors are not taken for one" {
+    let a = Answer { session: "old" }
+    let _ = a.claude_line("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"old\",\"errors\":[\"No conversation found with session ID: old\"],\"startup_failure_reason\":\"resume_target_not_found\"}")
+    assert a.lost && a.trouble.is_empty()
+    let b = Answer { session: "old" }
+    let _ = b.claude_line("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"session_id\":\"old\"}")
+    assert !b.lost && !b.trouble.is_empty()
+    let c = Answer { session: "old" }
+    let _ = c.claude_line("{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"old\",\"result\":\"It means: No conversation found with session ID\"}")
+    assert !c.lost && c.text.starts_with("It means")
 }

@@ -6,6 +6,8 @@
 namespace office
 
 /// The most often that each person speaks in one discussion.
+/// Longer notes than this are not passed on.
+pub const MAX_NOTES: u64 = 4000
 pub const MAX_ROUNDS: u64 = 3
 
 /// Stands in the notes of a practice meeting, which nobody has to remember.
@@ -60,6 +62,8 @@ pub fn State.call_meeting(mut s: State, text: str, names: Vec<str>, rounds: u64,
     order.push(lead.clone())
     let m = Meeting { who: order.clone(), topic: topic.clone(), quick: often == 1, rounds: often, left: order.clone(), lead }
     if !s.fits(s.meeting_cost(m), at) { return (s.over_limit(), lines) }
+    // The last meeting goes on the shelf, so each one has a page of its own.
+    s.shelve("all", at)
     let line = s.say("all", "you", topic, "say", at)
     m.from = line.id
     lines.push(("all", line))
@@ -165,7 +169,18 @@ pub fn asked_next(text: str, left: Vec<str>, team: Vec<Coworker>) -> u64 {
 pub fn State.turn_over(mut s: State, job: Job, text: str, failed: bool, at: u64) -> Vec<(str, Line)> {
     let out: Vec<(str, Line)> = []
     let m = if s.meet is .Some(x) { x.clone() } else { return out }
-    if job.kind is .Notes { s.end_meeting(); return out }
+    if job.kind is .Notes {
+        s.end_meeting()
+        if failed || text.is_empty() { return out }
+        if !text.contains(SCRIPTED) { s.notes = text.clone() }
+        let ids = s.todos_from(text, m.topic, job.who, at)
+        if s.settings.auto && ids.len() > 0 {
+            let (wrong, lines) = s.start_todos(ids, at)
+            for l in lines { out.push(l.clone()) }
+            if !wrong.is_empty() { out.push(("all", s.say("all", job.who, "The work was not started. $wrong", "end", at))) }
+        }
+        return out
+    }
     m.last = job.who.clone()
     m.said = text.clone()
     m.passes = if is_pass(text) { m.passes + 1 } else { 0 }
@@ -244,9 +259,14 @@ pub fn State.boss_name(s: State) -> str { if s.settings.boss.is_empty() { "the b
 
 /// The notes from the last meeting, which everyone knows about afterwards.
 pub fn State.last_notes(s: State) -> str {
+    if s.notes.len() > MAX_NOTES { "" } else { s.notes.clone() }
+}
+
+/// The notes in what was said in the meeting room, for an office from before they were kept apart.
+pub fn notes_in(chats: Vec<Chat>) -> str {
     let out = ""
-    for chat in s.chats { if chat.who == "all" { for l in chat.lines { if l.kind == "notes" && !l.text.contains(SCRIPTED) { out = l.text.clone() } } } }
-    if out.len() > 4000 { "" } else { out }
+    for chat in chats { if chat.who == "all" { for l in chat.lines { if l.kind == "notes" && !l.text.contains(SCRIPTED) { out = l.text.clone() } } } }
+    out
 }
 
 pub fn State.tell_meeting(mut s: State) { s.tell("\"kind\":\"meet\",\"meeting\":${s.meeting_json()}") }
@@ -267,7 +287,7 @@ pub fn State.meeting_script(s: State, job: Job, c: Coworker) -> str {
     let other = ""
     for id in m.who { if id != c.id && other.is_empty() { other = id.clone() } }
     if job.kind is .Notes {
-        return "**What we decided**\nNothing real. $SCRIPTED, so we followed a script.\n\n**Who does what**\n@$other: show how a job from a meeting gets started\n\n**Still open**\nWhich AI we think with. You choose that in Settings, and then we talk about your question."
+        return "**What we decided**\nNothing real. $SCRIPTED, so we followed a script.\n\n**Who does what**\n@$other: show how a job from a meeting gets started\n\n**Still open**\n@you: which AI do we think with? You choose that in Settings, and then we talk about your question."
     }
     let before = ""
     if s.person(m.last) is .Some(p) { before = p.name.clone() }

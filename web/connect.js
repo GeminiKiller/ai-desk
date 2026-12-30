@@ -3,6 +3,7 @@
 import { el, icon, copyText } from './kit.js';
 import { resetDialog } from './board.js';
 import { canHear, voiceDialog } from './voice.js';
+import { LAYOUTS, layoutOf } from './world.js';
 
 export const brainName = (b) => ({ claude: 'Claude', chatgpt: 'ChatGPT', command: 'your own program', practice: 'practice mode' }[b] ?? b);
 
@@ -23,6 +24,13 @@ const WINDOW = {
   mac: ['Open Terminal. Press Command and Space together, type Terminal, then press Return.', 'Return'],
   linux: ['Open a terminal window.', 'Enter'],
   windows: ['Open PowerShell. Press the Windows key, type PowerShell, then press Enter.', 'Enter'],
+};
+
+// How to get the office itself, for people who are looking at the preview.
+const GET = {
+  mac: 'curl -fsSL https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.sh | sh',
+  linux: 'curl -fsSL https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.sh | sh',
+  windows: 'irm https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.ps1 | iex',
 };
 
 const steps = (app, line, last) => {
@@ -67,12 +75,19 @@ function brains(app, want) {
         el('button', { type: 'button', class: 'main', disabled: s.signing_in, on: { click: () => app.quiet('signin') } }, s.signing_in ? 'Finish signing in on the other page' : 'Sign in to ChatGPT'), again]]
       : [`Ready. ${t.chatgpt_note}`, null];
 
-    // The preview runs inside a web page, where only some of this is possible.
+    // The preview is only a page, without the program that starts Claude Code or Codex. So it says
+    // so where people look for them, and how to get the office that can.
     if (s.preview) {
+      const real = (who) => [el('p', {}, `This page is only a preview, so it cannot use your ${who} plan. The office on your own computer can. The office is free, and you sign in on ${who === 'ChatGPT' ? "OpenAI's" : "Anthropic's"} own page.`),
+        steps(app, GET[sys], 'The office opens in your browser. Choose your AI there, under Settings.')];
+      const look = (id, title, state, body) => el('div', { class: `brain${want.looked === id ? ' on' : ''}` },
+        el('label', {}, el('input', { type: 'radio', name: 'brain', checked: want.looked === id, on: { change: () => { want.looked = id; paint(); } } }), el('span', {}, el('b', {}, title), el('i', {}, state))),
+        want.looked === id && el('div', { class: 'body' }, body));
+      const own = (id, ...rest) => { const c = card(id, ...rest); if (want.looked) { c.classList.remove('on'); c.querySelector('input').checked = false; } c.querySelector('input').addEventListener('change', () => { want.looked = ''; paint(); }); return c; };
       root.replaceChildren(
-        ...(t.claude_ready ? [card('claude', 'Claude', `Ready. ${t.claude_note}`, true, null)] : []),
-        card('practice', 'Practice mode', 'No AI. Everyone follows a script, so you can look around.', false, null),
-        el('p', {}, `This is a preview. In the version you download, the team can use ${t.claude_ready ? 'ChatGPT too' : 'Claude or ChatGPT'}, and work with your files.`));
+        t.claude_ready ? own('claude', 'Claude', `Ready. ${t.claude_note}`, true, null) : look('get-claude', 'Claude', 'Needs the office on your own computer', real('Claude')),
+        look('get-chatgpt', 'ChatGPT', 'Needs the office on your own computer', real('ChatGPT')),
+        own('practice', 'Practice mode', 'No AI. Everyone follows a script, so you can look around.', false, null));
       return;
     }
     root.replaceChildren(
@@ -111,8 +126,41 @@ export function welcomeDialog(app) {
   { closed: save });
 }
 
+// The ways the desks can stand, each with a small floor plan. Without the 3D view there is nothing
+// to choose.
+function seating(app, want) {
+  if (!app.plan(0)) return null;
+  const draw = (i) => {
+    const p = app.plan(i), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '-8.6 -4.7 13.4 8.2');
+    svg.setAttribute('aria-hidden', 'true');
+    for (let d = 0; d < p.length; d += 3) {
+      const g = document.createElementNS(svg.namespaceURI, 'g');
+      g.setAttribute('transform', `translate(${p[d]} ${p[d + 1]}) rotate(${-p[d + 2] * 180 / Math.PI})`);
+      g.innerHTML = '<rect x="-.76" y="-.42" width="1.52" height=".84" rx=".12"/><circle cy="-.8" r=".34"/>';
+      svg.append(g);
+    }
+    return svg;
+  };
+  const about = el('small', {}, LAYOUTS[layoutOf(want.desks)].about);
+  return el('fieldset', { class: 'plans' }, el('legend', {}, 'How do the desks stand?'),
+    LAYOUTS.map((l, i) => el('label', {}, el('input', { type: 'radio', name: 'desks', value: l.id, checked: i === layoutOf(want.desks), on: { change: () => { want.desks = l.id; about.textContent = l.about; } } }), draw(i), el('span', {}, l.name))), about);
+}
+
+// Messages from the computer itself, for when the office is behind another window.
+function knocking(app) {
+  if (app.state.preview || !('Notification' in window)) return null;
+  const box = el('input', { type: 'checkbox', checked: localStorage.getItem('knock') === 'yes' && Notification.permission === 'granted', on: { change: async () => {
+    const ok = box.checked && await Notification.requestPermission() === 'granted';
+    if (box.checked && !ok) app.note('Your browser does not let this page send messages. Allow them next to the address, and try again.', true);
+    box.checked = ok;
+    localStorage.setItem('knock', ok ? 'yes' : 'no');
+  } } });
+  return el('label', { class: 'tick' }, box, el('span', {}, el('b', {}, 'Tell me when someone needs me'), 'A message from your computer when somebody has an answer or a question and you are looking at something else.'));
+}
+
 export function settingsDialog(app) {
-  const s = app.state.settings, want = { brain: s.brain, command: s.command };
+  const s = app.state.settings, want = { brain: s.brain, command: s.command, desks: s.desks };
   const name = el('input', { type: 'text', value: s.boss, maxLength: 40 });
   const folder = el('input', { type: 'text', value: s.folder, placeholder: app.state.folder, spellcheck: false });
   const limit = el('input', { type: 'number', min: 0, max: 100000, step: 1, inputMode: 'numeric', value: s.limit || '', placeholder: 'No limit' });
@@ -120,7 +168,7 @@ export function settingsDialog(app) {
   const wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
   app.dialog((shut) => el('form', { class: 'sheet', on: { submit: async (e) => {
     e.preventDefault();
-    try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), limit: Math.max(0, Math.floor(Number(limit.value) || 0)), welcomed: true }); }
+    try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), desks: want.desks, limit: Math.max(0, Math.floor(Number(limit.value) || 0)), welcomed: true }); }
     catch (err) { wrong.textContent = err.message; wrong.hidden = false; return; }
     shut();
     app.note('Saved.');
@@ -128,9 +176,11 @@ export function settingsDialog(app) {
     el('h2', {}, 'Settings'),
     el('h3', {}, 'Which AI does the team think with?'),
     brains(app, want),
+    seating(app, want),
     el('label', { class: 'field' }, el('span', {}, 'What the team calls you'), name),
     !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
     el('label', { class: 'field' }, el('span', {}, 'Most answers in 24 hours'), limit, el('small', {}, `Keeps the team from using up your AI plan. ${used} so far in the last 24 hours. Practice mode does not count.`)),
+    knocking(app),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'risky', on: { click: () => resetDialog(app) } }, 'Reset the office'),
       canHear && el('button', { type: 'button', on: { click: () => voiceDialog(app) } }, icon('mic'), 'Voice settings')),

@@ -36,9 +36,13 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Speak instead of typing.** Press "Talk" and say "Marlo, what should we do first?", "Call a meeting about our prices" or "Open the handbook". Each chat has a microphone too. You see your words before they go out, and people read their answer aloud when you asked by voice. Your voice can't fire anyone, or reset or clear anything, because computers mishear.
 - **Give the team a job.** Ask Marlo, the office manager. Marlo passes the parts to the right people and brings the results back.
 - **Call a meeting.** Pick who comes in and say what it is about. They walk into the meeting room, sit down and talk it through: they react to each other, and whoever is asked something goes next. You can speak up while they talk. At the end one of them writes down what was decided and who does what, and the whole team remembers it. For something small, choose "One answer each".
+- **Follow the work.** What a meeting decided lands on the to-do list by itself, with a name on each job. Start one, start all of them, or write your own. You see what is being done and what waits for you, and only you tick a job off. If you want, the work starts as soon as a meeting ends.
+- **See who needs you.** A co-worker who cannot go on without your answer waves, and gets a red "Needs you" on their card. Settings can also send you a message on your computer when you are looking at something else. What a meeting could not answer without you is on the to-do list: your answer reaches the whole team and takes nothing from your AI plan.
+- **Look back.** Every meeting and every chat is kept. Open "Past meetings" or "Earlier chats" at the top of the panel, read what was said, or go on with an old chat. "Start a new chat" gives someone a clean page.
 - **Tell them how your company works.** The handbook says what the company does and holds your SOPs (standard operating procedures: one job, step by step). The team reads it before each answer, follows the steps, and tells you when a request goes against them. An SOP can be for everyone or for the people you pick. Paste it, bring in a Word file, or let Marlo ask you questions and write it. On the wall, every SOP is a binder on the shelf.
 - **Share files.** Put them in the shared folder. You choose, for each person, whether they may read or change what is in it.
 - **Add co-workers.** Five are ready to start, or make your own, looks included. You can also write new skills.
+- **Move the desks.** In groups, in a horseshoe, at one long table, scattered, or in rows. Settings shows a small floor plan of each.
 - **Fire them, too.** Open the "..." menu in someone's chat. They pack a box and walk out, the office log keeps the date and your reason, and you can hire them back.
 - **Pin up a notice.** Everyone reads the notice board before each answer, so it is the place for what matters this week. The office log hangs there as well.
 - **Keep what is useful.** Copy a reply, or save a whole chat as a file.
@@ -62,13 +66,15 @@ Ready to start: **Wen** (customer care), **Rafa** (marketer), **Juno** (planner)
 
 Each co-worker is one text file, so you can send a friend yours. See [Making co-workers](docs/co-workers.md).
 
+![The to-do list: two things wait for you, and two jobs have not been started](docs/pictures/todo.jpg)
+
 ![The company handbook, with what the company does and a list of SOPs](docs/pictures/handbook.jpg)
 
 ![The whole team in the meeting room, with the discussion in the panel beside it](docs/pictures/meeting.jpg)
 
 ## Good to know first
 
-**Answers can be wrong.** They come from an AI. Check anything that matters. The people in a meeting usually think with the same AI, so when seven of them agree, that is not seven opinions.
+**Answers can be wrong.** They come from an AI. Check anything that matters. The people in a meeting usually think with the same AI, so when seven of them agree, that is not seven opinions. "Has finished" on the to-do list means that the co-worker says so, and nobody has checked it. Look at the work before you tick it off.
 
 **An SOP is an instruction, not a lock.** An AI can skip a step or read it wrong. Each SOP has a "Test" button that asks someone to walk you through it: use it, and keep a person on anything about money, safety or the law.
 
@@ -81,7 +87,7 @@ Each co-worker is one text file, so you can send a friend yours. See [Making co-
 
 It never listens all the time. It starts when you press the button and stops when you are quiet. Only if you tick "Then listen again" does it open again by itself after an answer.
 
-**It uses up your AI plan.** Every reply is a message on your own plan. A job for Marlo that involves two others takes four replies. A meeting of seven people who each speak twice takes up to 15: 7 x 2, and one for the notes. The meeting room shows the number before you start. You can set the most answers in 24 hours under Settings.
+**It uses up your AI plan.** Every reply is a message on your own plan. A job for Marlo that involves two others takes four replies. A meeting of seven people who each speak twice takes up to 15: 7 x 2, and one for the notes. The meeting room shows the number before you start. A job on the to-do list takes one answer, and more if it is handed on. That is why jobs wait for you, unless you switch on "Start the work from a meeting by itself". You can set the most answers in 24 hours under Settings.
 
 **Your own computer, your own account.** What the companies' rules say today:
 
@@ -101,7 +107,7 @@ So do not put AI Desk on a server for other people, or sell access to it, with e
 
 If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
 
-**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers, and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, and people answer in practice mode, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
+**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, and a meeting left its jobs and questions on the list), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, and people answer in practice mode, meet, finish a job from the list, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
 
 ## For developers
 

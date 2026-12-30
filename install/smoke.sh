@@ -41,6 +41,25 @@ wait_for '"kind":"notes"'
 wait_for '"meeting":null'
 grep -q 'Do we open on Monday' .office/log.jsonl
 
+# What the meeting decided is on the to-do list. One job is done and ticked off.
+state() { curl -fsS "$at/api/state"; }
+wait_for '"who":"you","text":"which AI'
+todo="$(state | tr '{' '\n' | sed -n 's/^"id":\([0-9]*\),"who":"\([a-z]*\)","text":"show how.*/\1 \2/p' | head -n 1)"
+job="${todo% *}"
+who="${todo#* }"
+post todo "{\"act\":\"start\",\"ids\":[$job]}"
+wait_for '"text":"show how[^}]*"state":"ready"'
+post todo "{\"act\":\"done\",\"ids\":[$job]}"
+grep -q '"text":"show how[^}]*"state":"done"' .office/chats/plan.json
+
+# A new chat puts the old one on the shelf, where it can be read and taken up again.
+post fresh "{\"who\":\"$who\"}"
+[ ! -e ".office/chats/$who.jsonl" ]
+then="$(state | tr '{' '\n' | sed -n "s/^\"who\":\"$who\",\"at\":\([0-9]*\),.*/\1/p" | head -n 1)"
+curl -fsS "$at/api/past/$who/$then" | grep -q 'From the meeting'
+post resume "{\"who\":\"$who\",\"at\":$then}"
+grep -q 'From the meeting' ".office/chats/$who.jsonl"
+
 # The handbook: what the company does, and an SOP that the office reads back from its file.
 post about '{"text":"We bake bread in Zürich."}'
 post sop '{"sop":{"id":"","name":"Give a \"refund\"","about":"Money back.","who":["dot","nobody"],"body":"1. Say sorry.\n2. Pay."}}'
@@ -63,9 +82,11 @@ post reset '{"parts":["chats","team","company","settings"],"word":"reset"}'
 [ -e team/pim.md ]
 [ "$(people)" -eq 7 ]
 [ "$(cat shared/mine.txt)" = "mine" ]
-curl -fsS "$at/api/state" | grep -q '"chats":{}'
+state | grep -q '"chats":{}'
+state | grep -q '"plan":\[\]'
 [ ! -e company/about.md ]
 post undo '{}'
+state | grep -q '"text":"show how'
 [ ! -e team/pim.md ]
 [ "$(people)" -eq "$hired" ]
 curl -fsS "$at/api/state" | grep -q '"boss":"Kim"'

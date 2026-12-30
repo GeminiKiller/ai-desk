@@ -2,12 +2,21 @@
 // functions plain names. The page lends buffers to the module and reads the results out of them.
 
 export const DESKS = 12;
+// The ways the desks can stand, in the order of `desk_place` in world/cast.blood.
+export const LAYOUTS = [
+  { id: 'groups', name: 'In groups', about: 'Three groups of four who look at each other.' },
+  { id: 'horseshoe', name: 'Horseshoe', about: 'Round an open floor, so everyone sees everyone.' },
+  { id: 'table', name: 'One long table', about: 'Everybody together, six on each side.' },
+  { id: 'scattered', name: 'Scattered', about: 'Everyone on their own, each turned their own way.' },
+  { id: 'rows', name: 'In rows', about: 'Pairs, all looking the same way.' },
+];
+export const layoutOf = (id) => Math.max(0, LAYOUTS.findIndex((l) => l.id === id));
 export const INSTANCE_FLOATS = 16;
 const PARTS = 49;
 const MAX_INSTANCES = 4096;
 
 export const HIT = { none: 255, freeDesk: 100, cat: 200, table: 201, board: 202, shelf: 203 };
-export const DOING = { idle: 0, thinking: 1, working: 2, talking: 3, ready: 4, stuck: 5 };
+export const DOING = { idle: 0, thinking: 1, working: 2, talking: 3, ready: 4, stuck: 5, asks: 6 };
 
 export async function loadWorld(url) {
   const reply = await fetch(url);
@@ -27,6 +36,7 @@ class World {
     this.pScene = this.#lend(56 * 4);
     this.pAnchors = this.#lend((DESKS + 1) * 16);
     this.pLook = this.#lend(8 * 4);
+    this.pPlan = this.#lend(DESKS * 12);
     this.total = 0;
   }
 
@@ -81,6 +91,9 @@ class World {
     this.#look(look);
     this.w.office_add(this.h, desk, this.pLook, 8, arriving ? 1 : 0);
   }
+  // Where the desks stand in a layout: x, z and the way they face, for each desk.
+  plan(layout) { this.w.office_plan(layout, this.pPlan, DESKS * 3); return this.#f32(this.pPlan, DESKS * 3).slice(); }
+  arrange(layout) { this.w.office_arrange(this.h, layout); }
   dismiss(desk) { this.w.office_dismiss(this.h, desk); }
   doing(desk, what) { this.w.office_doing(this.h, desk, what); }
   visit(from, to) { this.w.office_visit(this.h, from, to); }

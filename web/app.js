@@ -1,13 +1,14 @@
 // The page: keeps a copy of the office's state, draws it, and turns clicks into calls.
-import { loadWorld, DESKS, HIT, DOING } from './world.js';
+import { loadWorld, layoutOf, DESKS, HIT, DOING } from './world.js';
 import { Renderer } from './gl.js';
-import { el, icon, call, withoutHandoffs } from './kit.js';
+import { el, icon, call, questionIn, withoutHandoffs } from './kit.js';
 import { Chat } from './chat.js';
 import { hireDialog } from './hire.js';
 import { welcomeDialog, settingsDialog, brainName } from './connect.js';
 import { boardDialog } from './board.js';
 import { handbookDialog, sopDialog } from './handbook.js';
 import { talk, closeCard, voiceDialog } from './voice.js';
+import { planDialog, planCard } from './plan.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
@@ -25,6 +26,7 @@ export const app = {
   known: (id) => app.person(id) ?? app.state.bench.find((p) => p.id === id),
   status: (id) => (app.state.status[id] ??= { doing: 0, draft: '', step: '', room: false }),
   preview: null,
+  plan: (layout) => world?.plan(layout),
 };
 
 let world = null, renderer = null, chat = null;
@@ -85,11 +87,12 @@ function hear(e) {
     app.status(e.who).draft = '';
     chat.draft(e.who);
   } else if (e.kind === 'doing') {
-    const st = app.status(e.who);
+    const st = app.status(e.who), before = st.doing;
     st.doing = e.doing; st.step = e.step; st.room = !!e.room;
     if (e.doing <= DOING.thinking) st.draft = '';
     show(e.who);
     chat.busy(e.who);
+    if (e.doing >= DOING.ready && before < DOING.ready) knock(e.who);
   } else if (e.kind === 'line') {
     (s.chats[e.chat] ??= []).push(e.line);
     if (e.line.who !== 'you' && (e.line.who === e.chat || e.chat === 'all')) {
@@ -101,10 +104,19 @@ function hear(e) {
   } else if (e.kind === 'cleared') {
     delete s.chats[e.who];
     chat.cleared(e.who);
+  } else if (e.kind === 'plan') {
+    s.plan = e.plan;
+    card();
+    chat.planned();
+    document.dispatchEvent(new CustomEvent('plan'));
+  } else if (e.kind === 'past') {
+    s.past = e.past;
+    chat.strip();
   } else if (e.kind === 'visit') {
     const from = app.person(e.who), to = app.person(e.to);
     if (from && to) world?.visit(from.desk, to.desk);
   } else if (e.kind === 'meet') {
+    if (s.meeting && !e.meeting && s.chats.all?.at(-1)?.kind === 'notes') knock('all');
     s.meeting = e.meeting;
     callIn();
     chat.meeting();
@@ -118,6 +130,11 @@ function take(s) {
   app.state = s;
   s.team = s.team.filter((p) => p.desk < DESKS);
   s.team.sort((a, b) => a.name.localeCompare(b.name));
+  if (world) {
+    const layout = layoutOf(s.settings.desks);
+    world.arrange(layout);
+    lights(world.plan(layout));
+  }
   const here = new Set();
   for (const p of s.team) {
     here.add(p.desk);
@@ -154,6 +171,7 @@ function mark(l) {
 
 function roster() {
   const list = $('cards');
+  card();
   for (const [id, c] of cards) if (!app.person(id)) { c.root.remove(); cards.delete(id); tags.get(id)?.root.remove(); tags.delete(id); }
   for (const p of app.state.team) {
     let c = cards.get(p.id);
@@ -175,7 +193,29 @@ function roster() {
   }
 }
 
-const WORDS = ['', 'Thinking', 'Working', 'Replying', 'Has an answer', 'Needs a look'];
+// The first card is the to-do list, with how much of it waits for you.
+const todo = { count: el('span', { class: 'pic' }), text: el('i') };
+todo.root = el('li', { class: 'list' }, el('button', { type: 'button', on: { click: () => planDialog(app) } }, todo.count, el('span', { class: 'who' }, el('b', {}, 'To do'), todo.text)));
+function card() {
+  const { open, yours, text } = planCard(app.state);
+  todo.count.replaceChildren(open ? String(open) : icon('list'));
+  todo.text.textContent = text;
+  todo.root.dataset.yours = yours > 0;
+  if (!todo.root.isConnected) $('cards').prepend(todo.root);
+}
+
+// A message from the computer itself, for when you are looking at something else. Only if you
+// asked for it in Settings.
+function knock(id) {
+  if (localStorage.getItem('knock') !== 'yes' || !('Notification' in window) || Notification.permission !== 'granted' || document.hasFocus()) return;
+  const p = app.person(id), st = p && app.status(id), last = app.state.chats[id]?.at(-1)?.text ?? '';
+  if (id !== 'all' && !p) return;
+  const title = !p ? 'The meeting is over' : st.doing === DOING.asks ? `${p.name} needs your answer` : st.doing === DOING.stuck ? `${p.name} needs a look` : `${p.name} has an answer`;
+  const n = new Notification(title, { body: p ? headOf((st.doing === DOING.asks && questionIn(last, app.state.settings.boss)) || last) : 'The notes are ready to read.', tag: id, icon: 'icon.svg' });
+  n.onclick = () => { window.focus(); if (!$('dialog').open) chat.show(id); n.close(); };
+}
+
+const WORDS = ['', 'Thinking', 'Working', 'Replying', 'Has an answer', 'Needs a look', 'Needs you'];
 
 function show(id) {
   const c = cards.get(id), st = app.status(id);
@@ -187,14 +227,14 @@ function show(id) {
   c.button.setAttribute('aria-current', app.open === id);
   c.button.title = st.step || '';
   world?.doing(p.desk, st.doing);
-  const waiting = app.state.team.filter((q) => app.status(q.id).doing === DOING.ready).length;
+  const waiting = app.state.team.filter((q) => [DOING.ready, DOING.asks].includes(app.status(q.id).doing)).length;
   document.title = waiting ? `(${waiting}) AI Desk` : 'AI Desk';
 }
 
 function plate() {
   const s = app.state, b = $('brain');
   b.dataset.on = s.using !== 'practice';
-  b.textContent = !s.tools.looked && s.using === 'practice' ? 'Looking for your AI' : s.using === 'practice' ? 'Practice mode. Connect an AI' : `Using ${brainName(s.using)}`;
+  b.textContent = !s.tools.looked && s.using === 'practice' ? 'Looking for your AI' : s.using === 'practice' ? (s.preview ? 'Preview. Get the real office' : 'Practice mode. Connect an AI') : `Using ${brainName(s.using)}`;
 }
 
 function face(p, size = 112) {
@@ -225,11 +265,12 @@ function face(p, size = 112) {
 // Drawing
 
 const glows = { level: new Float32Array(DESKS), at: new Float32Array(DESKS * 3) };
-for (let i = 0; i < DESKS; i++) {
-  // The laptop screens, from desk_place in world/cast.blood.
-  const row = Math.floor(i / 6), pair = Math.floor((i % 6) / 2), side = i % 2 ? 1 : -1, lean = [0.1, 0, -0.1][pair];
-  const x = -6 + pair * 4.15 + row * 0.35 + side * 0.86 * Math.cos(lean), z = -2.55 + row * 4 - side * 0.86 * Math.sin(lean), yaw = lean - side * 0.05;
-  glows.at.set([x + Math.sin(yaw) * 0.02, 0.86, z + Math.cos(yaw) * 0.02], i * 3);
+// The laptop screens light the desk they stand on.
+function lights(plan) {
+  for (let i = 0; i < DESKS; i++) {
+    const [x, z, yaw] = plan.subarray(i * 3);
+    glows.at.set([x + Math.sin(yaw) * 0.02, 0.86, z + Math.cos(yaw) * 0.02], i * 3);
+  }
 }
 
 const hour = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
@@ -294,6 +335,7 @@ function label(now) {
       else if (st.doing === DOING.thinking) text = '…';
       else if (!crowd && p.id === newest) text = headOf(done.text);
       else if (st.doing === DOING.ready) text = '!';
+      else if (st.doing === DOING.asks) text = 'I need your answer';
       else if (st.doing === DOING.stuck) text = '?';
     }
     if (t.text !== text) { t.text = text; t.say.textContent = text; t.say.hidden = !text; }
@@ -303,7 +345,7 @@ function label(now) {
 const sign = el('div', { id: 'sign', hidden: true, on: { click: () => chat.show('all') } }, el('b'));
 $('tags').append(sign);
 
-const bare = (s) => chat.names(withoutHandoffs(s)).replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
+const bare = (s) => chat.names(withoutHandoffs(s, app.state.settings.boss)).replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
 const tail = (s) => { const t = bare(s.slice(-240)); return t.length > 64 ? `… ${t.slice(-64).replace(/^\S*\s/, '')}` : t || '…'; };
 const headOf = (s) => { const t = bare(s.slice(0, 400)); return t.length > 84 ? `${t.slice(0, 84).replace(/\s\S*$/, '')} …` : t; };
 
@@ -450,6 +492,7 @@ function go(what) {
   if (what === 'book') handbookDialog(app);
   if (what === 'sop') sopDialog(app);
   if (what === 'board') boardDialog(app);
+  if (what === 'plan') planDialog(app);
   if (what === 'settings') settings();
   if (what === 'voice') voiceDialog(app);
   if (what === 'folder') {

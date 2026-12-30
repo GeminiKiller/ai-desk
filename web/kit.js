@@ -43,7 +43,12 @@ export function handoff(line) {
   // "@marlo, what do you think? One thing: ..." only talks to someone.
   return names.length && names.every((n) => /^[^.,;!?]+$/.test(n) && n.split(' ').length < 4) ? { names, job: m[2] } : null;
 }
-export const withoutHandoffs = (text) => text.split('\n').filter((l) => !handoff(l)).join('\n');
+// Lines that start with `@you:` are questions for the person who runs the office.
+export const forYou = (names, boss) => names.some((n) => ['you', 'boss', 'the boss'].includes(n) || n === boss?.toLowerCase());
+export const questionIn = (text, boss) => text.split('\n').map(handoff).filter((h) => h && forYou(h.names, boss)).at(-1)?.job ?? '';
+export const handsOver = (text, boss) => text.split('\n').map(handoff).some((h) => h && !forYou(h.names, boss));
+// What is left to read when the lines for teammates are gone. A question for you stays.
+export const withoutHandoffs = (text, boss) => text.split('\n').flatMap((l) => { const h = handoff(l); return !h ? [l] : forYou(h.names, boss) ? [h.job] : []; }).join('\n');
 
 // The bits of Markdown that chat replies use, turned into page elements.
 export function prose(text) {

@@ -4,18 +4,19 @@
 // team follows a script.
 (() => {
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
-  const PARTS = { chats: ['chats'], team: ['team', 'bench', 'skills'], company: ['about', 'sops'], settings: ['settings'] };
+  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes'], team: ['team', 'bench', 'skills'], company: ['about', 'sops'], settings: ['settings'] };
   const WORDS = { chats: 'chats', team: 'team and skills', company: 'handbook', settings: 'settings and notice' };
-  const fresh = () => ({ chats: {}, about: '', sops: [], settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0 } });
+  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', about: '', sops: [], settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false } });
   const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
-  const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5;
+  const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5, ASKS = 6;
+  const system = /Win/.test(navigator.userAgent) ? 'windows' : /Mac/.test(navigator.userAgent) ? 'mac' : 'linux';
   const web = window.fetch.bind(window), feeds = new Set();
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let s = null, first = null, sample = null, search = false, looked = false, seq = 0, next = 0;
   const waiting = [], rounds = [], running = new Map();
 
   // What is kept in this browser between visits.
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, chats: s.chats, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
   const opened = (async () => {
@@ -26,6 +27,9 @@
     s = { ...fresh(), status: {}, meeting: null, log: [], spent: [], undo: null, ...box, ...kept() };
     s.settings = { ...fresh().settings, ...s.settings };
     next = s.next ?? 0;
+    // Whoever was busy when the page closed is not any more, and whoever asked you something still waits.
+    for (const t of s.plan) if (t.state === 'doing') t.state = 'todo';
+    for (const p of s.team) if (waits(p.id)) status(p.id).doing = ASKS;
   })();
 
   if (window.claude?.use) {
@@ -42,7 +46,7 @@
   const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '', room: false });
 
   const view = () => ({
-    ...s, meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, system: 'linux', folder: '', office: '', using: using(), signing_in: false,
+    ...s, shelf: undefined, notes: undefined, past: s.shelf.map(({ lines, ...p }) => ({ ...p, lines: lines.length })), meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, system, folder: '', office: '', using: using(), signing_in: false,
     tools: { claude: sample ? 'here' : '', claude_ready: !!sample, claude_note: 'Uses your own Claude account. It asks you once.', codex: '', chatgpt: '', chatgpt_ready: false, looked },
     brains: Object.fromEntries(s.team.map((p) => [p.id, brain(p)])),
   });
@@ -57,6 +61,100 @@
     tell({ kind: 'line', chat, line });
     keep();
   }
+
+  // The to-do list and the finished talks, as in office/plan.blood.
+
+  const NOTES = 4000;
+  const tellPlan = () => { tell({ kind: 'plan', plan: s.plan }); keep(); };
+  const mark = (id, state) => { const t = s.plan.find((x) => x.id === id); if (t && t.state !== state) { t.state = state; tellPlan(); } };
+  const askedAbout = (who) => s.plan.findLast((t) => t.who === who && t.state === 'asks')?.id ?? 0;
+  const waits = (who) => { const l = s.chats[who]?.at(-1); return !!askedAbout(who) || (l?.who === who && l.kind === 'say' && !!questionIn(l.text)); };
+  const handDown = (who) => { if (status(who).doing === ASKS) doing(who, IDLE); };
+  const putDown = (who) => { let some = false; for (const t of s.plan) if (t.state === 'doing' && (!who || t.who === who)) { t.state = 'todo'; some = true; } if (some) tellPlan(); };
+  const firstWords = (text) => { const t = text.replace(/\s+/g, ' ').trim(); return t.length > 90 ? `${t.slice(0, 90).replace(/\s\S*$/, '')} ...` : t; };
+
+  function addTodo(who, text, from = '', by = '') {
+    if (s.plan.length >= 200) s.plan.splice(Math.max(0, s.plan.findIndex((t) => t.state === 'done')), 1);
+    const t = { id: ++next, who, text, state: who === 'you' ? 'asks' : 'todo', from, by, at: Date.now() };
+    s.plan.push(t);
+    return t.id;
+  }
+
+  // Either all of them fit under the limit, or none is started.
+  function startTodos(ids) {
+    const ready = s.plan.filter((t) => ids.includes(t.id) && t.state === 'todo' && person(t.who));
+    if (!ready.length) return 'There is nobody at work for that job. Give it to someone else first.';
+    if (!fits(ready.reduce((n, t) => n + costs(t.who), 0))) return overLimit();
+    const name = s.settings.boss || 'the person who runs the office';
+    for (const t of ready) {
+      say(t.who, 'you', t.from ? `From the meeting about "${t.from}":\n\n${t.text}` : t.text, 'say');
+      queue(t.who, `${t.from ? `This is your job from the meeting about "${t.from}"` : `${name} put this job on the to-do list for you`}:\n\n${t.text}\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only ${name} can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end.`, 'ask', t.id);
+      mark(t.id, 'doing');
+    }
+    return '';
+  }
+
+  function changeTodos({ act, ids = [], who = '', text = '' }) {
+    if (act === 'start') return startTodos(ids);
+    if (act === 'add') {
+      if (!text.trim()) return 'Write down what has to be done.';
+      if (!person(who)) return 'Choose who does it.';
+      addTodo(who, text.trim());
+      tellPlan();
+      return '';
+    }
+    if (act === 'answer') {
+      const t = s.plan.find((x) => ids.includes(x.id) && x.who === 'you'), answer = text.trim();
+      if (!answer) return 'Write your answer first.';
+      if (!t) return 'That question is not on the list any more.';
+      const known = `${s.notes}\n\nAnswer from ${s.settings.boss || 'the person who runs the office'} to "${t.text}": ${answer}`.trim();
+      if (known.length > NOTES) return 'That is too long for the notes of the meeting. Put it on the notice board, which everyone reads too.';
+      s.notes = known;
+      say('all', 'you', `${t.text}\n\n${answer}`, 'answer');
+      t.state = 'done';
+      t.text += `\n\nYour answer: ${answer}`;
+      tellPlan();
+      return '';
+    }
+    if (act === 'leave') { say(who, 'you', 'No answer needed.', 'end'); mark(askedAbout(who), 'ready'); handDown(who); return ''; }
+    const mine = s.plan.filter((t) => ids.includes(t.id));
+    if (mine.some((t) => t.state === 'doing')) return 'Somebody is working on that. Stop them in their chat first.';
+    for (const t of mine) {
+      if (t.state === 'asks' && t.who !== 'you') { say(t.who, 'you', 'No answer needed.', 'end'); handDown(t.who); }
+      if (act === 'drop') s.plan = s.plan.filter((x) => x !== t);
+      if (act === 'done') t.state = 'done';
+      if (act === 'open') t.state = t.who === 'you' ? 'asks' : 'todo';
+      if (act === 'give') { t.who = who; t.state = 'todo'; }
+    }
+    tellPlan();
+    return '';
+  }
+
+  // Takes the jobs and the questions for you out of the notes of a meeting.
+  function todosFrom(notes, m, by) {
+    const ids = [];
+    let n = 0;
+    for (const { names, job } of calledLines(notes)) {
+      const to = forYou(names) ? ['you'] : s.team.filter((p) => names.includes(p.id) || names.includes(p.name.toLowerCase())).map((p) => p.id);
+      for (const who of to) if (n++ < 12) { const id = addTodo(who, job, firstWords(m.topic), by); if (who !== 'you') ids.push(id); }
+    }
+    if (n) tellPlan();
+    if (!s.settings.auto || !ids.length) return;
+    const wrong = startTodos(ids);
+    if (wrong) say('all', by, `The work was not started. ${wrong}`, 'end');
+  }
+
+  function shelve(who) {
+    const lines = s.chats[who];
+    delete s.chats[who];
+    if (!lines?.length) return;
+    const title = firstWords((lines.find((l) => l.who === 'you' && l.kind === 'say') ?? lines[0]).text);
+    s.shelf = [...s.shelf, { who, at: Date.now(), title, began: lines[0].at, lines }].slice(-40);
+    tell({ kind: 'cleared', who });
+    tellPast();
+    keep();
+  }
+  const tellPast = () => tell({ kind: 'past', past: view().past });
 
   function record(kind, who, text, why = '') { s.log = [...s.log, { at: Date.now(), kind, who, text, why }].slice(-200); }
 
@@ -130,7 +228,7 @@
     const mine = s.skills.filter((k) => p.skills.includes(k.id));
     return [
       `You are ${p.name}, ${p.role} in a small office. ${p.persona}`,
-      `# How this office works\n\nYou are talking with ${boss}, who sees you at your desk in a 3D office and reads your replies in a chat panel. Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. Stay in character without acting it out. No stage directions. If you are unsure, say so. Never say you did, read or tested something unless you did.`,
+      `# How this office works\n\nYou are talking with ${boss}, who sees you at your desk in a 3D office and reads your replies in a chat panel. Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. Stay in character without acting it out. No stage directions. If you are unsure, say so. Never say you did, read or tested something unless you did.\n\nWhen you cannot go on until ${boss} decides or tells you something, do what you can first. Then end your reply with one line that starts with @you: and your question. That raises your hand in the office, so do it only when you are really waiting for the answer. Never do it to be polite, or to offer more help.`,
       `You cannot open or make files. Ask for the text if you need to see something, and put what you make in your reply.${p.web && search ? ' You can search the web.' : ''}`,
       ...handbook(p, boss),
       s.settings.notice && `# On the notice board\n\n${boss} wrote this for the whole team. Keep to it.\n\n${s.settings.notice}`,
@@ -164,15 +262,24 @@
     return so;
   }
 
-  function handoffs(text, from) {
+  // The lines that start with an `@name` and a colon, outside of code.
+  function calledLines(text) {
     const out = [];
     let fenced = false;
     for (const line of text.split('\n')) {
       if (/^\s*```/.test(line)) fenced = !fenced;
       const m = !fenced && line.match(/^\s*(?:[-*]\s+)?\**@([^:]+?)\s*:\**\s*(.+)$/);
       const names = m ? m[1].replaceAll('*', '').split('@').map((t) => t.trim().toLowerCase().replace(/( and|[,&+/])$/, '').trim()) : [];
-      for (const p of s.team) if (p.id !== from && (names.includes(p.id) || names.includes(p.name.toLowerCase())) && out.length < LIMIT && !out.some((h) => h.to === p.id)) out.push({ to: p.id, ask: m[2].trim() });
+      if (names.length) out.push({ names, job: m[2].trim() });
     }
+    return out;
+  }
+  const forYou = (names) => names.some((n) => ['you', 'boss', 'the boss', s.settings.boss.toLowerCase()].includes(n));
+  const questionIn = (text) => calledLines(text).filter((l) => forYou(l.names)).at(-1)?.job ?? '';
+
+  function handoffs(text, from) {
+    const out = [];
+    for (const { names, job } of calledLines(text)) for (const p of s.team) if (p.id !== from && (names.includes(p.id) || names.includes(p.name.toLowerCase())) && out.length < LIMIT && !out.some((h) => h.to === p.id)) out.push({ to: p.id, ask: job });
     return out;
   }
 
@@ -186,25 +293,30 @@
     if (text) say(chat, job.who, kind === 'pass' ? 'Nothing to add.' : text, kind);
     if (trouble) say(chat, job.who, trouble, 'trouble');
     if (stopped && !text) say(chat, job.who, 'Stopped.', 'trouble');
+    let given = [];
     if (job.kind === 'ask' && !stopped && !trouble) {
-      const given = handoffs(text, job.who), cost = given.reduce((n, h) => n + costs(h.to), 0);
+      given = handoffs(text, job.who);
+      const cost = given.reduce((n, h) => n + costs(h.to), 0);
       if (!fits(cost && cost + costs(job.who))) {
         trouble = `I did not pass this on. ${overLimit()}`;
         say(chat, job.who, trouble, 'trouble');
       } else if (given.length) {
-        const round = { id: ++next, owner: job.who, left: given.length, answers: [] };
+        const round = { id: ++next, owner: job.who, left: given.length, answers: [], todo: job.round };
         rounds.push(round);
         for (const h of given) {
           say(h.to, job.who, `${p.name} asked: ${h.ask}`, 'ask');
           tell({ kind: 'visit', who: job.who, to: h.to });
-          queue(h.to, `${p.name} (${p.role}) asks you: ${h.ask}\n\nReply to ${p.name}. Keep it to what they asked for. You cannot pass this on to anyone else.`, 'handoff', round);
+          queue(h.to, `${p.name} (${p.role}) asks you: ${h.ask}\n\nReply to ${p.name}. Keep it to what they asked for. You cannot pass this on to anyone else. If something is missing that you cannot know, say so in your answer.`, 'handoff', round);
         }
       }
     }
     if (job.kind === 'handoff') answered(job, p.name, text || trouble || 'No answer: they were stopped.');
     if (inRoom(job.kind)) turnOver(job, text, !!trouble);
     const more = waiting.some((j) => j.who === job.who);
-    doing(job.who, more ? THINKING : trouble ? STUCK : stopped || inRoom(job.kind) || job.kind === 'handoff' ? IDLE : READY);
+    const own = job.kind === 'ask' || job.kind === 'wrap', asks = own && !stopped && !trouble && !!questionIn(text);
+    // While teammates work on it, the job is not finished.
+    if (own && job.round && (!given.length || trouble)) mark(job.round, stopped || trouble ? 'todo' : asks ? 'asks' : 'ready');
+    doing(job.who, more ? THINKING : trouble ? STUCK : asks && !given.length ? ASKS : stopped ? IDLE : askedAbout(job.who) || (!own && waits(job.who)) ? ASKS : own ? READY : IDLE);
   }
 
   // The meeting room, as in office/meeting.blood.
@@ -212,7 +324,7 @@
   const boss = () => s.settings.boss || 'the boss';
   const isPass = (text) => /^pass$/i.test(text.replace(/[*.]/g, '').trim());
   const roomJobs = () => [...[...running.values()].map((x) => x.job), ...waiting].filter((j) => inRoom(j.kind) && !j.over);
-  const lastNotes = () => { const text = (s.chats.all ?? []).filter((l) => l.kind === 'notes' && !l.text.includes(SCRIPTED)).at(-1)?.text ?? ''; return text.length > 4000 ? '' : text; };
+  const lastNotes = () => (s.notes.length > NOTES ? '' : s.notes);
 
   function meetingView() {
     const m = s.meeting;
@@ -237,6 +349,8 @@
     const who = [...guests.map((p) => p.id).filter((id) => id !== lead), lead];
     const m = { who, topic, quick: often === 1, rounds: often, round: 1, left: [...who], lead, from: 0, last: '', said: '', passes: 0, misses: 0, writing: false };
     if (!fits(meetingCost(m))) return overLimit();
+    // The last meeting goes on the shelf, so each one has a page of its own.
+    shelve('all');
     say('all', 'you', topic, 'say');
     m.from = next;
     const short = topic.replace(/\s+/g, ' ');
@@ -282,7 +396,7 @@
     if (!m) return '';
     const said = saidSince(m.from), all = said.join('\n\n');
     if (job.kind === 'notes') {
-      return `The discussion is over, and you write the notes for ${boss()}. It was about:\n\n${m.topic}\n\n# What was said\n\n${all}\n\n# The notes\n\nWrite these four parts, each under its heading in bold, and leave out a part that would be empty:\n\n**What we decided**\nOne to three sentences. If the group did not agree, say so, and say what the choice is.\n\n**Why**\nThe reasons that counted, in a few short lines.\n\n**Who does what**\nOne line for each job, starting with the @id of a person who was there and a colon, like this:\n@name: what to do, with everything they need to know\n\n**Still open**\nWhat only ${boss()} can answer, and anything that nobody has checked.\n\n200 words at most. Put in only what was said. Do not make the group sound more certain or more agreed than it was. No greeting, and no words before or after the notes.`;
+      return `The discussion is over, and you write the notes for ${boss()}. It was about:\n\n${m.topic}\n\n# What was said\n\n${all}\n\n# The notes\n\nWrite these four parts, each under its heading in bold, and leave out a part that would be empty:\n\n**What we decided**\nOne to three sentences. If the group did not agree, say so, and say what the choice is.\n\n**Why**\nThe reasons that counted, in a few short lines.\n\n**Who does what**\nOne line for each job, starting with the @id of a person who was there and a colon, like this:\n@name: what to do, with everything they need to know\n\n**Still open**\nOne line for each thing that only ${boss()} can answer, starting with @you: and the question. After those, anything that nobody has checked.\n\n200 words at most. Put in only what was said. Do not make the group sound more certain or more agreed than it was. No greeting, and no words before or after the notes.`;
     }
     const others = m.who.filter((id) => id !== job.who).map(person).filter(Boolean).map((p) => `${p.name} (${p.role}, @${p.id})`).join(', ');
     const lines = [`You are in the meeting room with ${others}. This meeting was called by ${boss()}, who listens in. It is about:\n\n${m.topic}`];
@@ -300,7 +414,7 @@
   function meetingScript(job, p) {
     const m = s.meeting, role = p.role.toLowerCase();
     if (!m) return '';
-    if (job.kind === 'notes') return `**What we decided**\nNothing real. ${SCRIPTED}, so we followed a script.\n\n**Who does what**\n@${m.who.find((id) => id !== p.id) ?? p.id}: show how a job from a meeting gets started\n\n**Still open**\nWhich AI we think with. The version you download lets you choose Claude or ChatGPT, and then we talk about your question.`;
+    if (job.kind === 'notes') return `**What we decided**\nNothing real. ${SCRIPTED}, so we followed a script.\n\n**Who does what**\n@${m.who.find((id) => id !== p.id) ?? p.id}: show how a job from a meeting gets started\n\n**Still open**\n@you: which AI do we think with? The version you download lets you choose Claude or ChatGPT, and then we talk about your question.`;
     const before = person(m.last)?.name;
     if (!before) return `I'll start. I'm the ${role} here, so I look at it from that side.\n\nThis is practice mode: we follow a script, and nobody is thinking.`;
     if (m.round > 1 && !m.left.length) return "I have heard enough. Let's write it down.";
@@ -313,7 +427,13 @@
     const m = s.meeting;
     if (!m) return;
     if (job.kind === 'standup') { quickOver(); return; }
-    if (job.kind === 'notes') { endMeeting(); return; }
+    if (job.kind === 'notes') {
+      endMeeting();
+      if (failed || !text) return;
+      if (!text.includes(SCRIPTED)) s.notes = text;
+      todosFrom(text, m, job.who);
+      return;
+    }
     m.last = job.who;
     m.said = text;
     m.passes = isPass(text) ? m.passes + 1 : 0;
@@ -363,7 +483,8 @@
     r.answers.push(`${name} says:\n${answer}`);
     if (--r.left > 0) return;
     rounds.splice(rounds.indexOf(r), 1);
-    if (person(r.owner)) queue(r.owner, `Your teammates have answered.\n\n${r.answers.join('\n\n')}\n\nNow finish your reply to the person who asked. Give them the result, say who did what, and point out anything your teammates disagreed on or could not check. Do not hand out more work.`, 'wrap');
+    if (!person(r.owner)) mark(r.todo, 'todo');
+    else queue(r.owner, `Your teammates have answered.\n\n${r.answers.join('\n\n')}\n\nNow finish your reply to the person who asked. Give them the result, say who did what, and point out anything your teammates disagreed on or could not check. Do not hand out more work.`, 'wrap', r.todo);
   }
 
   // Stops everything. Answers still on their way are thrown away.
@@ -375,6 +496,7 @@
     s.meeting = null;
     tellMeeting();
     for (const id of Object.keys(s.status)) { s.status[id].draft = ''; doing(id, IDLE); }
+    putDown('');
   }
 
   // Swaps parts of the office for `other` and returns what was there.
@@ -399,7 +521,10 @@
         if (!person(to)) return 'Nobody here by that name.';
         if (!fits(costs(to))) return overLimit();
         say(to, 'you', words, 'say');
-        queue(to, spoken ? `${words}\n\n(I said this aloud, and your answer is read out to me. So talk: a few short sentences, without lists, headings or links. If I ask for something to keep, such as a letter, write that out in full as usual. A computer wrote down my words and may have misheard some. If something makes no sense, say what you took it to mean.)` : words, 'ask');
+        // An answer to their question goes on with the job it was about.
+        const todo = askedAbout(to);
+        mark(todo, 'doing');
+        queue(to, spoken ? `${words}\n\n(I said this aloud, and your answer is read out to me. So talk: a few short sentences, without lists, headings or links. If I ask for something to keep, such as a letter, write that out in full as usual. A computer wrote down my words and may have misheard some. If something makes no sense, say what you took it to mean.)` : words, 'ask', todo);
         return '';
       }
       const m = s.meeting;
@@ -418,12 +543,23 @@
     },
     stop({ who }) {
       if (who === 'all') { if (s.meeting) { endMeeting(); say('all', 'you', 'You ended the meeting.', 'end'); } return ''; }
-      for (let i = waiting.length - 1; i >= 0; i--) if (waiting[i].who === who && waiting[i].kind === 'ask') waiting.splice(i, 1);
+      for (let i = waiting.length - 1; i >= 0; i--) if (waiting[i].who === who && waiting[i].kind === 'ask') mark(waiting.splice(i, 1)[0].round, 'todo');
       running.get(who)?.abort();
       return '';
     },
-    fresh({ who }) { if (who === 'all' && s.meeting) endMeeting(); delete s.chats[who]; tell({ kind: 'cleared', who }); keep(); return ''; },
-    seen({ who }) { if (status(who).doing >= READY) doing(who, IDLE); return ''; },
+    fresh({ who }) { if (who === 'all') { if (s.meeting) endMeeting(); s.notes = ''; } else { handDown(who); mark(askedAbout(who), 'todo'); } shelve(who); keep(); return ''; },
+    resume({ who, at }) {
+      const old = s.shelf.find((p) => p.who === who && p.at === at);
+      if (!old || who === 'all') return 'This chat is not there any more.';
+      if (running.has(who) || waiting.some((j) => j.who === who)) return `${person(who).name} is busy. Wait for the answer first.`;
+      shelve(who);
+      s.shelf = s.shelf.filter((p) => p !== old);
+      s.chats[who] = old.lines;
+      status(who).doing = waits(who) ? ASKS : IDLE;
+      return changed();
+    },
+    todo: changeTodos,
+    seen({ who }) { if ([READY, STUCK].includes(status(who).doing)) doing(who, IDLE); return ''; },
     hire({ person: p, replacing }) {
       const id = replacing ? p.id : slug(p.name) || `mate-${Date.now() % 1e6}`;
       if (!p.name.trim()) return 'Give them a name.';
@@ -453,6 +589,7 @@
       theirs.forEach(missed);
       for (let i = rounds.length - 1; i >= 0; i--) if (rounds[i].owner === who) rounds.splice(i, 1);
       status(who).doing = IDLE;
+      putDown(who);
       return changed();
     },
     reset({ parts, word }) {
@@ -521,6 +658,8 @@
     await opened;
     const name = url.slice(5);
     if (name === 'state') return new Response(JSON.stringify(view()), { headers: { 'Content-Type': 'application/json' } });
+    const [, who, at] = name.match(/^past\/([\w-]+)\/(\d+)$/) ?? [];
+    if (who) return new Response(JSON.stringify(s.shelf.find((p) => p.who === who && p.at === Number(at))?.lines ?? []), { headers: { 'Content-Type': 'application/json' } });
     const wrong = calls[name] ? calls[name](JSON.parse(options?.body || '{}')) : 'That is only in the version you download.';
     return new Response(wrong || null, { status: wrong ? 400 : 204 });
   };
