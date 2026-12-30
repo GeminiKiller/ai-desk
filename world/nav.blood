@@ -1,0 +1,179 @@
+/// Walking routes. The floor is a grid of quarter-metre cells, furniture blocks some of them, and
+/// A* finds a way round. The route is then pulled tight so nobody walks in zigzags.
+namespace world
+
+priv const CELL: f32 = 0.25
+priv const COLS: u32 = 80
+priv const ROWS: u32 = 52
+priv const CELLS: u64 = 4160
+priv const NOWHERE: u32 = 0xffff_ffff
+
+pub struct Floor { priv blocked: Vec<bool> }
+
+/// A point on the floor plan.
+@derive(Copy, Eq)
+pub struct Spot { pub x: f32, pub z: f32 }
+
+pub fn Spot.new(x: f32, z: f32) -> Spot { Spot { x, z } }
+
+pub fn Spot.distance(a: Spot, b: Spot) -> f32 { std.f32.hypot(a.x - b.x, a.z - b.z) }
+
+pub fn Floor.new() -> Floor {
+    let f = Floor { blocked: Vec.filled(CELLS, false) }
+    for i in 0..DESKS {
+        let d = desk_place(i)
+        f.block_box(d.x, d.z, 0.80, 0.46)
+    }
+    f.block_box(MEET_X, MEET_Z, 1.10, 1.10)
+    f.block_box(7.4, -6.0, 2.6, 0.62)
+    f.block_box(-9.6, -5.0, 0.55, 0.95)
+    f.block_box(-9.25, -3.55, 0.35, 0.35)
+    f.block_box(4.55, -5.9, 0.35, 0.35)
+    f.block_box(9.25, 5.55, 0.45, 0.45)
+    f.block_box(-9.3, 1.15, 0.28, 0.28)
+    f.block_box(9.35, -4.9, 0.30, 0.30)
+    f.block_box(-9.2, 6.0, 0.35, 0.35)
+    f.block_box(-7.55, 4.3, 0.45, 0.45)
+    f.block_box(-5.95, 4.13, 0.45, 0.45)
+    f.block_box(-6.7, 4.03, 0.30, 0.30)
+    f
+}
+
+priv fn Floor.block_box(mut f: Floor, x: f32, z: f32, half_w: f32, half_d: f32) {
+    for i in 0..CELLS {
+        let c = center(i.to_u32())
+        if std.f32.abs(c.x - x) < half_w && std.f32.abs(c.z - z) < half_d { f.blocked[i] = true }
+    }
+}
+
+priv fn center(cell: u32) -> Spot {
+    Spot {
+        x: ((cell % COLS).to_f32() + 0.5) * CELL - ROOM_X,
+        z: ((cell / COLS).to_f32() + 0.5) * CELL - ROOM_Z,
+    }
+}
+
+priv fn cell_of(p: Spot) -> u32 {
+    let c = std.f32.clamp((p.x + ROOM_X) / CELL, 0.0, (COLS - 1).to_f32()).to_u32()
+    let r = std.f32.clamp((p.z + ROOM_Z) / CELL, 0.0, (ROWS - 1).to_f32()).to_u32()
+    r * COLS + c
+}
+
+/// The open cell nearest to `p`, for a goal that lies inside furniture.
+priv fn Floor.nearest_open(f: Floor, p: Spot) -> u32 {
+    let here = cell_of(p)
+    if !f.blocked[here.to_u64()] { return here }
+    let best = here
+    let least = std.f32.MAX
+    for i in 0..CELLS {
+        if f.blocked[i] { continue }
+        let d = center(i.to_u32()).distance(p)
+        if d < least { least = d; best = i.to_u32() }
+    }
+    best
+}
+
+/// Whether someone can walk straight from `a` to `b`.
+priv fn Floor.clear_line(f: Floor, a: Spot, b: Spot) -> bool {
+    let n = (a.distance(b) / 0.1).to_u32() + 1
+    for i in 0..=n {
+        let t = i.to_f32() / n.to_f32()
+        let p = Spot { x: std.f32.lerp(a.x, b.x, t), z: std.f32.lerp(a.z, b.z, t) }
+        if f.blocked[cell_of(p).to_u64()] { return false }
+    }
+    true
+}
+
+/// The corners of a route from `from` to `to`, ending exactly at `to`. The start is left out.
+pub fn Floor.route(f: Floor, from: Spot, to: Spot) -> Vec<Spot> {
+    let start = f.nearest_open(from)
+    let goal = f.nearest_open(to)
+    let cost: Vec<f32> = Vec.filled(CELLS, std.f32.MAX)
+    let came: Vec<u32> = Vec.filled(CELLS, NOWHERE)
+    let done: Vec<bool> = Vec.filled(CELLS, false)
+    let open: Vec<u32> = [start]
+    cost[start.to_u64()] = 0.0
+    let aim = center(goal)
+    while open.len() > 0 {
+        // The frontier stays short on a floor this size, so a scan beats a heap here.
+        let pick: u64 = 0
+        let least = std.f32.MAX
+        for i in 0..open.len() {
+            let c = open[i]
+            let guess = cost[c.to_u64()] + center(c).distance(aim)
+            if guess < least { least = guess; pick = i }
+        }
+        let cell = open[pick]
+        let tail = open.len() - 1
+        open[pick] = open[tail]
+        open.truncate(tail)
+        if cell == goal { break }
+        if done[cell.to_u64()] { continue }
+        done[cell.to_u64()] = true
+        let cx = (cell % COLS).to_i32()
+        let cz = (cell / COLS).to_i32()
+        for dz in 0..3i32 {
+            for dx in 0..3i32 {
+                let nx = cx + dx - 1
+                let nz = cz + dz - 1
+                if (dx == 1 && dz == 1) || nx < 0 || nz < 0 || nx >= COLS.to_i32() || nz >= ROWS.to_i32() { continue }
+                let next = nz.to_u32() * COLS + nx.to_u32()
+                if f.blocked[next.to_u64()] || done[next.to_u64()] { continue }
+                let diagonal = dx != 1 && dz != 1
+                if diagonal && (f.blocked[(cz.to_u32() * COLS + nx.to_u32()).to_u64()] || f.blocked[(nz.to_u32() * COLS + cx.to_u32()).to_u64()]) { continue }
+                let step: f32 = if diagonal { 0.3536 } else { 0.25 }
+                let g = cost[cell.to_u64()] + step
+                if g < cost[next.to_u64()] {
+                    cost[next.to_u64()] = g
+                    came[next.to_u64()] = cell
+                    open.push(next)
+                }
+            }
+        }
+    }
+    let back: Vec<Spot> = [to]
+    if came[goal.to_u64()] == NOWHERE { return back }
+    let at = goal
+    while at != start && at != NOWHERE {
+        back.push(center(at))
+        at = came[at.to_u64()]
+    }
+    // Walk the route from the start and keep only the corners that are needed.
+    let path: Vec<Spot> = []
+    let here = from
+    let i = back.len()
+    while i > 0 {
+        let far = i - 1
+        for j in 0..i - 1 {
+            if f.clear_line(here, back[j]) { far = j; break }
+        }
+        here = back[far]
+        path.push(here)
+        i = far
+    }
+    path
+}
+
+test "a route goes round the meeting table and arrives" {
+    let f = Floor.new()
+    let from = Spot.new(MEET_X - 2.0, MEET_Z)
+    let to = Spot.new(MEET_X + 2.0, MEET_Z)
+    let path = f.route(from, to)
+    assert path.len() >= 2
+    assert path[path.len() - 1] == to
+    let here = from
+    for p in path {
+        assert f.clear_line(here, p)
+        here = p
+    }
+}
+
+test "every desk can be reached from the door" {
+    let f = Floor.new()
+    for i in 0..DESKS {
+        let seat = seat_spot(i)
+        let path = f.route(Spot.new(-9.4, DOOR_Z), seat)
+        assert path.len() >= 2
+        assert path[path.len() - 1] == seat
+    }
+}

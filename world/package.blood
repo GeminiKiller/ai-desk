@@ -1,0 +1,8 @@
+/// `world`: the 3D office. Compiles to one WebAssembly module with no host imports.
+Package {
+    name: "world"
+    src: "."
+    caps: []
+    deps: [Dep { name: "math", source: .Blood, caps: [] }]
+    ffi: Ffi { symbols: ["office_*"] }
+}

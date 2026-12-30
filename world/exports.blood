@@ -1,0 +1,188 @@
+/// The functions the page calls. State lives behind one handle, and the page lends its own
+/// buffers to be filled, so nothing is shared by pointer.
+namespace world
+
+pub struct Office { stage: Stage, view: View, sheet: Sheet, kit: Kit, hour: f32 }
+
+@export("office_new")
+pub fn office_new() -> u64 {
+    let office = Office { stage: Stage.new(), view: View.new(), sheet: Sheet.new(), kit: build_parts(), hour: 10.0 }
+    match (std.hot.try_box_new<Office>(move office)) { .Ok(h) => h, .Err(_) => 0 }
+}
+
+/// How many vertex words and indices the geometry needs, packed as `words << 32 | indices`.
+@export("office_mesh_size")
+pub fn office_mesh_size(h: u64) -> u64 {
+    std.hot.try_with_box<Office, u64>(h) { o => (o.kit.mesh.verts.len() << 32) | o.kit.mesh.index.len() } ?? 0
+}
+
+/// Copies the geometry out, with `(first index, count)` for every part.
+@export("office_mesh")
+pub fn office_mesh(h: u64, mut verts: [u32], mut index: [u32], mut spans: [u32]) -> u32 {
+    std.hot.try_with_box<Office, u32>(h) { o =>
+        let m = o.kit.mesh
+        if verts.len() < m.verts.len() || index.len() < m.index.len() || spans.len() < PART_COUNT * 2 { return 0 }
+        for i in 0..m.verts.len() { verts[i] = m.verts[i] }
+        for i in 0..m.index.len() { index[i] = m.index[i] }
+        for i in 0..PART_COUNT { spans[i * 2] = o.kit.spans[i].first; spans[i * 2 + 1] = o.kit.spans[i].count }
+        PART_COUNT.to_u32()
+    } ?? 0
+}
+
+/// `look` is hair, hair colour, skin, top, bottom, wears mask, wears colour, keepsake.
+@export("office_add")
+pub fn office_add(h: u64, desk: u32, look: [u32], arriving: bool) {
+    if look.len() < 8 { return }
+    let l = Look { hair: look[0], hair_rgb: look[1], skin: look[2], top: look[3], bottom: look[4], wears: look[5], wear_rgb: look[6], keepsake: look[7] }
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.add(desk, l.clone(), arriving) }
+}
+
+@export("office_dismiss")
+pub fn office_dismiss(h: u64, desk: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.dismiss(desk) }
+}
+
+@export("office_doing")
+pub fn office_doing(h: u64, desk: u32, doing: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.set_doing(desk, doing) }
+}
+
+@export("office_visit")
+pub fn office_visit(h: u64, from: u32, to: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.visit(from, to) }
+}
+
+@export("office_meet")
+pub fn office_meet(h: u64, on: bool) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.meet(on) }
+}
+
+/// Pulls the camera up to a desk, or back out when `desk` is not one.
+@export("office_focus")
+pub fn office_focus(h: u64, desk: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        o.stage.picked = std.num.min(desk, DESKS)
+        if desk < DESKS && o.stage.people[desk.to_u64()].here {
+            o.view.sit_with(o.stage.people[desk.to_u64()])
+        } else {
+            o.view.home()
+        }
+    }
+}
+
+/// Startles the cat.
+@export("office_pet")
+pub fn office_pet(h: u64) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.cat.hop = 1.0; o.stage.cat.timer = 0.4 }
+}
+
+@export("office_orbit")
+pub fn office_orbit(h: u64, dx: f32, dy: f32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.view.orbit(dx, dy) }
+}
+
+@export("office_zoom")
+pub fn office_zoom(h: u64, by: f32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.view.zoom(by) }
+}
+
+@export("office_pan")
+pub fn office_pan(h: u64, dx: f32, dy: f32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.view.pan(dx, dy) }
+}
+
+@export("office_inset")
+pub fn office_inset(h: u64, x: f32, y: f32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.view.inset(x, y) }
+}
+
+@export("office_pick")
+pub fn office_pick(h: u64, x: f32, y: f32) -> u32 {
+    std.hot.try_with_box<Office, u32>(h) { o => o.view.pick(o.stage, x, y) } ?? HIT_NONE
+}
+
+/// Advances the office by `dt` seconds and fills the instance list. Returns how many there are.
+@export("office_frame")
+pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut counts: [u32]) -> u32 {
+    let batch = std.hot.try_with_box_mut<Office, Batch>(h) { mut o =>
+        let step = std.f32.clamp(dt, 0.0, 0.1)
+        o.hour = hour
+        if std.f32.abs(o.view.aspect - aspect) > 0.05 && o.stage.picked == DESKS {
+            o.view.aspect = aspect
+            o.view.home()
+        }
+        o.view.aspect = std.f32.max(aspect, 0.2)
+        let eye = Spot.new(o.view.eye.x, o.view.eye.z)
+        o.stage.step(step, eye)
+        let follow: Option<math.Vec3> = .None
+        if o.stage.picked < DESKS {
+            let p = o.stage.people[o.stage.picked.to_u64()]
+            if p.here { follow = .Some(p.head_at()) }
+        }
+        o.view.step(step, follow)
+        o.sheet.fill(o.stage, hour)
+        o.sheet.batch()
+    } ?? return 0
+    if out.len() < batch.data.len() || counts.len() < batch.counts.len() { return 0 }
+    for i in 0..batch.data.len() { out[i] = batch.data[i] }
+    for i in 0..batch.counts.len() { counts[i] = batch.counts[i] }
+    (batch.data.len() / INSTANCE_FLOATS).to_u32()
+}
+
+priv fn put(mut out: Vec<f32>, v: math.Vec3) { out.push(v.x); out.push(v.y); out.push(v.z) }
+
+priv fn put_mat(mut out: Vec<f32>, m: math.Mat4) {
+    let cols: [math.Vec4; 4] = [m.x_axis, m.y_axis, m.z_axis, m.w_axis]
+    for c in cols { out.push(c.x); out.push(c.y); out.push(c.z); out.push(c.w) }
+}
+
+priv fn copy_out(from: Vec<f32>, mut out: [f32]) -> bool {
+    if out.len() < from.len() { return false }
+    for i in 0..from.len() { out[i] = from[i] }
+    true
+}
+
+/// The frame's matrices and colours: camera 0, light 16, eye 32, sun direction 35, sun 38, sky 41,
+/// ground 44, far 47, near 50, lamps 53, time 54, camera distance 55.
+@export("office_scene")
+pub fn office_scene(h: u64, mut out: [f32]) -> bool {
+    let all = std.hot.try_with_box<Office, Vec<f32>>(h) { o =>
+        let l = light_at(o.hour)
+        let v: Vec<f32> = []
+        put_mat(mut v, o.view.clip)
+        put_mat(mut v, l.clip)
+        put(mut v, o.view.eye)
+        put(mut v, l.dir)
+        put(mut v, l.sun)
+        put(mut v, l.sky)
+        put(mut v, l.ground)
+        put(mut v, l.far)
+        put(mut v, l.near)
+        v.push(l.lamps)
+        v.push(o.stage.time)
+        v.push(o.view.dist)
+        v
+    } ?? return false
+    copy_out(all, mut out)
+}
+
+/// Where labels go, four floats each: clip-space `x, y`, distance, and 1 if someone is there.
+/// Twelve desks, then the meeting table.
+@export("office_anchors")
+pub fn office_anchors(h: u64, mut out: [f32]) -> bool {
+    let all = std.hot.try_with_box<Office, Vec<f32>>(h) { o =>
+        let v: Vec<f32> = []
+        for i in 0..DESK_COUNT {
+            let p = o.stage.people[i]
+            let d = desk_place(i.to_u32())
+            let head = p.head_at()
+            let at = if p.here { v3(head.x, head.y + 0.34, head.z) } else { v3(d.x, DESK_H + 0.12, d.z) }
+            put(mut v, o.view.project(at))
+            v.push(if p.here { 1.0 } else { 0.0 })
+        }
+        put(mut v, o.view.project(v3(MEET_X, 0.95, MEET_Z)))
+        v.push(1.0)
+        v
+    } ?? return false
+    copy_out(all, mut out)
+}

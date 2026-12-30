@@ -1,0 +1,600 @@
+/// The cast: who sits where, what each person is doing, and the poses that show it.
+///
+/// A pose is a set of targets in the person's own space (hips, spine, head, two hands, two feet).
+/// Each frame the current pose eases towards the target for the current activity, and the elbows
+/// and knees are solved from it. So any activity can follow any other without a jump.
+namespace world
+
+pub const DESKS: u32 = 12
+pub const DESK_COUNT: u64 = 12
+
+// What the server says a person is doing. `web/app.js` sends the same numbers.
+pub const DOING_IDLE: u32 = 0
+pub const DOING_THINK: u32 = 1
+pub const DOING_WORK: u32 = 2
+pub const DOING_TALK: u32 = 3
+pub const DOING_READY: u32 = 4
+pub const DOING_STUCK: u32 = 5
+
+@derive(Copy)
+pub struct Place { pub x: f32, pub z: f32, pub yaw: f32 }
+
+/// Desk `i`: three pairs across and two rows deep, each pair turned a little.
+pub fn desk_place(i: u32) -> Place {
+    let row = i / 6
+    let pair = (i % 6) / 2
+    let side: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+    let lean: f32 = if pair == 1 { 0.0 } else if pair == 0 { 0.10 } else { -0.10 }
+    let cx = -6.0 + pair.to_f32() * 4.15 + row.to_f32() * 0.35
+    let cz = -2.55 + row.to_f32() * 4.0
+    let reach: f32 = 0.86
+    Place {
+        x: cx + side * reach * std.f32.cos(lean),
+        z: cz - side * reach * std.f32.sin(lean),
+        yaw: lean - side * 0.05,
+    }
+}
+
+/// Where desk `i`'s chair stands.
+pub fn seat_spot(i: u32) -> Spot {
+    let d = desk_place(i)
+    Spot { x: d.x - std.f32.sin(d.yaw) * 0.66, z: d.z - std.f32.cos(d.yaw) * 0.66 }
+}
+
+pub struct Look {
+    pub hair: u32,
+    pub hair_rgb: u32,
+    pub skin: u32,
+    pub top: u32,
+    pub bottom: u32,
+    pub wears: u32,
+    pub wear_rgb: u32,
+    pub keepsake: u32,
+}
+
+/// Where a person is going or staying. Arriving turns the `To` states into the matching stay.
+@derive(Copy, Eq)
+pub enum Stance {
+    Seated,
+    Walking,
+    Standing,
+}
+
+@derive(Copy, Eq)
+pub enum Errand {
+    Desk,
+    Kopi,
+    Window,
+    Plant,
+    Visit { who: u32 },
+    Meeting { seat: u32 },
+    Leave,
+}
+
+@derive(Copy)
+pub struct Pose {
+    pub hip: math.Vec3 = math.Vec3 { x: 0.0, y: 0.465, z: 0.0 },
+    /// Spine pitch, twist and roll.
+    pub spine: math.Vec3 = math.Vec3 {},
+    /// Head pitch, turn and tilt.
+    pub head: math.Vec3 = math.Vec3 {},
+    pub hand_l: math.Vec3 = math.Vec3 { x: 0.21, y: 0.52, z: 0.04 },
+    pub hand_r: math.Vec3 = math.Vec3 { x: -0.21, y: 0.52, z: 0.04 },
+    pub foot_l: math.Vec3 = math.Vec3 { x: 0.085, y: 0.05, z: 0.0 },
+    pub foot_r: math.Vec3 = math.Vec3 { x: -0.085, y: 0.05, z: 0.0 },
+    /// Brow height, brow slant and how open the mouth is.
+    pub face: math.Vec3 = math.Vec3 {},
+}
+
+pub struct Person {
+    /// Whether anyone works at this desk. The rest means nothing until someone does.
+    pub here: bool,
+    pub look: Look,
+    pub desk: u32,
+    pub at: Spot,
+    pub yaw: f32,
+    pub pose: Pose,
+    pub doing: u32,
+    pub stance: Stance,
+    pub errand: Errand,
+    pub path: Vec<Spot>,
+    /// Seconds left before an errand ends, or before the next idle one starts.
+    pub timer: f32,
+    /// Distance walked, which drives the legs.
+    pub stride: f32,
+    /// 0 when standing beside the chair and 1 when seated.
+    pub sit: f32,
+    pub clock: f32,
+    pub blink: f32,
+    pub seed: u32,
+    pub gone: bool,
+    pub cup: bool,
+}
+
+pub struct Cat { pub at: Spot, pub yaw: f32, pub path: Vec<Spot>, pub timer: f32, pub stride: f32, pub nap: f32, pub hop: f32 }
+
+pub struct Stage {
+    /// One entry per desk.
+    pub people: Vec<Person>,
+    pub floor: Floor,
+    pub cat: Cat,
+    pub meeting: bool,
+    /// The desk whose person the camera is with, or `DESKS` for nobody.
+    pub picked: u32,
+    pub time: f32,
+    pub dice: u32,
+}
+
+pub fn Stage.new() -> Stage {
+    let people: Vec<Person> = []
+    for i in 0..DESKS { people.push(Person.new(i, Look.plain())) }
+    Stage {
+        people,
+        floor: Floor.new(),
+        cat: Cat { at: Spot.new(-4.6, 5.2), yaw: 0.6, path: [], timer: 14.0, stride: 0.0, nap: 1.0, hop: 0.0 },
+        meeting: false,
+        picked: DESKS,
+        time: 0.0,
+        dice: 0x9e3779b9,
+    }
+}
+
+/// A random number in `0..1` (xorshift).
+priv fn roll(mut dice: u32) -> f32 {
+    let x = dice
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    dice = x
+    (x >> 8).to_f32() / 16777216.0
+}
+
+/// Eases `a` towards `b`, the same at any frame rate.
+pub fn ease(a: f32, b: f32, rate: f32, dt: f32) -> f32 { b + (a - b) * std.f32.exp(-rate * dt) }
+
+priv fn ease3(a: math.Vec3, b: math.Vec3, rate: f32, dt: f32) -> math.Vec3 {
+    math.Vec3.lerp(b, a, std.f32.exp(-rate * dt))
+}
+
+/// The shortest signed turn from `a` to `b`.
+priv fn turn_between(a: f32, b: f32) -> f32 { std.f32.rem_euclid(b - a + std.f32.PI, std.f32.TAU) - std.f32.PI }
+
+priv fn yaw_to(a: Spot, b: Spot) -> f32 { std.f32.atan2(b.x - a.x, b.z - a.z) }
+
+pub fn Look.plain() -> Look {
+    Look { hair: 0, hair_rgb: 0, skin: 0, top: 0, bottom: 0, wears: 0, wear_rgb: 0, keepsake: 0 }
+}
+
+priv fn Person.new(desk: u32, move look: Look) -> Person {
+    Person {
+        here: false,
+        look: move look,
+        desk,
+        at: seat_spot(desk),
+        yaw: desk_place(desk).yaw,
+        pose: Pose {},
+        doing: DOING_IDLE,
+        stance: Stance.Seated,
+        errand: Errand.Desk,
+        path: [],
+        timer: 20.0,
+        stride: 0.0,
+        sit: 1.0,
+        clock: 0.0,
+        blink: 2.0,
+        seed: desk * 7919 + 17,
+        gone: false,
+        cup: false,
+    }
+}
+
+/// Seats a new person at `desk`, or has them walk in through the door.
+pub fn Stage.add(mut s: Stage, desk: u32, move look: Look, arriving: bool) {
+    if desk >= DESKS { return }
+    let p = Person.new(desk, move look)
+    p.here = true
+    p.timer = 8.0 + roll(mut s.dice) * 30.0
+    p.clock = roll(mut s.dice) * 40.0
+    if arriving {
+        p.path = s.floor.route(Spot.new(-9.9, DOOR_Z), p.at)
+        p.at = Spot.new(-9.9, DOOR_Z)
+        p.yaw = std.f32.HALF_PI
+        p.stance = .Walking
+        p.sit = 0.0
+    }
+    s.people[desk.to_u64()] = move p
+}
+
+/// Sends someone home. They walk to the door and then vanish.
+pub fn Stage.dismiss(mut s: Stage, desk: u32) { s.send(desk, .Leave) }
+
+pub fn Stage.set_doing(mut s: Stage, desk: u32, doing: u32) {
+    if desk >= DESKS { return }
+    let i = desk.to_u64()
+    s.people[i].doing = doing
+    let busy = doing == DOING_THINK || doing == DOING_WORK
+    if busy && (s.people[i].errand is .Kopi | .Window | .Plant) { s.send(desk, .Desk) }
+}
+
+/// Has the person at `from` walk over and talk to the person at `to`.
+pub fn Stage.visit(mut s: Stage, from: u32, to: u32) {
+    if from >= DESKS || to >= DESKS || from == to || s.meeting { return }
+    s.send(from, Errand.Visit { who: to })
+}
+
+/// Calls everyone to the meeting table, or lets them go.
+pub fn Stage.meet(mut s: Stage, on: bool) {
+    s.meeting = on
+    let seat: u32 = 0
+    for i in 0..DESKS {
+        if !s.people[i.to_u64()].here { continue }
+        if on {
+            // Odd steps spread a small team round the whole table.
+            s.send(i, Errand.Meeting { seat: seat * 5 % MEET_SEATS })
+            seat += 1
+        } else {
+            s.send(i, .Desk)
+        }
+    }
+}
+
+priv fn Stage.send(mut s: Stage, desk: u32, errand: Errand) {
+    if desk >= DESKS { return }
+    let goal: Spot = match errand {
+        .Desk => seat_spot(desk)
+        .Kopi => Spot.new(5.9 + (desk % 4).to_f32() * 0.55, -5.05)
+        .Window => Spot.new(-5.2 + desk.to_f32() * 0.72, -5.55)
+        .Plant => Spot.new(-8.55, -3.2)
+        .Visit { who } => visit_spot(who, desk)
+        .Meeting { seat } => { let (p, _) = meet_seat(seat); Spot.new(p.x, p.z) }
+        .Leave => Spot.new(-10.4, DOOR_Z)
+    }
+    let i = desk.to_u64()
+    if !s.people[i].here || s.people[i].gone { return }
+    if errand is .Desk && s.people[i].stance is .Seated { return }
+    s.people[i].path = s.floor.route(s.people[i].at, goal)
+    s.people[i].errand = errand
+    s.people[i].stance = .Walking
+    s.people[i].cup = false
+}
+
+/// Where a visitor stands: at the front corner of the desk, on the camera's side.
+priv fn visit_spot(who: u32, visitor: u32) -> Spot {
+    let d = desk_place(who)
+    let side: f32 = if who % 2 == 0 { -1.0 } else { 1.0 }
+    let along = side * (0.35 + 0.25 * (visitor % 2).to_f32())
+    Spot {
+        x: d.x + std.f32.cos(d.yaw) * along + std.f32.sin(d.yaw) * 0.86,
+        z: d.z - std.f32.sin(d.yaw) * along + std.f32.cos(d.yaw) * 0.86,
+    }
+}
+
+pub fn Stage.step(mut s: Stage, dt: f32, eye: Spot) {
+    s.time += dt
+    for i in 0..DESKS {
+        let at = i.to_u64()
+        if !s.people[at].here { continue }
+        let gaze = s.gaze_for(s.people[at], eye)
+        let next = s.people[at].step(dt, gaze, mut s.dice)
+        if s.people[at].gone { s.people[at].here = false }
+        if next is .Some(errand) {
+            let pick: Errand = match errand {
+                .Visit { .. } => match (s.neighbour(i)) { .Some(who) => Errand.Visit { who }, .None => Errand.Kopi }
+                other => other
+            }
+            s.send(i, pick)
+        }
+    }
+    s.cat.step(dt, s.floor, mut s.dice)
+}
+
+/// Someone else to have a chat with.
+priv fn Stage.neighbour(mut s: Stage, me: u32) -> Option<u32> {
+    let first = (roll(mut s.dice) * DESKS.to_f32()).to_u32()
+    for k in 0..DESKS {
+        let who = (first + k) % DESKS
+        if who != me && s.people[who.to_u64()].here && s.people[who.to_u64()].stance is .Seated { return .Some(who) }
+    }
+    .None
+}
+
+/// What a person looks at, if anything in particular.
+priv fn Stage.gaze_for(s: Stage, p: Person, eye: Spot) -> Option<Spot> {
+    if s.picked == p.desk { return .Some(eye) }
+    if p.stance is .Walking { return .None }
+    if p.errand is .Visit { who } {
+        return .Some(s.people[who.to_u64()].at)
+    }
+    if p.errand is .Meeting { .. } {
+        for i in 0..DESK_COUNT {
+            let q = s.people[i]
+            if q.here && q.desk != p.desk && q.doing == DOING_TALK { return .Some(q.at) }
+        }
+        return .Some(Spot.new(MEET_X, MEET_Z))
+    }
+    // Look up when a visitor stands at the desk.
+    for i in 0..DESK_COUNT {
+        let q = s.people[i]
+        if !q.here || !(q.stance is .Standing) { continue }
+        if q.errand is .Visit { who } {
+            if who == p.desk { return .Some(q.at) }
+        }
+    }
+    .None
+}
+
+/// Moves one person forward and returns a new errand when they decide to stretch their legs.
+priv fn Person.step(mut p: Person, dt: f32, gaze: Option<Spot>, mut dice: u32) -> Option<Errand> {
+    p.clock += dt
+    p.blink -= dt
+    if p.blink < -0.13 { p.blink = 1.6 + roll(mut dice) * 4.0 }
+    let errand: Option<Errand> = .None
+    match p.stance {
+        .Walking => {
+            p.sit = ease(p.sit, 0.0, 7.0, dt)
+            if p.sit < 0.25 { p.walk(dt) }
+        }
+        .Standing => {
+            p.timer -= dt
+            let face: f32 = match (p.errand, gaze) {
+                (.Kopi | .Window, .None) => std.f32.PI
+                (.Plant, .None) => -std.f32.HALF_PI
+                (.Meeting { seat }, .None) => { let (_, yaw) = meet_seat(seat); yaw }
+                (_, .Some(g)) => yaw_to(p.at, g)
+                (_, .None) => p.yaw
+            }
+            p.yaw += turn_between(p.yaw, face) * (1.0 - std.f32.exp(-6.0 * dt))
+            p.cup = p.errand is .Kopi && p.timer < 6.0
+            let stays = p.errand is .Meeting { .. } | .Leave
+            if p.timer <= 0.0 && !stays { errand = .Some(.Desk) }
+        }
+        .Seated => {
+            p.sit = ease(p.sit, 1.0, 6.0, dt)
+            let home = desk_place(p.desk).yaw
+            let want = match gaze {
+                // The chair swivels part of the way and the head does the rest.
+                .Some(g) => home + std.f32.clamp(turn_between(home, yaw_to(p.at, g)), -1.0, 1.0) * 0.75
+                .None => home
+            }
+            p.yaw += turn_between(p.yaw, want) * (1.0 - std.f32.exp(-5.0 * dt))
+            if p.doing == DOING_IDLE && gaze is .None {
+                p.timer -= dt
+                if p.timer <= 0.0 {
+                    p.timer = 25.0 + roll(mut dice) * 45.0
+                    let r = roll(mut dice)
+                    errand = .Some(if r < 0.4 { .Kopi } else if r < 0.6 { .Window } else if r < 0.72 { .Plant } else { Errand.Visit { who: DESKS } })
+                }
+            }
+        }
+    }
+    let target = p.target_pose(gaze)
+    // Legs in stride must keep up with the floor. Everything else is allowed to be soft.
+    let quick: f32 = if p.stance is .Walking { 18.0 } else { 9.0 }
+    let q = p.pose
+    p.pose = Pose {
+        hip: ease3(q.hip, target.hip, 10.0, dt),
+        spine: ease3(q.spine, target.spine, 7.0, dt),
+        head: ease3(q.head, target.head, 6.0, dt),
+        hand_l: ease3(q.hand_l, target.hand_l, quick + 5.0, dt),
+        hand_r: ease3(q.hand_r, target.hand_r, quick + 5.0, dt),
+        foot_l: ease3(q.foot_l, target.foot_l, quick, dt),
+        foot_r: ease3(q.foot_r, target.foot_r, quick, dt),
+        face: ease3(q.face, target.face, 16.0, dt),
+    }
+    errand
+}
+
+priv const PACE: f32 = 1.5
+
+priv fn Person.walk(mut p: Person, dt: f32) {
+    if p.path.len() == 0 { p.arrive(); return }
+    let next = p.path[0]
+    let gap = p.at.distance(next)
+    let step = PACE * dt
+    if gap <= step {
+        p.at = next
+        let _ = try p.path.remove(0)
+        if p.path.len() == 0 { p.arrive() }
+        return
+    }
+    p.yaw += turn_between(p.yaw, yaw_to(p.at, next)) * (1.0 - std.f32.exp(-9.0 * dt))
+    p.at = Spot { x: p.at.x + (next.x - p.at.x) / gap * step, z: p.at.z + (next.z - p.at.z) / gap * step }
+    p.stride += step
+}
+
+priv fn Person.arrive(mut p: Person) {
+    p.stance = .Standing
+    match p.errand {
+        .Desk => { p.stance = .Seated; p.timer = 20.0 + (p.seed % 23).to_f32() }
+        .Kopi => p.timer = 9.0
+        .Window => p.timer = 7.0
+        .Plant => p.timer = 5.0
+        .Visit { .. } => p.timer = 5.5
+        .Meeting { .. } => p.timer = 1.0
+        .Leave => p.gone = true
+    }
+}
+
+/// How far the hips move forward from the standing spot when seated.
+priv const SEAT_Y: f32 = 0.50
+
+priv fn Person.target_pose(p: Person, gaze: Option<Spot>) -> Pose {
+    let t = p.clock
+    let breath = std.f32.sin(t * 1.7) * 0.006
+    let pose = Pose {}
+    if p.stance is .Walking && p.sit < 0.3 {
+        let c = p.stride / 0.62 * std.f32.PI
+        let a = std.f32.sin(c)
+        let lift_l = std.f32.max(0.0, std.f32.cos(c)) * 0.09
+        let lift_r = std.f32.max(0.0, -std.f32.cos(c)) * 0.09
+        pose.hip = v3(0.0, 0.455 + std.f32.abs(std.f32.cos(c)) * 0.022, 0.0)
+        pose.spine = v3(0.06, a * 0.10, 0.0)
+        pose.head = v3(-0.04, -a * 0.07, 0.0)
+        pose.foot_l = v3(0.075, 0.05 + lift_l, a * 0.20)
+        pose.foot_r = v3(-0.075, 0.05 + lift_r, -a * 0.20)
+        pose.hand_l = v3(0.225, 0.55, -a * 0.17 + 0.03)
+        pose.hand_r = v3(-0.225, 0.55, a * 0.17 + 0.03)
+        return pose
+    }
+    let seated = p.stance is .Seated
+    if seated {
+        pose.hip = v3(0.0, SEAT_Y + breath, 0.0)
+        pose.foot_l = v3(0.09, 0.05, 0.27)
+        pose.foot_r = v3(-0.09, 0.05, 0.25)
+        pose.hand_l = v3(0.17, 0.765, 0.40)
+        pose.hand_r = v3(-0.17, 0.765, 0.40)
+        pose.spine = v3(0.05, 0.0, 0.0)
+    } else {
+        pose.hip = v3(std.f32.sin(t * 0.6) * 0.012, 0.465 + breath, 0.0)
+        pose.hand_l = v3(0.215, 0.53, 0.05)
+        pose.hand_r = v3(-0.215, 0.53, 0.05)
+    }
+    match p.doing {
+        1 => {
+            // Hand to the chin, eyes up and away.
+            pose.hand_r = if seated { v3(-0.055, 0.975, 0.235) } else { v3(-0.05, 0.90, 0.225) }
+            pose.hand_l = if seated { v3(0.09, 0.765, 0.34) } else { v3(-0.06, 0.70, 0.20) }
+            pose.spine = v3(0.07, 0.10, 0.02)
+            pose.head = v3(-0.16 + 0.04 * std.f32.sin(t * 0.9), 0.22 * std.f32.sin(t * 0.45), 0.12)
+            pose.face = v3(0.016, 0.03, 0.0)
+        }
+        2 => {
+            // Typing: the two hands never land together.
+            let k = t * 17.0
+            pose.spine = v3(0.13, 0.03 * std.f32.sin(t * 0.8), 0.0)
+            pose.head = v3(0.17, 0.05 * std.f32.sin(t * 1.3), 0.0)
+            let lead: f32 = if seated { 0.765 } else { 0.72 }
+            let fore: f32 = if seated { 0.44 } else { 0.30 }
+            pose.hand_l = v3(0.095 + 0.02 * std.f32.sin(k * 0.31), lead + 0.018 * std.f32.max(0.0, std.f32.sin(k)), fore)
+            pose.hand_r = v3(-0.095 + 0.02 * std.f32.sin(k * 0.27), lead + 0.018 * std.f32.max(0.0, -std.f32.sin(k * 1.1)), fore)
+            pose.face = v3(-0.006, 0.12, 0.0)
+        }
+        3 => {
+            let g = std.f32.sin(t * 2.6)
+            let up: f32 = if seated { 0.84 } else { 0.76 }
+            pose.hand_l = v3(0.20 + 0.04 * g, up + 0.05 * std.f32.sin(t * 3.1), 0.30)
+            pose.hand_r = v3(-0.20 - 0.03 * g, up + 0.05 * std.f32.sin(t * 2.7 + 1.4), 0.29)
+            pose.spine = v3(0.05, 0.06 * std.f32.sin(t * 1.4), 0.0)
+            pose.head = v3(0.03 * std.f32.sin(t * 4.0), 0.06 * std.f32.sin(t * 1.9), 0.04 * std.f32.sin(t * 1.2))
+            pose.face = v3(0.008, 0.0, std.f32.abs(std.f32.sin(t * 9.0) * std.f32.sin(t * 3.7)))
+        }
+        4 => {
+            // A raised hand: there is something for you to read.
+            let up: f32 = if seated { 1.33 } else { 1.27 }
+            pose.hand_r = v3(-0.23 + 0.05 * std.f32.sin(t * 5.0), up, 0.06)
+            pose.head = v3(-0.06, 0.0, 0.06)
+            pose.face = v3(0.016, 0.0, 0.12)
+        }
+        5 => {
+            let up: f32 = if seated { 1.06 } else { 1.00 }
+            pose.hand_l = v3(0.145, up, 0.10)
+            pose.hand_r = v3(-0.145, up, 0.10)
+            pose.spine = v3(0.20, 0.0, 0.0)
+            pose.head = v3(0.26, 0.05 * std.f32.sin(t * 2.0), 0.0)
+            pose.face = v3(0.010, -0.30, 0.0)
+        }
+        _ => {
+            // Small things people do when nothing is due.
+            let beat = std.f32.sin(t * 0.23 + p.seed.to_f32())
+            pose.head = v3(0.06 * std.f32.sin(t * 0.5), 0.35 * std.f32.smoothstep(0.55, 0.9, beat) - 0.35 * std.f32.smoothstep(0.55, 0.9, -beat), 0.03 * std.f32.sin(t * 0.7))
+            if p.errand is .Kopi && !seated {
+                let sip = std.f32.smoothstep(0.2, 0.8, std.f32.sin(t * 1.3))
+                pose.hand_r = if p.cup { v3(-0.07, 0.72 + 0.17 * sip, 0.23) } else { v3(-0.12, 0.88, 0.33) }
+                if !p.cup { pose.hand_l = v3(0.12, 0.86, 0.33) }
+            }
+            if p.errand is .Plant && !seated { pose.hand_r = v3(-0.12, 0.78, 0.36); pose.spine = v3(0.22, 0.0, 0.0) }
+            if p.errand is .Visit { .. } && !seated {
+                // Small talk needs hands and a moving mouth.
+                pose.hand_r = v3(-0.17, 0.74 + 0.05 * std.f32.sin(t * 3.0), 0.25)
+                pose.face = v3(0.008, 0.0, std.f32.abs(std.f32.sin(t * 8.0) * std.f32.sin(t * 2.9)) * 0.8)
+            }
+        }
+    }
+    if gaze is .Some(g) {
+        let off = std.f32.clamp(turn_between(p.yaw, yaw_to(p.at, g)), -1.1, 1.1)
+        pose.head = v3(pose.head.x * 0.4 - 0.10, off + pose.head.y * 0.25, pose.head.z)
+    }
+    pose
+}
+
+// The cat
+
+priv fn Cat.step(mut c: Cat, dt: f32, floor: Floor, mut dice: u32) {
+    c.hop = ease(c.hop, 0.0, 3.0, dt)
+    if c.path.len() == 0 {
+        c.timer -= dt
+        c.nap = ease(c.nap, 1.0, 1.4, dt)
+        if c.timer > 0.0 { return }
+        // Cats like the rug, the sun and other people's feet.
+        let spots: [Spot; 6] = [
+            Spot { x: -5.6, z: 5.4 }, Spot { x: -1.5, z: 2.6 }, Spot { x: 2.4, z: 4.6 },
+            Spot { x: -3.8, z: -4.6 }, Spot { x: 5.2, z: 3.9 }, Spot { x: 1.2, z: -4.4 },
+        ]
+        let to = spots[(roll(mut dice) * 5.99).to_u64()]
+        c.path = floor.route(c.at, to)
+        c.timer = 18.0 + roll(mut dice) * 30.0
+        return
+    }
+    c.nap = ease(c.nap, 0.0, 5.0, dt)
+    let next = c.path[0]
+    let gap = c.at.distance(next)
+    let step = 0.62 * dt
+    if gap <= step { c.at = next; let _ = try c.path.remove(0); return }
+    c.yaw += turn_between(c.yaw, yaw_to(c.at, next)) * (1.0 - std.f32.exp(-6.0 * dt))
+    c.at = Spot { x: c.at.x + (next.x - c.at.x) / gap * step, z: c.at.z + (next.z - c.at.z) / gap * step }
+    c.stride += step
+}
+
+priv fn run(mut s: Stage, seconds: u32) {
+    for _ in 0..seconds * 30 { s.step(1.0 / 30.0, Spot.new(20.0, 20.0)) }
+}
+
+test "a new hire walks in, sits down, and later leaves for good" {
+    let s = Stage.new()
+    s.add(11, Look.plain(), true)
+    assert s.people[11].stance is .Walking
+    run(mut s, 18)
+    assert s.people[11].stance is .Seated
+    assert s.people[11].at == seat_spot(11)
+    s.dismiss(11)
+    run(mut s, 25)
+    assert !s.people[11].here
+}
+
+test "a visitor walks over, talks, and goes home again" {
+    let s = Stage.new()
+    s.add(0, Look.plain(), false)
+    s.add(9, Look.plain(), false)
+    s.set_doing(9, DOING_WORK)
+    s.visit(0, 9)
+    run(mut s, 10)
+    assert s.people[0].at.distance(seat_spot(9)) < 2.2
+    run(mut s, 16)
+    assert s.people[0].stance is .Seated
+    assert s.people[0].at == seat_spot(0)
+}
+
+test "a stand-up gives everyone a seat of their own" {
+    let s = Stage.new()
+    for i in 0..DESKS { s.add(i, Look.plain(), false) }
+    s.meet(true)
+    run(mut s, 25)
+    for i in 0..DESK_COUNT {
+        assert s.people[i].stance is .Standing
+        for j in 0..i { assert s.people[i].at.distance(s.people[j].at) > 0.4 }
+    }
+}
+
+test "work calls people back from the kopi counter" {
+    let s = Stage.new()
+    s.add(3, Look.plain(), false)
+    s.send(3, .Kopi)
+    run(mut s, 4)
+    s.set_doing(3, DOING_THINK)
+    assert s.people[3].errand is .Desk
+}
+
+test "turns take the short way round" {
+    assert std.f32.abs(turn_between(3.0, -3.0) - 0.28318) < 0.001
+    assert std.f32.abs(turn_between(-3.0, 3.0) + 0.28318) < 0.001
+}

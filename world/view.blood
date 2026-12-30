@@ -1,0 +1,224 @@
+/// The camera, the light of the day, and what the pointer is over.
+namespace world
+
+priv const FOV: f32 = 0.46
+
+pub struct View {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub dist: f32,
+    pub aim: math.Vec3,
+    priv to_yaw: f32,
+    priv to_pitch: f32,
+    priv to_dist: f32,
+    priv to_aim: math.Vec3,
+    /// Shifts the picture away from panels that cover part of the page, in clip space.
+    priv shift: math.Vec2,
+    priv to_shift: math.Vec2,
+    pub aspect: f32,
+    pub clip: math.Mat4,
+    pub eye: math.Vec3,
+}
+
+pub fn View.new() -> View {
+    let v = View {
+        yaw: 1.05, pitch: 0.95, dist: 46.0, aim: v3(0.0, 0.4, 0.0),
+        to_yaw: 0.0, to_pitch: 0.0, to_dist: 0.0, to_aim: v3(0.0, 0.0, 0.0),
+        shift: math.Vec2 {}, to_shift: math.Vec2 {},
+        aspect: 1.6, clip: math.Mat4 {}, eye: v3(0.0, 0.0, 0.0),
+    }
+    v.home()
+    v
+}
+
+/// The whole floor, from the corner that has no walls.
+pub fn View.home(mut v: View) {
+    v.to_yaw = 0.42
+    v.to_pitch = 0.66
+    // A tall window needs more distance to fit the same width.
+    v.to_dist = std.f32.clamp(47.0 / std.f32.max(v.aspect, 0.35), 28.0, 64.0)
+    v.to_aim = v3(-0.2, 0.2, 0.10)
+}
+
+pub fn View.orbit(mut v: View, dx: f32, dy: f32) {
+    v.to_yaw -= dx
+    v.to_pitch = std.f32.clamp(v.to_pitch + dy, 0.08, 1.42)
+}
+
+pub fn View.zoom(mut v: View, by: f32) { v.to_dist = std.f32.clamp(v.to_dist * by, 1.6, 64.0) }
+
+pub fn View.pan(mut v: View, dx: f32, dy: f32) {
+    let c = std.f32.cos(v.yaw)
+    let s = std.f32.sin(v.yaw)
+    let k = v.dist * 0.5
+    v.to_aim = v3(
+        std.f32.clamp(v.to_aim.x - (dx * c + dy * s) * k, -ROOM_X, ROOM_X),
+        v.to_aim.y,
+        std.f32.clamp(v.to_aim.z - (dy * c - dx * s) * k, -ROOM_Z, ROOM_Z),
+    )
+}
+
+pub fn View.inset(mut v: View, x: f32, y: f32) { v.to_shift = math.Vec2 { x, y } }
+
+/// Pulls up a chair in front of `p`.
+pub fn View.sit_with(mut v: View, p: Person) {
+    v.to_yaw = p.yaw + (if p.desk % 2 == 0 { 0.38 } else { -0.38 })
+    v.to_yaw = v.yaw + turn_between(v.yaw, v.to_yaw)
+    v.to_pitch = 0.36
+    v.to_dist = std.f32.clamp(5.2 / std.f32.max(v.aspect, 0.4), 4.6, 8.5)
+}
+
+pub fn View.step(mut v: View, dt: f32, follow: Option<math.Vec3>) {
+    if follow is .Some(p) { v.to_aim = v3(p.x, p.y - 0.10, p.z) }
+    let r: f32 = 4.2
+    v.yaw = ease(v.yaw, v.to_yaw, r, dt)
+    v.pitch = ease(v.pitch, v.to_pitch, r, dt)
+    v.dist = ease(v.dist, v.to_dist, r, dt)
+    v.aim = ease3(v.aim, v.to_aim, r, dt)
+    v.shift = math.Vec2 { x: ease(v.shift.x, v.to_shift.x, r, dt), y: ease(v.shift.y, v.to_shift.y, r, dt) }
+    let out = v3(std.f32.sin(v.yaw) * std.f32.cos(v.pitch), std.f32.sin(v.pitch), std.f32.cos(v.yaw) * std.f32.cos(v.pitch))
+    v.eye = math.Vec3.add(v.aim, math.Vec3.scale(out, v.dist))
+    let look = math.Mat4.look_at_rh(v.eye, v.aim, v3(0.0, 1.0, 0.0))
+    let near = std.f32.max(0.2, v.dist * 0.08)
+    let lens = math.Mat4.perspective_rh_no(FOV, v.aspect, near, v.dist + 60.0)
+    v.clip = math.Mat4.mul(math.Mat4.from_translation(v3(v.shift.x, v.shift.y, 0.0)), math.Mat4.mul(lens, look))
+}
+
+/// Where a point lands on the page, as `(x, y)` in clip space and its distance. Negative distance
+/// means it's behind the camera.
+pub fn View.project(v: View, p: math.Vec3) -> math.Vec3 {
+    let q = math.Mat4.mul_vec4(v.clip, math.Vec4 { x: p.x, y: p.y, z: p.z, w: 1.0 })
+    if q.w <= 0.0001 { return v3(0.0, 0.0, -1.0) }
+    v3(q.x / q.w, q.y / q.w, q.w)
+}
+
+pub const HIT_NONE: u32 = 255
+pub const HIT_FREE_DESK: u32 = 100
+pub const HIT_CAT: u32 = 200
+pub const HIT_TABLE: u32 = 201
+
+priv fn hit_ball(from: math.Vec3, dir: math.Vec3, center: math.Vec3, r: f32) -> f32 {
+    let to = math.Vec3.sub(center, from)
+    let along = math.Vec3.dot(to, dir)
+    let off = math.Vec3.length_sq(to) - along * along
+    if along < 0.0 || off > r * r { std.f32.MAX } else { along - std.f32.sqrt(r * r - off) }
+}
+
+/// What is under the clip-space point `(x, y)`: a person's desk number or one of the `HIT_*` codes.
+pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
+    let back = math.Mat4.try_inverse(v.clip) ?? return HIT_NONE
+    let q = math.Mat4.mul_vec4(back, math.Vec4 { x, y, z: 1.0, w: 1.0 })
+    let far = v3(q.x / q.w, q.y / q.w, q.z / q.w)
+    let dir = math.Vec3.normalize_or_zero(math.Vec3.sub(far, v.eye))
+    let best = std.f32.MAX
+    let hit = HIT_NONE
+    for p in s.people {
+        if !p.here { continue }
+        let head = p.head_at()
+        let body = v3(head.x * 0.4 + p.at.x * 0.6, head.y - 0.42, head.z * 0.4 + p.at.z * 0.6)
+        let t = std.f32.min(hit_ball(v.eye, dir, head, 0.30), hit_ball(v.eye, dir, body, 0.32))
+        if t < best { best = t; hit = p.desk }
+    }
+    let c = hit_ball(v.eye, dir, v3(s.cat.at.x, 0.15, s.cat.at.z), 0.30)
+    if c < best { best = c; hit = HIT_CAT }
+    if dir.y < -0.001 {
+        let t = (DESK_H - v.eye.y) / dir.y
+        if t > 0.0 && t < best {
+            let px = v.eye.x + dir.x * t
+            let pz = v.eye.z + dir.z * t
+            if std.f32.hypot(px - MEET_X, pz - MEET_Z) < 1.15 { best = t; hit = HIT_TABLE }
+            for i in 0..DESKS {
+                let d = desk_place(i)
+                let lx = (px - d.x) * std.f32.cos(d.yaw) - (pz - d.z) * std.f32.sin(d.yaw)
+                let lz = (px - d.x) * std.f32.sin(d.yaw) + (pz - d.z) * std.f32.cos(d.yaw)
+                if std.f32.abs(lx) < 0.78 && std.f32.abs(lz) < 0.42 {
+                    best = t
+                    hit = if s.people[i.to_u64()].here { i } else { HIT_FREE_DESK + i }
+                }
+            }
+        }
+    }
+    hit
+}
+
+// Light
+
+pub struct Light {
+    pub clip: math.Mat4,
+    /// Towards the sun or the moon.
+    pub dir: math.Vec3,
+    pub sun: math.Vec3,
+    pub sky: math.Vec3,
+    pub ground: math.Vec3,
+    pub far: math.Vec3,
+    pub near: math.Vec3,
+    /// How strongly the lamps burn.
+    pub lamps: f32,
+}
+
+/// The light at `hour` (0 to 24). By day the sun swings behind the breeze-block wall, so its
+/// pattern crosses the floor. By night a low moon takes over and the lamps come up.
+pub fn light_at(hour: f32) -> Light {
+    let h = std.f32.rem_euclid(hour, 24.0)
+    let day = std.f32.smoothstep(6.0, 7.6, h) * (1.0 - std.f32.smoothstep(18.3, 19.7, h))
+    let arc = std.f32.clamp((h - 6.5) / 12.6, 0.0, 1.0)
+    let noon = std.f32.sin(arc * std.f32.PI)
+    let up = day > 0.5
+    let side: f32 = if up { std.f32.lerp(-0.80, 0.80, arc) } else { 0.42 }
+    let rise: f32 = if up { 0.36 + 0.20 * noon } else { 0.52 }
+    let dir = v3(std.f32.sin(side) * std.f32.cos(rise), std.f32.sin(rise), -std.f32.cos(side) * std.f32.cos(rise))
+    let warm = std.f32.pow(noon, 0.55)
+    let sun = if up {
+        math.Vec3.scale(math.Vec3.lerp(v3(1.0, 0.52, 0.24), v3(1.0, 0.91, 0.76), warm), 5.2 * std.f32.smoothstep(0.5, 1.0, day))
+    } else {
+        math.Vec3.scale(v3(0.38, 0.52, 0.85), 1.15 * std.f32.smoothstep(0.5, 0.0, day))
+    }
+    // Dusk and dawn tint the sky for as long as the day is neither one thing nor the other.
+    let dusk = 4.0 * day * (1.0 - day)
+    let sky = math.Vec3.add(math.Vec3.lerp(v3(0.105, 0.150, 0.250), v3(0.72, 0.84, 0.88), day), math.Vec3.scale(v3(0.22, 0.05, 0.02), dusk))
+    let ground = math.Vec3.lerp(v3(0.060, 0.060, 0.080), v3(0.46, 0.43, 0.36), day)
+    let far = math.Vec3.add(math.Vec3.lerp(v3(0.020, 0.050, 0.085), v3(0.33, 0.62, 0.62), day), math.Vec3.scale(v3(0.42, 0.10, 0.02), dusk))
+    let near = math.Vec3.add(math.Vec3.lerp(v3(0.032, 0.092, 0.105), v3(0.62, 0.82, 0.76), day), math.Vec3.scale(v3(0.24, 0.02, 0.0), dusk))
+    Light { clip: light_clip(dir), dir, sun, sky, ground, far, near, lamps: 1.0 - 0.86 * day }
+}
+
+/// Fits the shadow map tightly round the room.
+priv fn light_clip(dir: math.Vec3) -> math.Mat4 {
+    let look = math.Mat4.look_at_rh(math.Vec3.scale(dir, 24.0), v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))
+    let lo = math.Vec3.splat(std.f32.MAX)
+    let hi = math.Vec3.splat(-std.f32.MAX)
+    for i in 0..8u32 {
+        let p = v3(
+            if i & 1 == 0 { -10.4 } else { 10.4 },
+            if i & 2 == 0 { -0.1 } else { 3.4 },
+            if i & 4 == 0 { -6.8 } else { 6.8 },
+        )
+        let q = math.Mat4.transform_point3(look, p)
+        lo = math.Vec3.min(lo, q)
+        hi = math.Vec3.max(hi, q)
+    }
+    math.Mat4.mul(math.Mat4.orthographic_rh_no(lo.x, hi.x, lo.y, hi.y, -hi.z - 1.0, -lo.z + 1.0), look)
+}
+
+test "the pointer finds the person it is over" {
+    let s = Stage.new()
+    s.add(4, Look.plain(), false)
+    let v = View.new()
+    v.step(5.0, .None)
+    let p = v.project(s.people[4].head_at())
+    assert p.z > 0.0
+    assert v.pick(s, p.x, p.y) == 4
+    let d = desk_place(7)
+    let q = v.project(v3(d.x, DESK_H, d.z))
+    assert v.pick(s, q.x, q.y) == HIT_FREE_DESK + 7
+    assert v.pick(s, 0.99, 0.99) == HIT_NONE
+}
+
+test "the sun is always above the horizon and behind the breeze blocks" {
+    for i in 0..48u32 {
+        let l = light_at(i.to_f32() * 0.5)
+        assert l.dir.y > 0.2
+        assert l.dir.z < -0.4
+        assert l.lamps >= 0.13 && l.lamps <= 1.0
+    }
+}

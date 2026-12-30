@@ -1,0 +1,6 @@
+/.office/
+/dist/
+/bin/
+*.log
+.DS_Store
+node_modules/
