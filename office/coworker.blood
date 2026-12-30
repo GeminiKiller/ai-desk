@@ -1,0 +1,280 @@
+/// Co-workers and skills, and the plain files they live in.
+namespace office
+
+/// What the 3D person looks like. The numbers match `Look` in the world package.
+@derive(std.Json)
+pub struct Looks {
+    pub hair: u32 = 0,
+    @std.Json(rename: "hairColor") pub hair_color: u32 = 0,
+    pub skin: u32 = 0,
+    pub top: u32 = 0,
+    pub bottom: u32 = 0,
+    pub wears: u32 = 0,
+    @std.Json(rename: "wearColor") pub wear_color: u32 = 0,
+    pub keepsake: u32 = 0,
+}
+
+@derive(std.Json)
+pub struct Coworker {
+    pub id: str,
+    pub name: str,
+    pub role: str,
+    pub about: str,
+    /// Which AI thinks for them: empty for the office default.
+    pub brain: str,
+    pub model: str,
+    /// `talk`, `read`, `write` or `full`.
+    pub access: str,
+    pub web: bool,
+    pub skills: Vec<str>,
+    pub desk: u32,
+    pub looks: Looks,
+    /// Pitch and speed for reading aloud.
+    pub pitch: f64,
+    pub rate: f64,
+    /// Things worth asking them, offered as buttons in an empty chat.
+    pub ask: Vec<str>,
+    pub persona: str,
+}
+
+@derive(std.Json)
+pub struct Skill {
+    pub id: str,
+    pub name: str,
+    pub about: str,
+    pub body: str,
+}
+
+pub const DESKS: u32 = 12
+
+priv const HAIR: [str; 8] = ["crop", "bob", "bun", "curls", "long", "quiff", "tudung", "bald"]
+priv const WEARS: [str; 8] = ["glasses", "headphones", "cap", "beanie", "scarf", "tie", "lanyard", "apron"]
+priv const KEEPSAKE: [str; 8] = ["books", "duck", "cactus", "camera", "abacus", "radio", "trophy", "fishbowl"]
+priv const SKINS: [u32; 7] = [0xf2ccaa, 0xe3b08c, 0xcf9468, 0xb97a56, 0x9c623f, 0x7a4a30, 0x5c3826]
+priv const HAIRS: [u32; 7] = [0x16110f, 0x2b2220, 0x4a2f22, 0x7c2f2c, 0xb98545, 0x8d8f94, 0x3b2a55]
+priv const TOPS: [u32; 8] = [0x2f7d6b, 0xdb5a42, 0xe7c25a, 0x274b6d, 0xf0a8a0, 0xf4efe2, 0x9fc3cf, 0x6f5a8f]
+priv const BOTTOMS: [u32; 5] = [0x2b3a4a, 0x24405e, 0x4a3b30, 0x23302d, 0x5b4a78]
+pub const LEVELS: [str; 4] = ["talk", "read", "write", "full"]
+
+/// A stable number for a name, so that a file with no looks in it still gives the same person.
+@overflow(wrap)
+priv fn seed_of(text: str) -> u64 {
+    let h: u64 = 14695981039346656037
+    for b in std.bytes.of_str(text) {
+        h = h ^ b.to_u64()
+        h = h * 1099511628211
+    }
+    h ^ (h >> 29)
+}
+
+priv fn index_of(list: [str], word: str) -> Option<u32> {
+    for i in 0..list.len() { if list[i] == word { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// `#rrggbb` as a number.
+pub fn parse_color(text: str) -> Option<u32> {
+    let t = text.trim()
+    if t.len() != 7 || !t.starts_with("#") { return .None }
+    let n: u32 = 0
+    for b in std.bytes.of_str(t[1..7]) {
+        let d: u32 = if b >= 48 && b <= 57 { b.to_u32() - 48 } else if b >= 97 && b <= 102 { b.to_u32() - 87 } else if b >= 65 && b <= 70 { b.to_u32() - 55 } else { return .None }
+        n = (n << 4) | d
+    }
+    .Some(n)
+}
+
+pub fn color_text(n: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for i in 0..6u32 {
+        let d = ((n >> ((5 - i) * 4)) & 15).to_u64()
+        out = "$out${digits[d..d + 1]}"
+    }
+    out
+}
+
+/// Letters, digits and dashes only, so an id can never step outside its folder.
+pub fn slug(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(std.text.ascii_lower_str(text)) {
+        let word = (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+        if word { out.push_byte(b) }
+        else if out.len() > 0 && out.view_of()[out.len() - 1] != 45 { out.push_byte(45) }
+        if out.len() >= 40 { break }
+    }
+    if out.len() > 0 && out.view_of()[out.len() - 1] == 45 { return slug_cut(out) }
+    out.to_str() ?? ""
+}
+
+priv fn slug_cut(b: std.bytes.Bytes) -> str { b.view_of()[0..b.len() - 1].to_str() ?? "" }
+
+/// One of `n` choices taken from the bits of `seed` above `shift`.
+priv fn pick(seed: u64, shift: u64, n: u64) -> u64 { (seed >> shift) % n }
+
+pub fn Coworker.parse(id: str, text: str) -> Coworker {
+    let f = Front.parse(text)
+    let given = f.get("name")
+    let seed = seed_of(id)
+    let name = if given.is_empty() || given == id { title_case(id) } else { given }
+    let looks = Looks {
+        hair: index_of(HAIR, f.get("hair")) ?? pick(seed, 3, 7).to_u32(),
+        hair_color: parse_color(f.get("hair_color")) ?? HAIRS[pick(seed, 9, 7)],
+        skin: parse_color(f.get("skin")) ?? SKINS[pick(seed, 17, 7)],
+        top: parse_color(f.get("top")) ?? TOPS[pick(seed, 25, 8)],
+        bottom: parse_color(f.get("bottom")) ?? BOTTOMS[pick(seed, 33, 5)],
+        wear_color: parse_color(f.get("wear_color")) ?? TOPS[pick(seed, 41, 8)],
+        keepsake: index_of(KEEPSAKE, f.get("keepsake")) ?? pick(seed, 49, 8).to_u32(),
+    }
+    for w in f.list("wears") {
+        if index_of(WEARS, w) is .Some(i) { looks.wears = looks.wears | (1u32 << i) }
+    }
+    let about = f.get("description")
+    let role = f.get("role")
+    let access = std.text.ascii_lower_str(f.get("access"))
+    Coworker {
+        id: id.clone(),
+        name,
+        role: if role.is_empty() { "Co-worker" } else { role },
+        about,
+        brain: std.text.ascii_lower_str(f.get("brain")),
+        model: f.get("model"),
+        access: if index_of(LEVELS, access) is .Some(_) { access } else { "read" },
+        web: f.get("web") == "yes" || f.get("web") == "true",
+        skills: f.list("skills"),
+        desk: std.num.min(std.num.parse_u64(f.get("desk")) ?? DESKS.to_u64(), DESKS.to_u64()).to_u32(),
+        looks,
+        pitch: std.num.parse_f64(f.get("pitch")) ?? 0.8 + pick(seed, 5, 5).to_f64() * 0.1,
+        rate: std.num.parse_f64(f.get("rate")) ?? 1.0,
+        ask: questions(f),
+        persona: f.body.clone(),
+    }
+}
+
+priv fn questions(f: Front) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in ["ask_1", "ask_2", "ask_3"] {
+        let q = f.get(key)
+        if !q.is_empty() { out.push(q) }
+    }
+    out
+}
+
+/// `code-reviewer` as `Code Reviewer`.
+priv fn title_case(id: str) -> str {
+    let out: Vec<str> = []
+    for w in id.split("-") {
+        if w.is_empty() { continue }
+        let first = std.text.ascii_upper_str(w[0..1].clone())
+        out.push("$first${w[1..w.len()]}")
+    }
+    std.text.join(out, " ")
+}
+
+/// The file for a co-worker. [[Coworker.parse]] reads it back.
+pub fn Coworker.to_file(c: Coworker) -> str {
+    let wears: Vec<str> = []
+    for i in 0..WEARS.len() { if (c.looks.wears >> i.to_u32()) & 1 == 1 { wears.push(WEARS[i].clone()) } }
+    let asks = ""
+    for i in 0..c.ask.len() { asks = "${asks}ask_${i + 1}: ${quoted(c.ask[i])}\n" }
+    let hair = HAIR[std.num.min(c.looks.hair, 7).to_u64()]
+    let keepsake = KEEPSAKE[std.num.min(c.looks.keepsake, 7).to_u64()]
+    let desk = if c.desk < DESKS { "desk: ${c.desk}\n" } else { "" }
+    let brain = if c.brain.is_empty() { "" } else { "brain: ${c.brain}\n" }
+    let model = if c.model.is_empty() { "" } else { "model: ${quoted(c.model)}\n" }
+    "---\nname: ${quoted(c.name)}\nrole: ${quoted(c.role)}\ndescription: ${quoted(c.about)}\naccess: ${c.access}\nweb: ${if c.web { "yes" } else { "no" }}\n${brain}${model}skills: [${std.text.join(c.skills, ", ")}]\n${desk}hair: $hair\nhair_color: \"${color_text(c.looks.hair_color)}\"\nskin: \"${color_text(c.looks.skin)}\"\ntop: \"${color_text(c.looks.top)}\"\nbottom: \"${color_text(c.looks.bottom)}\"\nwears: [${std.text.join(wears, ", ")}]\nwear_color: \"${color_text(c.looks.wear_color)}\"\nkeepsake: $keepsake\npitch: ${c.pitch}\nrate: ${c.rate}\n${asks}---\n\n${c.persona}\n"
+}
+
+pub fn Skill.parse(id: str, text: str) -> Skill {
+    let f = Front.parse(text)
+    let name = f.get("name")
+    let title = f.get("title")
+    Skill {
+        id: id.clone(),
+        name: if !title.is_empty() { title } else if name.is_empty() || name == id { title_case(id) } else { name },
+        about: f.get("description"),
+        body: f.body.clone(),
+    }
+}
+
+/// Reads every `*.md` in `dir` as a co-worker, in name order.
+pub fn load_team(dir: str) -> Vec<Coworker> needs { std.sys.Fs } {
+    let team: Vec<Coworker> = []
+    let files: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let id = e.name.strip_suffix(".md") ?? continue
+        if slug(id) == id { files.push(e.name.clone()) }
+    }
+    files.sort()
+    for file in files {
+        let text = std.sys.Fs.read_text(std.path.join(dir, file)) ?? continue
+        let id = file[0..file.len() - 3].clone()
+        team.push(Coworker.parse(id, text))
+    }
+    give_desks(mut team)
+    team
+}
+
+/// Seats everyone: first those whose file names a free desk, then the rest wherever there is room.
+/// Anyone past the last desk stays out, with `desk` left at [[DESKS]].
+pub fn give_desks(mut team: Vec<Coworker>) {
+    let taken: Vec<bool> = Vec.filled(DESKS.to_u64(), false)
+    for i in 0..team.len() {
+        let d = team[i].desk.to_u64()
+        if d < taken.len() && !taken[d] { taken[d] = true } else { team[i].desk = DESKS }
+    }
+    // The middle of the room fills first.
+    let order: [u32; 12] = [2, 3, 8, 9, 1, 4, 7, 10, 0, 5, 6, 11]
+    for i in 0..team.len() {
+        if team[i].desk < DESKS { continue }
+        for d in order {
+            if !taken[d.to_u64()] { taken[d.to_u64()] = true; team[i].desk = d; break }
+        }
+    }
+}
+
+/// Reads every `<id>/SKILL.md` in `dir`.
+pub fn load_skills(dir: str) -> Vec<Skill> needs { std.sys.Fs } {
+    let ids: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] { if slug(e.name) == e.name { ids.push(e.name.clone()) } }
+    ids.sort()
+    let out: Vec<Skill> = []
+    for id in ids {
+        let text = std.sys.Fs.read_text(std.path.join(std.path.join(dir, id), "SKILL.md")) ?? continue
+        out.push(Skill.parse(id, text))
+    }
+    out
+}
+
+test "a co-worker survives a trip through its file" {
+    let c = Coworker.parse("bex", "---\nname: Bex\nrole: Builder\ndescription: Says \"no\" kindly\naccess: write\nskills: [debugging]\nhair: curls\nwears: [glasses, cap]\ntop: \"#db5a42\"\ndesk: 4\nask_1: Fix this?\n---\nYou are Bex.\n")
+    assert c.looks.hair == 3 && c.looks.wears == 5 && c.looks.top == 0xdb5a42
+    let d = Coworker.parse("bex", c.to_file())
+    assert d.name == "Bex" && d.about == "Says \"no\" kindly" && d.access == "write" && d.desk == 4
+    assert d.looks.hair_color == c.looks.hair_color && d.looks.wears == 5
+    assert d.skills == ["debugging"] && d.ask == ["Fix this?"] && d.persona == "You are Bex."
+}
+
+test "a Claude Code subagent file works as it is" {
+    let c = Coworker.parse("code-reviewer", "---\nname: code-reviewer\ndescription: Expert code review specialist.\ntools: Read, Grep, Glob, Bash\nmodel: inherit\n---\n\nYou are a senior code reviewer.\n")
+    assert c.name == "Code Reviewer"
+    assert c.access == "read"
+    assert c.looks.skin != 0 && c.looks.top != 0
+    assert Coworker.parse("code-reviewer", "").looks.top == c.looks.top
+}
+
+test "ids cannot leave their folder" {
+    assert slug("../../etc/passwd") == "etc-passwd"
+    assert slug("  Mei Ling!! ") == "mei-ling"
+    assert slug("---") == ""
+}
+
+test "nobody shares a desk" {
+    let team: Vec<Coworker> = []
+    for i in 0..13u32 { team.push(Coworker.parse("p$i", if i < 2 { "---\ndesk: 5\n---\n" } else { "" })) }
+    give_desks(mut team)
+    let seen: Vec<u32> = []
+    for c in team { if c.desk < DESKS { assert !seen.contains(c.desk); seen.push(c.desk) } }
+    assert seen.len() == 12
+    assert team[0].desk == 5
+}

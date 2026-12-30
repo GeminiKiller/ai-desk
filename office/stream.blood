@@ -1,0 +1,291 @@
+/// Reads what Claude Code and Codex print while they work, one JSON object per line.
+namespace office
+
+/// Something worth showing while a co-worker is busy.
+@derive(std.Eq, std.Show)
+pub enum Beat {
+    /// More of the reply.
+    Text { text: str },
+    /// What they are doing, in a few words.
+    Step { text: str },
+    /// The reply so far was only thinking aloud. Start again with what comes next.
+    Fresh,
+}
+
+/// What came of asking.
+@derive(std.Eq, std.Show)
+pub struct Answer {
+    pub text: str = "",
+    /// The conversation to pick up next time.
+    pub session: str = "",
+    /// Why there is no answer, in words for the person at the desk.
+    pub trouble: str = "",
+    pub done: bool = false,
+}
+
+/// One line of `claude -p --output-format stream-json`.
+pub fn Answer.claude_line(mut a: Answer, line: str) -> Vec<Beat> {
+    let beats: Vec<Beat> = []
+    let _: Option<()> = try a.read_claude(line, mut beats)
+    beats
+}
+
+priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(line)
+    let root = std.json.Cursor.new(bytes)
+    let kind = root.str_or("type", "")?
+    // Lines from subagents carry the call they belong to. Only the co-worker's own words count.
+    if root.opt_str("parent_tool_use_id")? is .Some(_) { return }
+    if kind == "system" {
+        if root.str_or("subtype", "")? == "init" { a.session = root.str_or("session_id", "")? }
+    } else if kind == "stream_event" {
+        let event = root.field("event")?
+        let what = event.str_or("type", "")?
+        if what == "message_start" && !a.text.is_empty() {
+            a.text = ""
+            beats.push(.Fresh)
+        } else if what == "content_block_delta" {
+            let delta = event.field("delta")?
+            if delta.str_or("type", "")? == "text_delta" {
+                let more = delta.str_or("text", "")?
+                a.text = "${a.text}$more"
+                beats.push(Beat.Text { text: more })
+            }
+        }
+    } else if kind == "assistant" {
+        let content = root.field("message")?.field("content")?
+        while content.next_elem()? is .Some(part) {
+            if part.str_or("type", "")? != "tool_use" { continue }
+            let input = part.field("input")?
+            beats.push(Beat.Step { text: tool_step(part.str_or("name", "")?, input)? })
+        }
+    } else if kind == "result" {
+        a.done = true
+        let session = root.str_or("session_id", "")?
+        if !session.is_empty() { a.session = session }
+        let result = root.str_or("result", "")?
+        if root.bool_or("is_error", false)? || root.str_or("subtype", "success")? != "success" {
+            a.trouble = plain_trouble(if result.is_empty() { root.str_or("subtype", "")? } else { result })
+        } else if !result.trim().is_empty() {
+            a.text = result
+        }
+    }
+}
+
+priv fn tool_step(name: str, input: std.json.Cursor) -> str fails { std.json.Bad } {
+    let path = input.str_or("file_path", "")?
+    let file = if path.is_empty() { "a file" } else { last_part(path) }
+    match name {
+        "Read" => "Reading $file",
+        "Edit" | "MultiEdit" | "NotebookEdit" => "Changing $file",
+        "Write" => "Writing $file",
+        "Glob" | "Grep" => "Looking through the files",
+        "WebSearch" => "Searching the web for ${input.str_or("query", "something")?}",
+        "WebFetch" => "Reading a web page",
+        "Bash" | "PowerShell" => "Running a command",
+        _ => "Working",
+    }
+}
+
+priv fn last_part(path: str) -> str {
+    let last = path.clone()
+    for p in path.replace("\\", "/").split("/") { if !p.is_empty() { last = p.clone() } }
+    last
+}
+
+/// An error from a command line tool, said so that anyone knows what to do next.
+pub fn plain_trouble(raw: str) -> str {
+    let low = std.text.ascii_lower_str(raw)
+    if low.contains("not logged in") || low.contains("/login") || low.contains("invalid api key") || low.contains("401") || low.contains("unauthorized") {
+        return "The AI isn't signed in. Open Settings, then Connect an AI, to see how to sign in."
+    }
+    if low.contains("usage limit") || low.contains("limit reached") || low.contains("rate limit") || low.contains("429") || low.contains("hit your limit") {
+        return "Your AI plan has reached its limit for now. It said: ${short(raw)}"
+    }
+    if low.contains("credit balance") { return "The API account behind your AI is out of credit. It said: ${short(raw)}" }
+    if low.contains("error_max_turns") { return "That took more steps than one reply allows. Ask for a smaller piece." }
+    "Something went wrong. The AI said: ${short(raw)}"
+}
+
+pub fn short(text: str) -> str {
+    let one = text.replace("\n", " ").trim().clone()
+    if one.len() <= 240 { return one }
+    "${one[0..one.floor_char_boundary(240)]}..."
+}
+
+/// Where the talk with `codex app-server` has got to.
+@derive(Copy, std.Eq, std.Show)
+pub enum Stage { Hello, Thread, Turn, Done }
+
+/// The conversation with `codex app-server`, which speaks JSON-RPC over its input and output.
+pub struct Codex {
+    pub answer: Answer,
+    pub stage: Stage,
+    /// Set when the saved conversation is gone and a new one has to start.
+    pub lost_thread: bool,
+    model: str,
+    folder: str,
+    sandbox: str,
+    web: bool,
+    briefing: str,
+    ask: str,
+}
+
+pub fn Codex.new(c: Coworker, folder: str, briefing: str, ask: str, session: str) -> Codex {
+    Codex {
+        answer: Answer { session: session.clone() },
+        stage: .Hello,
+        lost_thread: false,
+        model: c.model.clone(),
+        folder: folder.clone(),
+        sandbox: match c.access { "write" => "workspace-write", "full" => "danger-full-access", _ => "read-only" },
+        web: c.web,
+        briefing: briefing.clone(),
+        ask: ask.clone(),
+    }
+}
+
+
+/// The first thing to send.
+pub fn Codex.hello(c: Codex) -> str {
+    let _ = c
+    "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"deskmates\",\"title\":\"Deskmates\",\"version\":\"0.1.0\"}}}\n"
+}
+
+/// Opens the saved conversation, or a new one.
+priv fn Codex.open_thread(mut c: Codex) -> str {
+    c.stage = .Thread
+    let model = if c.model.is_empty() { "" } else { "\"model\":${js(c.model)}," }
+    let search = if c.web { "live" } else { "disabled" }
+    let common = "$model\"cwd\":${js(c.folder)},\"approvalPolicy\":\"never\",\"sandbox\":${js(c.sandbox)},\"config\":{\"web_search\":${js(search)}},\"developerInstructions\":${js(c.briefing)}"
+    if c.answer.session.is_empty() {
+        "{\"id\":2,\"method\":\"thread/start\",\"params\":{$common}}\n"
+    } else {
+        "{\"id\":2,\"method\":\"thread/resume\",\"params\":{\"threadId\":${js(c.answer.session)},\"excludeTurns\":true,$common}}\n"
+    }
+}
+
+/// Takes one line from the server. Returns what to send back and what to show.
+pub fn Codex.line(mut c: Codex, line: str) -> (str, Vec<Beat>) {
+    let beats: Vec<Beat> = []
+    let send: Option<str> = try c.read(line, mut beats)
+    (send ?? "", beats)
+}
+
+priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(line)
+    let root = std.json.Cursor.new(bytes)
+    let method = root.str_or("method", "")?
+    let has_id = root.get_field("id")? is .Some(_)
+    if method.is_empty() {
+        let id = root.u64_or("id", 0)?
+        if root.get_field("error")? is .Some(e) {
+            let why = e.str_or("message", "unknown error")?
+            if id == 2 && !c.answer.session.is_empty() {
+                // The saved conversation is gone, so start over with a clean one.
+                c.answer.session = ""
+                c.lost_thread = true
+                return c.open_thread()
+            }
+            c.fail(why)
+            return ""
+        }
+        if id == 1 { return "{\"method\":\"initialized\"}\n${c.open_thread()}" }
+        if id == 2 {
+            c.answer.session = root.field("result")?.field("thread")?.str_or("id", "")?
+            c.stage = .Turn
+            return "{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":${js(c.answer.session)},\"input\":[{\"type\":\"text\",\"text\":${js(c.ask)}}]}}\n"
+        }
+        return ""
+    }
+    if has_id {
+        // Codex asks before it steps outside the sandbox. Nobody is there to say yes.
+        let id = std.bytes.to_str(root.field("id")?.raw()?) ?? "0"
+        return "{\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Not available in this office\"}}\n"
+    }
+    let params = root.get_field("params")? ?? return ""
+    if method == "item/agentMessage/delta" {
+        let more = params.str_or("delta", "")?
+        c.answer.text = "${c.answer.text}$more"
+        beats.push(Beat.Text { text: more })
+    } else if method == "item/started" {
+        let item = params.field("item")?
+        let kind = item.str_or("type", "")?
+        if kind == "agentMessage" && !c.answer.text.is_empty() { c.answer.text = ""; beats.push(.Fresh) }
+        let step = match kind {
+            "commandExecution" => "Running a command",
+            "fileChange" => "Changing files",
+            "webSearch" => "Searching the web",
+            "reasoning" => "Thinking it through",
+            _ => "",
+        }
+        if !step.is_empty() { beats.push(Beat.Step { text: step }) }
+    } else if method == "item/completed" {
+        let item = params.field("item")?
+        if item.str_or("type", "")? == "agentMessage" {
+            let whole = item.str_or("text", "")?
+            if !whole.is_empty() { c.answer.text = whole }
+        }
+    } else if method == "error" {
+        if !params.bool_or("willRetry", false)? { c.fail(params.field("error")?.str_or("message", "")?) }
+    } else if method == "turn/completed" {
+        let turn = params.field("turn")?
+        let status = turn.str_or("status", "")?
+        if status == "failed" && c.answer.trouble.is_empty() {
+            let why = match (turn.get_field("error")?) { .Some(e) => e.str_or("message", "") ?? "", .None => "" }
+            c.fail(why)
+        }
+        c.answer.done = true
+        c.stage = .Done
+    }
+    ""
+}
+
+priv fn Codex.fail(mut c: Codex, why: str) {
+    c.answer.trouble = plain_trouble(why)
+    c.answer.done = true
+    c.stage = .Done
+}
+
+test "a Claude reply builds up, and the last message wins" {
+    let a = Answer {}
+    assert a.claude_line("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}").len() == 0
+    assert a.session == "s1"
+    let _ = a.claude_line("{\"type\":\"stream_event\",\"event\":{\"type\":\"message_start\"}}")
+    assert a.claude_line("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Let me look.\"}}}") == [Beat.Text { text: "Let me look." }]
+    assert a.claude_line("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/x/notes.md\"}}]}}") == [Beat.Step { text: "Reading notes.md" }]
+    assert a.claude_line("{\"type\":\"stream_event\",\"event\":{\"type\":\"message_start\"}}") == [Beat.Fresh]
+    let _ = a.claude_line("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Done.\",\"session_id\":\"s2\"}")
+    assert a.done && a.text == "Done." && a.session == "s2" && a.trouble == ""
+}
+
+test "a signed-out Claude says what to do" {
+    let a = Answer {}
+    let _ = a.claude_line("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Not logged in \\u00b7 Please run /login\",\"session_id\":\"s\"}")
+    assert a.trouble.contains("signed in")
+    assert a.claude_line("not json").len() == 0
+}
+
+test "the talk with Codex goes hello, thread, turn, reply" {
+    let bex = Coworker.parse("bex", "---\naccess: write\n---\n")
+    let c = Codex.new(bex, "/work", "You are Bex.", "Hi \"there\"", "")
+    assert c.hello().contains("initialize")
+    let (open, _) = c.line("{\"id\":1,\"result\":{}}")
+    assert open.contains("initialized") && open.contains("thread/start") && open.contains("workspace-write")
+    let (turn, _) = c.line("{\"id\":2,\"result\":{\"thread\":{\"id\":\"t9\"}}}")
+    assert turn.contains("turn/start") && turn.contains("t9") && turn.contains("Hi \\\"there\\\"")
+    let (_, beats) = c.line("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"Yo\"}}")
+    assert beats == [Beat.Text { text: "Yo" }]
+    let (no, _) = c.line("{\"id\":\"r1\",\"method\":\"item/commandExecution/requestApproval\",\"params\":{}}")
+    assert no.contains("\"r1\"") && no.contains("error")
+    let _ = c.line("{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"status\":\"completed\"}}}")
+    assert c.answer.done && c.answer.text == "Yo" && c.answer.session == "t9"
+}
+
+test "a lost Codex conversation starts over" {
+    let c = Codex.new(Coworker.parse("bex", ""), "/work", "", "Hi", "old")
+    let (open, _) = c.line("{\"id\":1,\"result\":{}}")
+    assert open.contains("thread/resume") && open.contains("old")
+    let (again, _) = c.line("{\"id\":2,\"error\":{\"code\":-1,\"message\":\"no rollout found\"}}")
+    assert again.contains("thread/start") && c.lost_thread && !c.answer.done
+}

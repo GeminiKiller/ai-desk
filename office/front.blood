@@ -1,0 +1,98 @@
+/// Reads the block of `key: value` lines that opens a co-worker or skill file. It takes the plain
+/// YAML that people write there: quoted text, `[a, b]` lists, `- a` lists and folded text.
+namespace office
+
+pub struct Front {
+    pub keys: Vec<(str, str)>,
+    pub body: str,
+}
+
+pub fn Front.parse(text: str) -> Front {
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(l.trim_end().clone()) }
+    let front = Front { keys: [], body: text.trim().clone() }
+    if lines.len() == 0 || lines[0].trim() != "---" { return front }
+    let i: u64 = 1
+    let closed = false
+    while i < lines.len() {
+        let line = lines[i]
+        i += 1
+        if line.trim() == "---" { closed = true; break }
+        if line.trim().is_empty() || line.trim().starts_with("#") { continue }
+        let colon = line.find(":") ?? continue
+        let key = std.text.ascii_lower_str(line[0..colon].trim())
+        let value = line[colon + 1..line.len()].trim().clone()
+        // Text or a list that carries on below, indented.
+        if value.is_empty() || value == ">" || value == "|" || value == ">-" || value == "|-" {
+            let parts: Vec<str> = []
+            while i < lines.len() {
+                let more = lines[i]
+                let inner = more.trim()
+                if !(more.starts_with(" ") || more.starts_with("-")) || inner == "---" || inner.is_empty() { break }
+                parts.push(if inner.starts_with("- ") { unquote(inner[2..inner.len()].trim()) } else { inner.clone() })
+                i += 1
+            }
+            value = std.text.join(parts, if value.is_empty() { ", " } else { " " })
+        }
+        front.keys.push((key, unquote(value)))
+    }
+    if !closed { return Front { keys: [], body: text.trim().clone() } }
+    let rest: Vec<str> = []
+    while i < lines.len() { rest.push(lines[i].clone()); i += 1 }
+    front.body = std.text.join(rest, "\n").trim().clone()
+    front
+}
+
+priv fn unquote(s: str) -> str {
+    let n = s.len()
+    if n < 2 { return s.clone() }
+    if s.starts_with("\"") && s.ends_with("\"") {
+        let inner = s[1..n - 1].clone()
+        return inner.replace("\\\"", "\"").replace("\\n", "\n")
+    }
+    if s.starts_with("'") && s.ends_with("'") {
+        let inner = s[1..n - 1].clone()
+        return inner.replace("''", "'")
+    }
+    s.clone()
+}
+
+pub fn Front.get(f: Front, key: str) -> str {
+    for (k, v) in f.keys { if k == key { return v.clone() } }
+    ""
+}
+
+/// A list value, written as `[a, b]`, `a, b` or one item per line.
+pub fn Front.list(f: Front, key: str) -> Vec<str> {
+    let raw = f.get(key)
+    let text = raw.trim().clone()
+    if text.starts_with("[") && text.ends_with("]") { text = text[1..text.len() - 1].clone() }
+    let out: Vec<str> = []
+    for item in text.split(",") {
+        let one = unquote(item.trim())
+        if !one.is_empty() { out.push(one) }
+    }
+    out
+}
+
+/// A value safe to write back after `key: `.
+pub fn quoted(text: str) -> str {
+    let one = text.replace("\r", "").replace("\n", " ").trim().clone()
+    "\"${one.replace("\"", "\\\"")}\""
+}
+
+test "front matter reads quotes, lists and folded text" {
+    let f = Front.parse("---\nname: Bex\nrole: \"Builder: the blunt one\"\nskills: [debugging, small-diffs]\ntools:\n  - Read\n  - Grep\ndescription: >\n  Builds things\n  and says so.\n---\n\nYou are Bex.\n")
+    assert f.get("name") == "Bex"
+    assert f.get("role") == "Builder: the blunt one"
+    assert f.list("skills") == ["debugging", "small-diffs"]
+    assert f.list("tools") == ["Read", "Grep"]
+    assert f.get("description") == "Builds things and says so."
+    assert f.body == "You are Bex."
+}
+
+test "a file without front matter is all body" {
+    let f = Front.parse("Just words.\n---\nmore")
+    assert f.keys.len() == 0
+    assert f.body.starts_with("Just words.")
+}

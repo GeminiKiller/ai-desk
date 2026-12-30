@@ -1,0 +1,330 @@
+/// Finds the AI programs on this computer and runs them. The office only ever starts the programs
+/// their makers ship, with the sign-in you already gave them. It never sees a password or a key.
+namespace office
+
+@derive(std.Json)
+pub struct Tools {
+    pub claude: str = "",
+    pub claude_ready: bool = false,
+    pub claude_note: str = "",
+    @std.Json(rename: "chatgpt") pub codex: str = "",
+    @std.Json(rename: "chatgpt_ready") pub codex_ready: bool = false,
+    @std.Json(rename: "chatgpt_note") pub codex_note: str = "",
+    /// Options that older versions of `claude` do not know.
+    pub flags: Vec<str> = [],
+    pub looked: bool = false,
+}
+
+@derive(std.Json)
+struct ClaudeStatus {
+    @std.Json(rename: "loggedIn") logged_in: bool = false,
+    @std.Json(rename: "authMethod") method: str = "",
+}
+
+/// Longest a single reply may take.
+priv const PATIENCE_NS: u64 = 900_000_000_000
+
+priv const SECOND: i64 = 1_000_000_000
+
+/// Where `name` is installed. A program started by a double click often gets a shorter `PATH` than a
+/// terminal does, so this also looks where the installers put things.
+pub fn find_program(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.which(name, std.sys.WhichMode.AllowScripts) is .Some(path) { return path }
+    let home = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? ""
+    let windows = std.path.host_flavor() is .Windows
+    let dirs = [
+        "$home/.local/bin", "$home/.claude/local", "$home/.codex/bin", "/opt/homebrew/bin", "/usr/local/bin",
+        "$home/.npm-global/bin", "$home/.bun/bin", "$home/.volta/bin", "$home/AppData/Roaming/npm", "$home/AppData/Local/Programs/codex",
+    ]
+    for dir in dirs {
+        if windows {
+            for end in [".exe", ".cmd"] {
+                let path = "$dir/$name$end"
+                if std.sys.Fs.exists(path) ?? false { return path }
+            }
+        } else {
+            let path = "$dir/$name"
+            if std.sys.Fs.exists(path) ?? false { return path }
+        }
+    }
+    ""
+}
+
+/// `program` with `args`, through the Windows shell when it is a script that Windows can't start
+/// by itself.
+priv fn command_for(program: str, args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+    if std.path.host_flavor() is .Windows && std.text.ascii_lower_str(program).ends_with(".cmd") {
+        let line = "\"$program\""
+        for a in args { line = "$line \"${a.replace("\"", "\\\"")}\"" }
+        return std.sys.shell_command(line)
+    }
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd
+}
+
+/// Runs a quick question like `claude auth status`. Returns what it printed and whether it was
+/// happy.
+priv fn ask_program(program: str, args: Vec<str>) -> (str, bool) needs { std.sys.Env, std.sys.Process } {
+    let cmd = command_for(program, args)
+    cmd.timeout_ns = 20_000_000_000
+    let out: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+    match out {
+        .Some(o) => ("${o.stdout}\n${o.stderr}", o.status == std.sys.Exit.Code { code: 0 }),
+        .None => ("", false),
+    }
+}
+
+/// Looks for Claude Code and Codex and asks each whether it is signed in.
+pub fn look_for_tools() -> Tools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let t = Tools { claude: find_program("claude"), codex: find_program("codex"), looked: true }
+    if !t.claude.is_empty() {
+        let (text, _) = ask_program(t.claude, ["auth", "status"])
+        let open = text.find("{") ?? 0
+        let close = text.rfind("}") ?? 0
+        let status: Option<ClaudeStatus> = if close > open { try std.json.decode<ClaudeStatus>(text[open..close + 1].clone()) } else { .None }
+        if status is .Some(s) {
+            t.claude_ready = s.logged_in
+            let low = std.text.ascii_lower_str(s.method)
+            t.claude_note = if !s.logged_in { "" } else if low.contains("api") || low.contains("key") { "Uses an API key, so each reply is billed to that account." } else { "Uses your Claude sign-in." }
+        }
+        let (help, _) = ask_program(t.claude, ["--help"])
+        for flag in ["--restricted", "--permission-prompts", "--system-prompt-snapshot", "--strict-mcp-config"] {
+            if help.contains(flag) { t.flags.push(flag.clone()) }
+        }
+    }
+    if !t.codex.is_empty() {
+        let (text, ok) = ask_program(t.codex, ["login", "status"])
+        let low = std.text.ascii_lower_str(text)
+        t.codex_ready = ok && !low.contains("not logged in")
+        t.codex_note = if !t.codex_ready { "" } else if low.contains("api key") { "Uses an API key, so each reply is billed to that account." } else { "Uses your ChatGPT sign-in." }
+    }
+    t
+}
+
+/// The command line for one Claude Code reply. The message itself goes in on standard input, so it
+/// never shows in the list of running programs.
+pub fn claude_args(c: Coworker, flags: Vec<str>, briefing: str, session: str) -> Vec<str> {
+    let args: Vec<str> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--system-prompt", briefing.clone()]
+    let tools: Vec<str> = match c.access {
+        "talk" => [],
+        "write" => ["Read", "Glob", "Grep", "Edit", "Write"],
+        "full" => ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
+        _ => ["Read", "Glob", "Grep"],
+    }
+    if c.web { tools.push("WebSearch") }
+    args.push("--tools")
+    args.push(std.text.join(tools, ","))
+    if tools.len() > 0 {
+        args.push("--allowedTools")
+        args.push(std.text.join(tools, ","))
+    }
+    // Keeps file tools inside the shared folder and leaves out personal and project settings.
+    if flags.contains("--restricted") && c.access != "full" { args.push("--restricted") }
+    if flags.contains("--strict-mcp-config") { args.push("--strict-mcp-config") }
+    if flags.contains("--permission-prompts") { args.push("--permission-prompts"); args.push("none") }
+    if flags.contains("--system-prompt-snapshot") { args.push("--system-prompt-snapshot"); args.push("off") }
+    if !c.model.is_empty() && c.model != "inherit" { args.push("--model"); args.push(c.model.clone()) }
+    if !session.is_empty() { args.push("--resume"); args.push(session.clone()) }
+    args
+}
+
+/// A program at work, read line by line.
+priv struct Pipe { io: std.sys.IoChild, buf: std.bytes.Bytes, errors: str, over: bool }
+
+priv fn Pipe.open(cmd: std.sys.Command) -> Pipe needs { std.sys.Process } fails { std.sys.IoError } {
+    let opts = std.sys.SpawnOptions.piped()
+    // Its own group, so that stopping it also stops whatever it started.
+    opts.own_group = true
+    Pipe { io: std.sys.spawn_io(cmd, opts)?, buf: std.bytes.Bytes.new(), errors: "", over: false }
+}
+
+/// Reads what has arrived, waiting up to a fifth of a second. Returns the complete lines.
+priv fn Pipe.lines(mut p: Pipe) -> Vec<str> {
+    let got: Option<u64> = try p.io.read_stdout_within(mut p.buf, 200_000_000)
+    // `.None` is only "nothing yet", unless the program has gone.
+    if got is .Some(n) { if n == 0 { p.over = true } }
+    else if (p.io.try_wait() ?? .None) is .Some(_) { p.over = true }
+    let noise = std.bytes.Bytes.new()
+    let _: Option<u64> = try p.io.read_stderr_within(mut noise, 0)
+    if noise.len() > 0 && p.errors.len() < 4000 { p.errors = "${p.errors}${std.text.from_utf8_lossy(noise.view_of())}" }
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..p.buf.len() {
+        if p.buf.view_of()[i] == 10 {
+            out.push(std.text.from_utf8_lossy(p.buf.view_of()[start..i]))
+            start = i + 1
+        }
+    }
+    let rest = p.buf.view_of()[start..p.buf.len()].to_vec()
+    if p.over && rest.len() > 0 { out.push(std.text.from_utf8_lossy(rest)); rest.clear() }
+    p.buf.clear()
+    p.buf.push_bytes(rest)
+    out
+}
+
+/// One reply from Claude Code.
+pub fn ask_claude(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, session: str) -> Answer
+    needs { Room, std.sys.Clock, std.sys.Env, std.sys.Process }
+{
+    let cmd = command_for(tools.claude, claude_args(c, tools.flags, briefing, session))
+    cmd.cwd = folder.clone()
+    let a = Answer { session: session.clone() }
+    let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Claude Code did not start. The computer said: $e", done: true } }
+    let _: Option<()> = try p.io.write_all(std.bytes.of_str(job.text))
+    p.io.close_stdin()
+    let until = std.sys.Clock.now() + PATIENCE_NS
+    while !p.over && !a.done {
+        if Room.stopped(job.id) || std.sys.Clock.now() > until { break }
+        for line in p.lines() { for beat in a.claude_line(line) { Room.beat(job, beat) } }
+    }
+    finish(mut a, p.errors)
+    let Pipe { io, .. } = move p
+    io.abort()
+    a
+}
+
+/// One reply from ChatGPT, through Codex.
+pub fn ask_codex(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str, session: str) -> Answer
+    needs { Room, std.sys.Clock, std.sys.Env, std.sys.Process }
+{
+    let cmd = command_for(tools.codex, ["app-server"])
+    cmd.cwd = folder.clone()
+    let talk = Codex.new(c, folder, briefing, job.text, session)
+    let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Codex did not start. The computer said: $e", done: true } }
+    let _: Option<()> = try p.io.write_all(std.bytes.of_str(talk.hello()))
+    let until = std.sys.Clock.now() + PATIENCE_NS
+    while !p.over && !talk.answer.done {
+        if Room.stopped(job.id) || std.sys.Clock.now() > until { break }
+        for line in p.lines() {
+            let (send, beats) = talk.line(line)
+            for beat in beats { Room.beat(job, beat) }
+            if !send.is_empty() {
+                let _: Option<()> = try p.io.write_all(std.bytes.of_str(send))
+            }
+        }
+    }
+    let a = talk.answer.clone()
+    finish(mut a, p.errors)
+    let Pipe { io, .. } = move p
+    io.abort()
+    a
+}
+
+/// One reply from any program that reads a question on standard input and prints the answer, such
+/// as `ollama run llama3.2`. It keeps no memory, so the recent chat goes along each time.
+pub fn ask_command(job: Job, line: str, folder: str, briefing: str, recent: str) -> Answer
+    needs { Room, std.sys.Clock, std.sys.Env, std.sys.Process }
+{
+    let cmd = std.sys.shell_command(line)
+    cmd.cwd = folder.clone()
+    let a = Answer {}
+    let p = Pipe.open(cmd) catch { e => return Answer { trouble: "That command did not start. The computer said: $e", done: true } }
+    let past = if recent.is_empty() { "" } else { "# The chat so far\n\n$recent\n\n" }
+    let _: Option<()> = try p.io.write_all(std.bytes.of_str("$briefing\n\n$past# The message to answer now\n\n${job.text}\n"))
+    p.io.close_stdin()
+    let until = std.sys.Clock.now() + PATIENCE_NS
+    while !p.over {
+        if Room.stopped(job.id) || std.sys.Clock.now() > until { break }
+        for raw in p.lines() {
+            let more = "${strip_ansi(raw)}\n"
+            a.text = "${a.text}$more"
+            Room.beat(job, Beat.Text { text: more })
+        }
+    }
+    a.text = a.text.trim().clone()
+    a.done = p.over
+    finish(mut a, p.errors)
+    let Pipe { io, .. } = move p
+    io.abort()
+    a
+}
+
+/// Runs `codex login`, which opens OpenAI's own sign-in page in the browser and keeps the result in
+/// Codex's own folder. The office learns only that it finished.
+pub fn sign_in_to_chatgpt(codex: str) needs { Room, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    let p = Pipe.open(command_for(codex, ["login"])) catch { _ => return }
+    p.io.close_stdin()
+    let until = std.sys.Clock.now() + 300_000_000_000
+    while !p.over && !Room.closing() && std.sys.Clock.now() < until { let _ = p.lines() }
+    let Pipe { io, .. } = move p
+    io.abort()
+}
+
+/// Opens a folder or a web address the way a double click would.
+pub fn open_for_user(what: str) needs { std.sys.Process, std.sys.Env } {
+    let cmd = if std.path.host_flavor() is .Windows { std.sys.command("explorer.exe") }
+        else if (std.sys.Env.var("HOME") ?? "").starts_with("/Users/") { std.sys.command("/usr/bin/open") }
+        else { std.sys.command("xdg-open") }
+    cmd.args = [what.clone()]
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd.timeout_ns = 5_000_000_000
+    let _: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+}
+
+/// Fills in why there is no answer when the program ended without one.
+priv fn finish(mut a: Answer, errors: str) {
+    if !a.text.is_empty() || !a.trouble.is_empty() { return }
+    let said = strip_ansi(errors)
+    a.trouble = if said.trim().is_empty() { "The AI ended without saying anything. Try once more." } else { plain_trouble(said) }
+}
+
+/// Terminal colour codes mean nothing in a chat bubble.
+priv fn strip_ansi(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let state: u32 = 0
+    for b in std.bytes.of_str(text) {
+        if state == 1 { state = if b == 91 { 2 } else { 0 }; continue }
+        if state == 2 { if b >= 64 && b <= 126 { state = 0 }; continue }
+        if b == 27 { state = 1; continue }
+        if b == 13 || (b < 32 && b != 9 && b != 10) { continue }
+        out.push_byte(b)
+    }
+    out.to_str() ?? ""
+}
+
+/// Practice mode: a scripted reply, so the office works before any AI is connected. It says what
+/// it is.
+pub fn practice(job: Job, c: Coworker, team: Vec<Coworker>) -> Answer needs { Room, std.sys.Clock } {
+    let opener = if job.kind is .Standup {
+        "${c.name} here, ready to go."
+    } else if job.kind is .Handoff {
+        "Got it, thanks for passing this over."
+    } else if job.kind is .WrapUp {
+        "The others have answered, so that's everything from us."
+    } else {
+        "Hi, ${c.name} here. My role: ${std.text.ascii_lower_str(c.role)}. What I do: ${std.text.ascii_lower_str(c.about)}"
+    }
+    let text = "$opener\n\nThis is practice mode: I'm following a script, not thinking. Connect Claude or ChatGPT in Settings and I'll answer properly."
+    if job.kind is .Ask && c.id == "marlo" && team.len() > 1 {
+        for t in team { if t.id != c.id && t.desk < DESKS { text = "$text\n\nHere's how passing work along looks.\n\n@${t.id}: say hello and tell us what you do."; break } }
+    }
+    std.sys.Clock.sleep(std.time.Duration { ns: SECOND })
+    let a = Answer {}
+    let word = ""
+    for raw in text.split(" ") {
+        if Room.stopped(job.id) { break }
+        word = if a.text.is_empty() { raw.clone() } else { " $raw" }
+        a.text = "${a.text}$word"
+        Room.beat(job, Beat.Text { text: word })
+        std.sys.Clock.sleep(std.time.Duration { ns: 45_000_000 })
+    }
+    a.done = true
+    a
+}
+
+test "Claude gets only the tools the co-worker may use" {
+    let all: Vec<str> = ["--restricted", "--permission-prompts", "--strict-mcp-config", "--system-prompt-snapshot"]
+    let talk = claude_args(Coworker.parse("a", "---\naccess: talk\n---\n"), all, "hi", "")
+    assert talk.contains("") && !talk.contains("--allowedTools") && talk.contains("--restricted") && !talk.contains("--resume")
+    let write = claude_args(Coworker.parse("a", "---\naccess: write\nweb: yes\n---\n"), all, "hi", "s1")
+    assert write.contains("Read,Glob,Grep,Edit,Write,WebSearch") && write.contains("--resume") && write.contains("s1")
+    let odd = claude_args(Coworker.parse("a", "---\naccess: everything please\n---\n"), all, "hi", "")
+    assert odd.contains("Read,Glob,Grep")
+    for a in write { assert !a.contains("dangerously") }
+}
+
+test "colour codes are removed" {
+    assert strip_ansi("\u{1b}[32mhi\u{1b}[0m\r") == "hi"
+}

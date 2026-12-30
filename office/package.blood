@@ -1,0 +1,11 @@
+/// The local server: it keeps the team, hands their work to Claude Code, ChatGPT or another model,
+/// and serves the page.
+Package {
+    name: "office"
+    entry: "office.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+}

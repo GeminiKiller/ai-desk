@@ -1,1 +1,8 @@
-Workspace { members: ["world"], toolchain: "0.0.26" }
+Workspace {
+    members: ["world", "office"]
+    toolchain: "0.0.26"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

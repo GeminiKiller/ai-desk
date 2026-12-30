@@ -1,0 +1,389 @@
+/// The office itself: who is here, what they are doing, what has been said, and what is waiting.
+/// Everything that changes goes through [[Room]], which tells every open page about it.
+namespace office
+
+@derive(std.Json)
+pub struct Line {
+    pub id: u64,
+    /// `you`, or a co-worker's id.
+    pub who: str,
+    pub text: str,
+    /// Milliseconds since 1970.
+    pub at: u64,
+    /// `say`, `ask` for work a teammate passed on, `team` for a teammate's answer, or `trouble`.
+    pub kind: str,
+}
+
+@derive(std.Json)
+pub struct Settings {
+    /// `auto`, `claude`, `chatgpt`, `command` or `practice`.
+    pub brain: str = "auto",
+    pub command: str = "",
+    /// Empty for the `shared` folder beside the program.
+    pub folder: str = "",
+    /// What the team calls you.
+    pub boss: str = "",
+    /// The welcome screen has been seen.
+    pub welcomed: bool = false,
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum JobKind { Ask, Handoff, WrapUp, Standup }
+
+@derive(std.Eq, std.Show)
+pub struct Job {
+    pub id: u64,
+    pub who: str,
+    pub text: str,
+    pub kind: JobKind,
+    /// The handoff round this belongs to, or 0.
+    pub round: u64,
+}
+
+pub enum Work {
+    Reply { job: Job, person: Coworker, plan: Plan },
+    Check,
+    SignIn,
+}
+
+/// Everything a worker needs to get one reply, copied out so that nothing is locked meanwhile.
+pub struct Plan {
+    pub brain: str,
+    pub command: str,
+    pub folder: str,
+    pub briefing: str,
+    pub session: str,
+    pub recent: str,
+    pub tools: Tools,
+    pub team: Vec<Coworker>,
+}
+
+/// Work one person passed on, and the answers so far.
+pub struct Round { id: u64, owner: str, left: u64, answers: Vec<(str, str)> }
+
+@derive(std.Json)
+pub struct Session { who: str, brain: str, id: str }
+
+pub struct Chat { who: str, lines: Vec<Line> }
+
+/// Where someone stands: the number the 3D world uses, the reply so far, and the latest step.
+pub struct Status { who: str, doing: u32 = 0, draft: str = "", step: str = "", job: u64 = 0, stop: bool = false }
+
+pub const IDLE: u32 = 0
+pub const THINKING: u32 = 1
+pub const WORKING: u32 = 2
+pub const TALKING: u32 = 3
+pub const READY: u32 = 4
+pub const STUCK: u32 = 5
+
+/// Lines kept per chat in memory and sent to the page. The files keep everything.
+pub const KEEP: u64 = 200
+/// The longest message taken from the page.
+pub const MAX_TEXT: u64 = 60_000
+
+pub struct State {
+    dir: str,
+    settings: Settings,
+    team: Vec<Coworker>,
+    /// Ready-made people who could be hired.
+    bench: Vec<Coworker>,
+    skills: Vec<Skill>,
+    tools: Tools,
+    chats: Vec<Chat>,
+    status: Vec<Status>,
+    sessions: Vec<Session>,
+    waiting: Vec<Job>,
+    rounds: Vec<Round>,
+    checks: bool,
+    signin: bool,
+    /// The sign-in window is open right now.
+    signing: bool,
+    /// Who still has to speak in the stand-up.
+    standing: Vec<u64>,
+    meeting: bool,
+    next: u64,
+    seq: u64,
+    closing: bool,
+    /// Messages for the open pages, sent once the lock is free.
+    news: Vec<str>,
+}
+
+pub fn js(text: str) -> str { std.json.encode<str>(text) }
+
+pub fn State.tell(mut s: State, body: str) {
+    s.seq += 1
+    s.news.push("{\"seq\":${s.seq},$body}")
+}
+
+pub fn State.person(s: State, id: str) -> Option<Coworker> {
+    for c in s.team { if c.id == id && c.desk < DESKS { return .Some(c.clone()) } }
+    .None
+}
+
+pub fn State.slot(mut s: State, who: str) -> u64 {
+    for i in 0..s.status.len() { if s.status[i].who == who { return i } }
+    s.status.push(Status { who: who.clone() })
+    s.status.len() - 1
+}
+
+pub fn State.set_doing(mut s: State, who: str, doing: u32, step: str) {
+    let i = s.slot(who)
+    if s.status[i].doing == doing && s.status[i].step == step { return }
+    s.status[i].doing = doing
+    s.status[i].step = step.clone()
+    s.tell("\"kind\":\"doing\",\"who\":${js(who)},\"doing\":$doing,\"step\":${js(step)}")
+}
+
+pub fn State.busy(s: State, who: str) -> bool {
+    for x in s.status { if x.who == who && x.job != 0 { return true } }
+    for j in s.waiting { if j.who == who { return true } }
+    false
+}
+
+/// Which AI answers for `c`, after `auto` is worked out.
+pub fn State.brain_for(s: State, c: Coworker) -> str {
+    let want = if c.brain.is_empty() { s.settings.brain.clone() } else { c.brain.clone() }
+    match want {
+        "claude" | "chatgpt" | "command" | "practice" => want,
+        _ => if s.tools.claude_ready { "claude" } else if s.tools.codex_ready { "chatgpt" } else if !s.settings.command.trim().is_empty() { "command" } else { "practice" },
+    }
+}
+
+pub fn State.folder(s: State) -> str {
+    if s.settings.folder.is_empty() { std.path.join(s.dir, "shared") } else { s.settings.folder.clone() }
+}
+
+pub fn State.queue(mut s: State, who: str, text: str, kind: JobKind, round: u64) -> u64 {
+    s.next += 1
+    s.waiting.push(Job { id: s.next, who: who.clone(), text: text.clone(), kind, round })
+    s.set_doing(who, THINKING, "")
+    s.next
+}
+
+/// The next reply that can start: the oldest one whose co-worker is free.
+pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
+    for i in 0..s.waiting.len() {
+        let job = s.waiting[i].clone()
+        let running = false
+        for x in s.status { if x.who == job.who && x.job != 0 { running = true } }
+        if running { continue }
+        let _: Option<Job> = try s.waiting.remove(i)
+        let c = s.person(job.who) ?? return .None
+        let at = s.slot(job.who)
+        s.status[at].job = job.id
+        s.status[at].stop = false
+        s.status[at].draft = ""
+        s.set_doing(job.who, THINKING, "")
+        let brain = s.brain_for(c)
+        let session = ""
+        for x in s.sessions { if x.who == c.id && x.brain == brain { session = x.id.clone() } }
+        let plan = Plan {
+            brain,
+            command: s.settings.command.clone(),
+            folder: s.folder(),
+            briefing: briefing(c, s.team, s.skills, s.settings.boss),
+            session,
+            recent: s.recent(c.id),
+            tools: s.tools.clone(),
+            team: s.team.clone(),
+        }
+        return .Some((job, c, plan))
+    }
+    .None
+}
+
+/// The last few lines of a chat as plain text, for programs that remember nothing. The newest line
+/// is the message being answered, so it stays out.
+pub fn State.recent(s: State, who: str) -> str {
+    let out: Vec<str> = []
+    for chat in s.chats {
+        if chat.who != who || chat.lines.len() < 2 { continue }
+        let end = chat.lines.len() - 1
+        for i in (if end > 12 { end - 12 } else { 0 })..end {
+            let l = chat.lines[i]
+            if l.kind == "trouble" { continue }
+            out.push("${if l.who == "you" { "Them" } else if l.who == who { "You" } else { l.who }}: ${l.text}")
+        }
+    }
+    std.text.join(out, "\n\n")
+}
+
+pub fn State.beat(mut s: State, job: Job, b: Beat) {
+    let i = s.slot(job.who)
+    if s.status[i].job != job.id { return }
+    match b {
+        .Text { text } => {
+            s.status[i].draft = "${s.status[i].draft}$text"
+            s.set_doing(job.who, TALKING, "")
+            s.tell("\"kind\":\"text\",\"who\":${js(job.who)},\"text\":${js(text)}")
+        }
+        .Step { text } => s.set_doing(job.who, WORKING, text)
+        .Fresh => {
+            s.status[i].draft = ""
+            s.tell("\"kind\":\"fresh\",\"who\":${js(job.who)}")
+        }
+    }
+}
+
+test "a reply with a handoff walks through the whole office" {
+    let s = test_state()
+    let id = s.queue("marlo", "Ship it", .Ask, 0)
+    let (job, c, plan) = s.take() ?? return
+    assert job.id == id && c.name == "Marlo" && plan.brain == "practice"
+    assert s.take() is .None
+    let first = s.settle(job, Answer { text: "On it.\n@bex: build the page", done: true }, 1)
+    assert first.len() == 2
+    let (work, bex, _) = s.take() ?? return
+    assert bex.id == "bex" && work.kind == JobKind.Handoff && work.text.contains("build the page")
+    // A teammate cannot pass it on again.
+    let _ = s.settle(work, Answer { text: "Built.\n@marlo: you do it", done: true }, 2)
+    let (last, m, _) = s.take() ?? return
+    assert m.id == "marlo" && last.kind == JobKind.WrapUp && last.text.contains("Built.")
+    let _ = s.settle(last, Answer { text: "Done. @bex: more", done: true }, 3)
+    assert s.take() is .None && s.waiting.len() == 0 && s.rounds.len() == 0
+}
+
+test "one person gets one job at a time, others carry on" {
+    let s = test_state()
+    let _ = s.queue("bex", "one", .Ask, 0)
+    let _ = s.queue("bex", "two", .Ask, 0)
+    let _ = s.queue("marlo", "three", .Ask, 0)
+    let (a, _, _) = s.take() ?? return
+    let (b, _, _) = s.take() ?? return
+    assert a.text == "one" && b.text == "three"
+    assert s.take() is .None
+    let _ = s.settle(a, Answer { text: "ok", done: true }, 1)
+    let (c, _, _) = s.take() ?? return
+    assert c.text == "two"
+}
+
+test "the office picks whichever AI is signed in, unless a person has their own" {
+    let s = test_state()
+    let bex = s.person("bex") ?? return
+    assert s.brain_for(bex) == "practice"
+    s.tools.codex_ready = true
+    assert s.brain_for(bex) == "chatgpt"
+    s.tools.claude_ready = true
+    assert s.brain_for(bex) == "claude"
+    s.settings.brain = "command"
+    assert s.brain_for(bex) == "command"
+    bex.brain = "chatgpt"
+    assert s.brain_for(bex) == "chatgpt"
+}
+
+priv fn test_state() -> State {
+    let s = State.new("/office")
+    s.team = [Coworker.parse("marlo", "---\nname: Marlo\nrole: Manager\ndesk: 2\n---\n"), Coworker.parse("bex", "---\nname: Bex\nrole: Builder\ndesk: 1\n---\n")]
+    s
+}
+
+pub fn State.new(dir: str) -> State {
+    State {
+        dir: dir.clone(), settings: Settings {}, team: [], bench: [], skills: [], tools: Tools {}, chats: [], status: [], sessions: [],
+        waiting: [], rounds: [], checks: true, signin: false, signing: false, standing: [], meeting: false, next: 0, seq: 0, closing: false, news: [],
+    }
+}
+
+pub fn State.say(mut s: State, chat: str, who: str, text: str, kind: str, at: u64) -> Line {
+    s.next += 1
+    let line = Line { id: s.next, who: who.clone(), text: text.clone(), at, kind: kind.clone() }
+    let found = false
+    for i in 0..s.chats.len() {
+        if s.chats[i].who != chat { continue }
+        found = true
+        s.chats[i].lines.push(line.clone())
+        if s.chats[i].lines.len() > KEEP { let _: Option<Line> = try s.chats[i].lines.remove(0) }
+    }
+    if !found { s.chats.push(Chat { who: chat.clone(), lines: [line.clone()] }) }
+    s.tell("\"kind\":\"line\",\"chat\":${js(chat)},\"line\":${std.json.encode<Line>(line)}")
+    line
+}
+
+/// Closes a job: files the reply, passes work on, and wakes whoever was waiting for it. Returns the
+/// lines to write to disk, each with the chat it belongs to.
+pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Line)> {
+    let out: Vec<(str, Line)> = []
+    let i = s.slot(job.who)
+    let stopped = s.status[i].stop
+    s.status[i].job = 0
+    s.status[i].stop = false
+    s.status[i].draft = ""
+    let me = s.person(job.who) ?? return out
+    let brain = s.brain_for(me)
+    if !a.session.is_empty() { s.remember(job.who, brain, a.session) }
+    let trouble = if stopped { "" } else { a.trouble }
+    let text = a.text.trim().clone()
+    if !text.is_empty() { out.push((job.who.clone(), s.say(job.who, job.who, text, "say", at))) }
+    if !trouble.is_empty() { out.push((job.who.clone(), s.say(job.who, job.who, trouble, "trouble", at))) }
+    if stopped && text.is_empty() { out.push((job.who.clone(), s.say(job.who, job.who, "Stopped.", "trouble", at))) }
+
+    if job.kind is .Ask && !stopped && trouble.is_empty() {
+        let given = handoffs(text, job.who, s.team)
+        if given.len() > 0 {
+            s.next += 1
+            let round = s.next
+            s.rounds.push(Round { id: round, owner: job.who.clone(), left: given.len(), answers: [] })
+            for h in given {
+                let ask = "${me.name} asked: ${h.ask}"
+                out.push((h.to.clone(), s.say(h.to, job.who, ask, "ask", at)))
+                s.tell("\"kind\":\"visit\",\"who\":${js(job.who)},\"to\":${js(h.to)}")
+                let _ = s.queue(h.to, handoff_text(me, h.ask), .Handoff, round)
+            }
+        }
+    }
+    if job.kind is .Handoff { for l in s.answered(job, me, if text.is_empty() { trouble } else { text }, at) { out.push(l.clone()) } }
+    if job.kind is .Standup {
+        let still: Vec<u64> = []
+        for id in s.standing { if id != job.id { still.push(id) } }
+        s.standing = still
+        out.push(("all", s.say("all", job.who, if text.is_empty() { trouble } else { text }, if text.is_empty() { "trouble" } else { "say" }, at)))
+        if s.standing.len() == 0 && s.meeting {
+            s.meeting = false
+            s.tell("\"kind\":\"meet\",\"on\":false")
+        }
+    }
+    let more = false
+    for j in s.waiting { if j.who == job.who { more = true } }
+    s.set_doing(job.who, if more { THINKING } else if !trouble.is_empty() { STUCK } else if stopped { IDLE } else { READY }, "")
+    out
+}
+
+/// A teammate has answered. When the last one has, the person who asked gets to finish.
+pub fn State.answered(mut s: State, job: Job, me: Coworker, text: str, at: u64) -> Vec<(str, Line)> {
+    let out: Vec<(str, Line)> = []
+    for i in 0..s.rounds.len() {
+        if s.rounds[i].id != job.round { continue }
+        let owner = s.rounds[i].owner.clone()
+        out.push((owner.clone(), s.say(owner, job.who, text, "team", at)))
+        s.tell("\"kind\":\"visit\",\"who\":${js(job.who)},\"to\":${js(owner)}")
+        s.rounds[i].answers.push((me.name.clone(), text.clone()))
+        s.rounds[i].left -= 1
+        if s.rounds[i].left == 0 {
+            let ask = wrap_up(s.rounds[i].answers)
+            let _: Option<Round> = try s.rounds.remove(i)
+            if s.person(owner) is .Some(_) { let _ = s.queue(owner, ask, .WrapUp, 0) }
+        }
+        break
+    }
+    out
+}
+
+pub fn State.remember(mut s: State, who: str, brain: str, id: str) {
+    for i in 0..s.sessions.len() {
+        if s.sessions[i].who == who && s.sessions[i].brain == brain { s.sessions[i].id = id.clone(); return }
+    }
+    s.sessions.push(Session { who: who.clone(), brain: brain.clone(), id: id.clone() })
+}
+
+/// The whole office as JSON, for a page that has just opened.
+pub fn State.view(s: State) -> str {
+    let status: Vec<str> = []
+    for x in s.status { status.push("${js(x.who)}:{\"doing\":${x.doing},\"draft\":${js(x.draft)},\"step\":${js(x.step)}}") }
+    let chats: Vec<str> = []
+    for c in s.chats { chats.push("${js(c.who)}:${std.json.encode<Vec<Line>>(c.lines)}") }
+    let brains: Vec<str> = []
+    for c in s.team { brains.push("${js(c.id)}:${js(s.brain_for(c))}") }
+    let system = match std.path.host_flavor() { .Windows => "windows", _ => if std.path.host_flavor() is .Posix && s.dir.starts_with("/Users/") { "mac" } else { "linux" } }
+    let nobody = Coworker.parse("nobody", "")
+    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting},\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
+}

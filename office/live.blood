@@ -1,0 +1,334 @@
+/// The running office: one lock round [[State]], the files behind it, and the news feed to the
+/// pages. Pages and workers both go through [[Room]].
+namespace office
+
+/// The feed every page listens to.
+pub const FEED: str = "office"
+
+pub shareable service Room {
+    /// The office as JSON.
+    fn view() -> str;
+    /// Files a message from the person at the page. Returns what went wrong, or nothing.
+    fn say(to: str, text: str) -> str;
+    fn stop(who: str);
+    /// Clears a chat, so the co-worker starts over with no memory of it.
+    fn fresh(who: str);
+    fn seen(who: str);
+    /// Adds a co-worker, or replaces the one with the same id. Returns what went wrong, or nothing.
+    fn hire(who: Coworker, replacing: bool) -> str;
+    fn leave(who: str) -> str;
+    fn teach(skill: Skill) -> str;
+    fn settle_in(settings: Settings) -> str;
+    fn look_again();
+    fn sign_in();
+    fn folder() -> str;
+
+    // For the workers.
+    fn next() -> Option<Work>;
+    fn stopped(job: u64) -> bool;
+    fn beat(job: Job, b: Beat);
+    fn finish(job: Job, a: Answer);
+    fn found(tools: Tools);
+    fn signed_in();
+    fn close();
+    fn closing() -> bool;
+}
+
+/// `dir` is the office folder, with `team`, `skills`, `bench` and `shared` in it. What the office
+/// remembers goes in `dir/.office`.
+pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.Fs } {
+    let state: std.sync.Mutex<State> = locked_office(dir)
+
+    fn view() -> str { state.with { mut s => s.view() } }
+
+    fn say(to: str, text: str) -> str {
+        let words = text.trim().clone()
+        if words.is_empty() && to != "all" { return "Write something first." }
+        if words.len() > MAX_TEXT { return "That message is too long. Put it in a file in the shared folder instead." }
+        let at = now_ms()
+        let (trouble, lines) = state.with { mut s => s.take_message(to, words, at) }
+        file_lines(dir, lines)
+        publish(state)
+        trouble
+    }
+
+    fn stop(who: str) {
+        state.with { mut s => s.halt(who) }
+        publish(state)
+    }
+
+    fn fresh(who: str) {
+        let sessions = state.with { mut s =>
+            let chats: Vec<Chat> = []
+            for c in s.chats { if c.who != who { chats.push(c.clone()) } }
+            s.chats = chats
+            let kept: Vec<Session> = []
+            for x in s.sessions { if x.who != who { kept.push(x.clone()) } }
+            s.sessions = kept
+            s.set_doing(who, IDLE, "")
+            s.tell("\"kind\":\"cleared\",\"who\":${js(who)}")
+            std.json.encode<Vec<Session>>(s.sessions)
+        }
+        if slug(who) == who {
+            // The old chat is set aside, not erased.
+            let old = std.path.join(dir, ".office/chats/$who.jsonl")
+            let _: Option<()> = try std.sys.Fs.rename(old, std.path.join(dir, ".office/chats/$who.${now_ms()}.old.jsonl"))
+        }
+        save(std.path.join(dir, ".office/sessions.json"), sessions)
+        publish(state)
+    }
+
+    fn seen(who: str) {
+        state.with { mut s =>
+            let i = s.slot(who)
+            if s.status[i].doing == READY || s.status[i].doing == STUCK { s.set_doing(who, IDLE, "") }
+        }
+        publish(state)
+    }
+
+    fn hire(who: Coworker, replacing: bool) -> str {
+        let c = who.clone()
+        c.id = if replacing { slug(c.id) } else { slug(c.name) }
+        if c.name.trim().is_empty() || c.id.is_empty() { return "Give them a name with at least one letter or number." }
+        if c.id == "all" || c.id == "you" { return "That name is taken by the office itself. Pick another." }
+        let trouble = state.with { mut s => s.seat(mut c, replacing) }
+        if !trouble.is_empty() { return trouble }
+        let path = std.path.join(dir, "team/${c.id}.md")
+        if !save(path, c.to_file()) {
+            state.with { mut s => if !replacing { s.unseat(c.id) } }
+            publish(state)
+            return "Could not save $path. Check that the folder can be written to."
+        }
+        publish(state)
+        ""
+    }
+
+    fn leave(who: str) -> str {
+        if slug(who) != who { return "Nobody here by that name." }
+        let from = std.path.join(dir, "team/$who.md")
+        let to = std.path.join(dir, "bench/$who.md")
+        let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, "bench"))
+        let moved: Option<()> = try std.sys.Fs.rename(from, to)
+        if moved is .None { return "Could not move $from." }
+        state.with { mut s =>
+            s.halt(who)
+            if s.person(who) is .Some(c) { s.bench.push(c.clone()) }
+            s.unseat(who)
+        }
+        publish(state)
+        ""
+    }
+
+    fn teach(skill: Skill) -> str {
+        let k = skill.clone()
+        k.id = slug(k.name)
+        if k.id.is_empty() { return "Give the skill a name with at least one letter or number." }
+        if k.body.trim().is_empty() { return "Write down how the skill is done, step by step." }
+        let folder = std.path.join(dir, "skills/${k.id}")
+        let path = std.path.join(folder, "SKILL.md")
+        if std.sys.Fs.exists(path) ?? false { return "There is already a skill called ${k.name}." }
+        let _: Option<()> = try std.sys.Fs.make_dir_all(folder)
+        let text = "---\nname: ${k.id}\ntitle: ${quoted(k.name)}\ndescription: ${quoted(k.about)}\n---\n\n${k.body.trim()}\n"
+        if !save(path, text) { return "Could not save $path." }
+        state.with { mut s =>
+            s.skills.push(k.clone())
+            s.tell("\"kind\":\"team\"")
+        }
+        publish(state)
+        ""
+    }
+
+    fn settle_in(settings: Settings) -> str {
+        let want = settings.folder.trim().clone()
+        if !want.is_empty() {
+            if !std.path.is_abs(want) { return "Give the whole path of the folder, from the start of the disk." }
+            let there: Option<std.sys.Stat> = try std.sys.Fs.stat(want)
+            if !(there is .Some(st) && st.kind is .Dir) { return "There is no folder at $want." }
+        }
+        let next = settings.clone()
+        next.folder = want
+        save(std.path.join(dir, ".office/settings.json"), std.json.encode<Settings>(next))
+        state.with { mut s => s.settings = next.clone(); s.tell("\"kind\":\"team\"") }
+        publish(state)
+        ""
+    }
+
+    fn look_again() { state.with { mut s => s.checks = true } }
+    fn sign_in() {
+        state.with { mut s => s.signin = true; s.tell("\"kind\":\"team\"") }
+        publish(state)
+    }
+    fn folder() -> str { state.with { mut s => s.folder() } }
+
+    fn next() -> Option<Work> {
+        let work: Option<Work> = state.with { mut s =>
+            if s.closing { return .None }
+            if s.checks { s.checks = false; return .Some(Work.Check) }
+            if s.signin && !s.signing { s.signing = true; return .Some(Work.SignIn) }
+            if s.take() is .Some((job, person, plan)) { return .Some(Work.Reply { job, person, plan }) }
+            .None
+        }
+        publish(state)
+        work
+    }
+
+    fn stopped(job: u64) -> bool {
+        state.with { mut s =>
+            if s.closing { return true }
+            for x in s.status { if x.job == job { return x.stop } }
+            true
+        }
+    }
+
+    fn beat(job: Job, b: Beat) {
+        state.with { mut s => s.beat(job, b) }
+        publish(state)
+    }
+
+    fn finish(job: Job, a: Answer) {
+        let at = now_ms()
+        let (lines, sessions) = state.with { mut s =>
+            let lines = s.settle(job, a, at)
+            (lines, std.json.encode<Vec<Session>>(s.sessions))
+        }
+        file_lines(dir, lines)
+        if !a.session.is_empty() { save(std.path.join(dir, ".office/sessions.json"), sessions) }
+        publish(state)
+    }
+
+    fn found(tools: Tools) {
+        state.with { mut s => s.tools = tools.clone(); s.tell("\"kind\":\"team\"") }
+        publish(state)
+    }
+
+    fn signed_in() {
+        state.with { mut s => s.signin = false; s.signing = false; s.checks = true; s.tell("\"kind\":\"team\"") }
+        publish(state)
+    }
+
+    fn close() { state.with { mut s => s.closing = true } }
+    fn closing() -> bool { state.with { mut s => s.closing } }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// Sends what [[State.tell]] collected. The lock is free by the time a page hears it.
+priv fn publish(state: std.sync.Mutex<State>) needs { http.SseHub } {
+    let news = state.with { mut s =>
+        let out = s.news.clone()
+        s.news.clear()
+        out
+    }
+    for n in news { let _ = http.SseHub.publish(FEED, http.SseFrame.data(n.clone())) }
+}
+
+priv fn save(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let done: Option<()> = try std.sys.write_text(path, text)
+    done is .Some(_)
+}
+
+/// Adds lines to the chat files, one JSON object per line.
+priv fn file_lines(dir: str, lines: Vec<(str, Line)>) needs { std.sys.Fs } {
+    for (chat, line) in lines {
+        let path = std.path.join(dir, ".office/chats/$chat.jsonl")
+        let _: Option<()> = try append_text(path, "${std.json.encode<Line>(line)}\n")
+    }
+}
+
+priv fn append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+    defer { let _: Option<()> = try std.sys.Fs.close(move fd) }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+}
+
+priv fn locked_office(dir: str) -> std.sync.Mutex<State> needs { std.sys.Fs } {
+    std.sync.Mutex.new<State>(open_office(dir))
+}
+
+/// Reads the office folder. Missing or damaged files leave the office with less, never closed.
+priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
+    for sub in ["team", "skills", "bench", "shared", ".office/chats"] {
+        let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, sub))
+    }
+    let s = State.new(dir)
+    s.team = load_team(std.path.join(dir, "team"))
+    s.bench = load_team(std.path.join(dir, "bench"))
+    s.skills = load_skills(std.path.join(dir, "skills"))
+    let saved: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/settings.json"))
+    if saved is .Some(text) { s.settings = std.json.decode<Settings>(text) ?? Settings {} }
+    let talks: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/sessions.json"))
+    if talks is .Some(text) { s.sessions = std.json.decode<Vec<Session>>(text) ?? [] }
+    let who: Vec<str> = ["all"]
+    for c in s.team { who.push(c.id.clone()) }
+    for id in who {
+        let text: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/chats/$id.jsonl"))
+        let lines: Vec<Line> = []
+        for raw in (text ?? "").split("\n") {
+            let line: Option<Line> = try std.json.decode<Line>(raw.clone())
+            if line is .Some(l) { if l.id > s.next { s.next = l.id }; lines.push(l) }
+        }
+        let from = if lines.len() > KEEP { lines.len() - KEEP } else { 0 }
+        if lines.len() > 0 { s.chats.push(Chat { who: id.clone(), lines: lines.slice(from, lines.len()) }) }
+    }
+    s
+}
+
+/// Files a message and queues the replies it needs.
+priv fn State.take_message(mut s: State, to: str, text: str, at: u64) -> (str, Vec<(str, Line)>) {
+    let lines: Vec<(str, Line)> = []
+    if to == "all" {
+        if s.meeting { return ("The last stand-up is still going. Wait for it to finish.", lines) }
+        if s.team.len() == 0 { return ("Hire someone first.", lines) }
+        lines.push(("all", s.say("all", "you", if text.is_empty() { "Stand-up, everyone." } else { text }, "say", at)))
+        s.meeting = true
+        s.tell("\"kind\":\"meet\",\"on\":true")
+        for i in 0..s.team.len() {
+            if s.team[i].desk >= DESKS { continue }
+            let id = s.team[i].id.clone()
+            let job = s.queue(id, standup_text(text), .Standup, 0)
+            s.standing.push(job)
+        }
+        return ("", lines)
+    }
+    if s.person(to) is .None { return ("Nobody here by that name.", lines) }
+    lines.push((to.clone(), s.say(to, "you", text, "say", at)))
+    let _ = s.queue(to, text, .Ask, 0)
+    ("", lines)
+}
+
+/// Drops what `who` still has waiting and asks the reply under way to stop.
+priv fn State.halt(mut s: State, who: str) {
+    let kept: Vec<Job> = []
+    for j in s.waiting { if j.who != who { kept.push(j.clone()) } }
+    s.waiting = kept
+    let i = s.slot(who)
+    if s.status[i].job != 0 { s.status[i].stop = true } else { s.set_doing(who, IDLE, "") }
+}
+
+/// Gives `c` a desk and adds them to the team.
+priv fn State.seat(mut s: State, mut c: Coworker, replacing: bool) -> str {
+    let taken: Vec<u32> = []
+    let at: Option<u64> = .None
+    for i in 0..s.team.len() {
+        if s.team[i].id == c.id { at = .Some(i) } else { taken.push(s.team[i].desk) }
+    }
+    if replacing != (at is .Some(_)) { return if replacing { "Nobody here by that name." } else { "Someone called ${c.name} already works here." } }
+    if c.desk >= DESKS || taken.contains(c.desk) {
+        c.desk = DESKS
+        for d in [3u32, 8, 2, 9, 1, 4, 7, 10, 0, 5, 6, 11] { if !taken.contains(d) { c.desk = d; break } }
+    }
+    if c.desk >= DESKS { return "All twelve desks are taken. Someone has to leave first." }
+    if at is .Some(i) { s.team[i] = c.clone() } else { s.team.push(c.clone()) }
+    let bench: Vec<Coworker> = []
+    for b in s.bench { if b.id != c.id { bench.push(b.clone()) } }
+    s.bench = bench
+    s.tell("\"kind\":\"team\"")
+    ""
+}
+
+priv fn State.unseat(mut s: State, id: str) {
+    let kept: Vec<Coworker> = []
+    for c in s.team { if c.id != id { kept.push(c.clone()) } }
+    s.team = kept
+    s.tell("\"kind\":\"team\"")
+}

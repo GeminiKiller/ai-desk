@@ -1,0 +1,93 @@
+/// The page's side of the server: its files, and the few calls it can make.
+///
+/// The server listens only on this computer, but any web page you visit can still try to talk to
+/// it. So each request must name this address as its host, which stops a site that points its own
+/// name here, and each change must carry a header that a foreign page can't send.
+namespace office
+
+priv const R_STATE: u32 = 1
+priv const R_FEED: u32 = 2
+priv const R_POST: u32 = 3
+priv const R_FILE: u32 = 4
+
+@derive(std.Json) priv struct Say { to: str, text: str }
+@derive(std.Json) priv struct Who { who: str }
+@derive(std.Json) priv struct Hire { person: Coworker, replacing: bool = false }
+
+pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.SseHub, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(http.Method.Get, "/api/state", R_STATE, http.BodyPlan.Discard)?
+        b.add_with_plan(http.Method.Get, "/api/feed", R_FEED, http.BodyPlan.Discard)?
+        b.add_with_plan(http.Method.Post, "/api/{call}", R_POST, http.BodyPlan.Buffer {})?
+        b.add_with_plan(http.Method.Get, "/*file", R_FILE, http.BodyPlan.Discard)?
+    }
+
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if allowed(req, port, meta.route_id == R_POST) { .Proceed } else { .Reply(http.Response.text(403, "This office only answers its own page.")) }
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !allowed(req, port, meta.route_id == R_POST) { return .Reply(http.Response.text(403, "This office only answers its own page.")) }
+        match meta.route_id {
+            1 => .Reply(http.Response.bytes(200, std.bytes.of_str(Room.view())).with_content_type("application/json"))
+            2 => {
+                let _ = http.SseHub.subscribe(meta.conn_id, FEED)
+                .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { max_queue_bytes: 8_000_000, heartbeat_ms: 15_000 } }
+            }
+            3 => {
+                let wrong = call(req.param(0) ?? "", req.body_bytes())
+                .Reply(if wrong.is_empty() { http.Response.no_content() } else { http.Response.text(400, wrong) })
+            }
+            4 => {
+                let path = std.bytes.to_str(req.path()) ?? "/"
+                if path == "/" { path = "/index.html" }
+                .Reply(http.serve_file(std.path.OsPath.from_str(web), path, req))
+            }
+            _ => .Reply(http.Response.status(meta.match_status))
+        }
+    }
+
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        for (name, value) in [
+            ("X-Content-Type-Options", "nosniff"),
+            ("Referrer-Policy", "no-referrer"),
+            ("Cross-Origin-Resource-Policy", "same-origin"),
+            ("Cache-Control", "no-cache"),
+            ("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+        ] {
+            let _: Option<()> = try head.headers.set(name, value)
+        }
+    }
+}
+
+/// Whether the request comes from the office's own page.
+priv fn allowed(req: http.Request, port: u16, changes: bool) -> bool {
+    let host = req.header("Host") ?? return false
+    if host != "127.0.0.1:$port" && host != "localhost:$port" { return false }
+    if req.header("Origin") is .Some(from) {
+        if from != "http://127.0.0.1:$port" && from != "http://localhost:$port" { return false }
+    }
+    !changes || (req.header("X-Office") ?? "") == "1"
+}
+
+/// Carries out one call from the page. Returns what went wrong, or nothing.
+priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Process } {
+    let bad = "The page sent something the office could not read. Reload the page."
+    match name {
+        "say" => {
+            let m = std.json.decode_bytes<Say>(body) ?? return bad
+            Room.say(m.to, m.text)
+        }
+        "stop" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.stop(m.who); "" }
+        "fresh" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.fresh(m.who); "" }
+        "seen" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.seen(m.who); "" }
+        "leave" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.leave(m.who) }
+        "hire" => { let m = std.json.decode_bytes<Hire>(body) ?? return bad; Room.hire(m.person, m.replacing) }
+        "teach" => { let m = std.json.decode_bytes<Skill>(body) ?? return bad; Room.teach(m) }
+        "settings" => { let m = std.json.decode_bytes<Settings>(body) ?? return bad; Room.settle_in(m) }
+        "check" => { Room.look_again(); "" }
+        "signin" => { Room.sign_in(); "" }
+        "folder" => { open_for_user(Room.folder()); "" }
+        _ => "The office does not know how to do that.",
+    }
+}
