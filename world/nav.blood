@@ -10,6 +10,8 @@ priv const NOWHERE: u32 = 0xffff_ffff
 
 pub struct Floor { priv blocked: Vec<bool> }
 
+pub fn Floor.empty() -> Floor { Floor { blocked: Vec.filled(CELLS, false) } }
+
 /// A point on the floor plan.
 @derive(Copy, Eq)
 pub struct Spot { pub x: f32, pub z: f32 }
@@ -30,16 +32,90 @@ pub fn Floor.new(layout: u32) -> Floor {
     f.block_box(GLASS_X, (DOOR_NEAR + GLASS_FRONT) * 0.5, 0.20, (GLASS_FRONT - DOOR_NEAR) * 0.5 + 0.12)
     f.block_box(7.4, -6.0, 2.6, 0.62)
     f.block_box(-9.6, -5.0, 0.55, 0.95)
-    f.block_box(-9.25, -3.55, 0.35, 0.35)
-    f.block_box(4.55, -5.9, 0.35, 0.35)
-    f.block_box(9.25, 5.55, 0.45, 0.45)
-    f.block_box(-9.3, 1.15, 0.28, 0.28)
-    f.block_box(9.35, -4.9, 0.30, 0.30)
-    f.block_box(-9.2, 6.0, 0.35, 0.35)
-    f.block_box(-7.55, 4.3, 0.45, 0.45)
-    f.block_box(-5.95, 4.13, 0.45, 0.45)
-    f.block_box(-6.7, 4.03, 0.30, 0.30)
     f
+}
+
+/// Whether a box round `d` lies inside the room and on free floor. A rug only has to stay out of the
+/// meeting room, as people walk over it.
+pub fn Floor.has_room(f: Floor, d: Place, half_w: f32, half_d: f32, kind: u32) -> u32 {
+    let c = std.f32.cos(d.yaw)
+    let s = std.f32.sin(d.yaw)
+    // The corners decide about the walls.
+    for i in 0..4u32 {
+        let lx = if i % 2 == 0 { half_w } else { -half_w }
+        let lz = if i < 2 { half_d } else { -half_d }
+        let x = d.x + lx * c + lz * s
+        let z = d.z - lx * s + lz * c
+        let reach: f32 = if kind == IS_RUG { 0.7 } else { 1.0 }
+        if std.f32.abs(d.x + (x - d.x) * reach) > ROOM_X - 0.12 || std.f32.abs(d.z + (z - d.z) * reach) > ROOM_Z - 0.12 { return OUTSIDE }
+    }
+    let across = (half_w * 2.0 / 0.16).to_u32() + 1
+    let along = (half_d * 2.0 / 0.16).to_u32() + 1
+    for i in 0..=across {
+        for j in 0..=along {
+            let lx = half_w * (i.to_f32() / across.to_f32() * 2.0 - 1.0)
+            let lz = half_d * (j.to_f32() / along.to_f32() * 2.0 - 1.0)
+            let p = Spot { x: d.x + lx * c + lz * s, z: d.z - lx * s + lz * c }
+            if kind == IS_RUG {
+                if lx * lx + lz * lz < half_w * half_w && p.x > GLASS_X - 0.05 && p.z > GLASS_BACK - 0.05 && p.z < GLASS_FRONT + 0.05 { return TAKEN }
+            } else if f.blocked[cell_of(p).to_u64()] { return TAKEN }
+        }
+    }
+    FITS
+}
+
+/// Whether one can stand at `p` itself.
+pub fn Floor.gets_right_to(f: Floor, reached: Vec<bool>, p: Spot) -> bool { reached[cell_of(p).to_u64()] }
+
+pub fn Floor.is_blocked(f: Floor, p: Spot) -> bool { f.blocked[cell_of(p).to_u64()] }
+
+/// Where someone who wants to be at `p` really stands: there, or beside what is in the way.
+pub fn Floor.stand(f: Floor, p: Spot) -> Spot { if f.is_blocked(p) { center(f.nearest_open(p)) } else { p } }
+
+/// Every cell one can walk to from `from`.
+pub fn Floor.reach(f: Floor, from: Spot) -> Vec<bool> {
+    let seen: Vec<bool> = Vec.filled(CELLS, false)
+    let start = cell_of(from)
+    if f.blocked[start.to_u64()] { return seen }
+    seen[start.to_u64()] = true
+    let todo: Vec<u32> = [start]
+    while todo.len() > 0 {
+        let at = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        for k in 0..4u32 {
+            let (c, r) = (at % COLS, at / COLS)
+            if (k == 0 && c == 0) || (k == 1 && c + 1 == COLS) || (k == 2 && r == 0) || (k == 3 && r + 1 == ROWS) { continue }
+            let next = match k { 0 => at - 1, 1 => at + 1, 2 => at - COLS, _ => at + COLS }
+            if f.blocked[next.to_u64()] || seen[next.to_u64()] { continue }
+            seen[next.to_u64()] = true
+            todo.push(next)
+        }
+    }
+    seen
+}
+
+/// Whether someone who can walk to all of `reached` gets to `p`, or right beside it.
+pub fn Floor.gets_to(f: Floor, reached: Vec<bool>, p: Spot) -> bool { reached[f.nearest_open(p).to_u64()] }
+
+/// The place nearest to `p` that is in `reached`, which keeps animals out of corners that furniture
+/// has closed off.
+pub fn Floor.step_out(f: Floor, reached: Vec<bool>, p: Spot) -> Spot {
+    if reached[cell_of(p).to_u64()] { return p }
+    let best = f.stand(p)
+    let least: f32 = 1000.0
+    for i in 0..CELLS {
+        if !reached[i] { continue }
+        let c = center(i.to_u32())
+        if c.distance(p) < least { least = c.distance(p); best = c }
+    }
+    best
+}
+
+pub fn Floor.from_the_door(f: Floor) -> Vec<bool> { f.reach(Spot.new(-9.4, DOOR_Z)) }
+
+/// The step of the trading floor, where nothing stands straight.
+pub fn Floor.block_steps(mut f: Floor, layout: u32) {
+    for i in 0..CELLS { if lift(layout, center(i.to_u32())) > 0.001 { f.blocked[i] = true } }
 }
 
 /// Blocks a box round `d` that is turned with it.
@@ -52,7 +128,9 @@ pub fn Floor.block_turned(mut f: Floor, d: Place, half_w: f32, half_d: f32) {
     }
 }
 
-priv fn Floor.block_box(mut f: Floor, x: f32, z: f32, half_w: f32, half_d: f32) {
+pub fn Floor.block_box_at(mut f: Floor, p: Spot, half_w: f32, half_d: f32) { f.block_box(p.x, p.z, half_w, half_d) }
+
+pub fn Floor.block_box(mut f: Floor, x: f32, z: f32, half_w: f32, half_d: f32) {
     for i in 0..CELLS {
         let c = center(i.to_u32())
         if std.f32.abs(c.x - x) < half_w && std.f32.abs(c.z - z) < half_d { f.blocked[i] = true }
@@ -73,7 +151,7 @@ priv fn cell_of(p: Spot) -> u32 {
 }
 
 /// The open cell nearest to `p`, for a goal that lies inside furniture.
-priv fn Floor.nearest_open(f: Floor, p: Spot) -> u32 {
+pub fn Floor.nearest_open(f: Floor, p: Spot) -> u32 {
     let here = cell_of(p)
     if !f.blocked[here.to_u64()] { return here }
     let best = here
@@ -87,7 +165,7 @@ priv fn Floor.nearest_open(f: Floor, p: Spot) -> u32 {
 }
 
 /// Whether someone can walk straight from `a` to `b`.
-priv fn Floor.clear_line(f: Floor, a: Spot, b: Spot) -> bool {
+pub fn Floor.clear_line(f: Floor, a: Spot, b: Spot) -> bool {
     let n = (a.distance(b) / 0.1).to_u32() + 1
     for i in 0..=n {
         let t = i.to_f32() / n.to_f32()

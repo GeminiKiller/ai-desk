@@ -56,7 +56,7 @@ export function listen({ words, done, names = [], patience = FIRST }, plainly = 
     if (over) return;
     over = true;
     clearTimeout(timer);
-    if (ear === me) ear = null;
+    if (ear === me) { ear = null; hears(false); }
     try { r.abort(); } catch { /* it had ended by itself */ }
     done(all, why);
   };
@@ -86,12 +86,14 @@ export function listen({ words, done, names = [], patience = FIRST }, plainly = 
   };
   r.onend = () => finish(whole());
   ear = me;
+  hears(true);
   timer = setTimeout(() => finish([]), patience);
   // Nothing may leave this computer when you asked for that, so an older browser gets no second try.
   if (voice.where === 'here' && !canStay) { finish([], TROUBLE['service-not-allowed']); return; }
   try { r.start(); } catch { finish([], 'The browser did not start listening. Please try again.'); }
 }
 
+const hears = (on) => document.dispatchEvent(new CustomEvent('listening', { detail: on }));
 export const listening = () => !!ear;
 export const stopListening = () => ear?.drop();
 export const doneTalking = () => ear?.stop();
@@ -134,6 +136,8 @@ export function obey(app, readings, chat = null) {
   if (o.do === 'open') app.go(o.what);
   else if (o.do === 'watch') screenDialog(app, o.to.id);
   else if (o.do === 'close') app.chat.close();
+  else if (o.do === 'look') app.decor.repaint(o.what);
+  else if (o.do === 'music') app.decor.music(o.on);
   else if (o.do === 'talk') { app.chat.show(o.to.id); if (o.text) app.chat.spoken(o.text); else app.chat.hear(); }
   else if (o.do === 'meet') { app.chat.show('all'); if (!o.text) app.chat.hear(); else if (app.state.meeting) app.chat.spoken(o.text); else app.chat.offer('all', o.text); }
   else if (o.do === 'never') {

@@ -100,6 +100,16 @@ wait_for '"name":"Greta"'
 [ -e skills/keep-a-trade-journal/SKILL.md ]
 post fire '{"who":"greta"}'
 
+# Decorate the office. It takes only what it knows, inside the room.
+refused() { if (post decor "$1") > /dev/null 2>&1; then echo "Took a decoration that makes no sense: $1"; exit 1; fi; }
+refused '{"look":"swamp","things":[],"pets":[]}'
+refused '{"look":"loft","things":[{"id":1,"kind":"lamp","x":99,"z":0}],"pets":[]}'
+refused '{"look":"loft","things":[],"pets":[{"id":1,"kind":"dragon","name":"Smaug"}]}'
+[ ! -e .office/decor.json ]
+post decor '{"look":"loft","things":[{"id":1,"kind":"lamp","x":2,"z":3,"turn":0,"on":true}],"pets":[{"id":1,"kind":"duck","coat":2,"name":"Butter"}]}'
+curl -fsS "$at/api/state" | grep -q '"look":"loft"'
+grep -q 'Butter' .office/decor.json
+
 # Fire someone, reset the office, and undo it. The log and the shared folder must come through.
 echo "mine" > shared/mine.txt
 post fire '{"who":"pim","why":"Too many fonts"}'
@@ -110,14 +120,17 @@ grep -q 'Too many fonts' .office/log.jsonl
 if printf '%s' '{"parts":["team"],"word":"yes"}' | curl -fsS -X POST -H 'X-Office: 1' -H 'Content-Type: application/json' --data-binary @- "$at/api/reset" 2>/dev/null; then echo "Reset without the word"; exit 1; fi
 people() { set -- team/*.md; echo "$#"; }
 hired="$(people)"
-post reset '{"parts":["chats","team","company","settings"],"word":"reset"}'
+post reset '{"parts":["chats","team","company","decor","settings"],"word":"reset"}'
 [ -e team/pim.md ]
 [ "$(people)" -eq 7 ]
 [ "$(cat shared/mine.txt)" = "mine" ]
 state | grep -q '"chats":{}'
 state | grep -q '"plan":\[\]'
 [ ! -e company/about.md ]
+[ ! -e .office/decor.json ]
 post undo '{}'
+grep -q 'Butter' .office/decor.json
+curl -fsS "$at/api/state" | grep -q '"look":"loft"'
 state | grep -q '"text":"show how'
 [ ! -e team/pim.md ]
 [ "$(people)" -eq "$hired" ]

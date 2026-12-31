@@ -2,11 +2,19 @@
 /// buffers to be filled, so nothing is shared by pointer.
 namespace world
 
-pub struct Office { stage: Stage, view: View, sheet: Sheet, kit: Kit, hour: f32 }
+pub struct Office {
+    stage: Stage,
+    view: View,
+    sheet: Sheet,
+    kit: Kit,
+    hour: f32,
+    /// The pet you are with is running after the ball.
+    fetching: bool,
+}
 
 @export("office_new")
 pub fn office_new() -> u64 {
-    let office = Office { stage: Stage.new(), view: View.new(), sheet: Sheet.new(), kit: build_parts(), hour: 10.0 }
+    let office = Office { stage: Stage.new(), view: View.new(), sheet: Sheet.new(), kit: build_parts(TROPICAL), hour: 10.0, fetching: false }
     match (std.hot.try_box_new<Office>(move office)) { .Ok(h) => h, .Err(_) => 0 }
 }
 
@@ -85,6 +93,19 @@ pub fn office_plan(layout: u32, mut out: [f32]) -> bool {
     copy_out(v, mut out)
 }
 
+/// Paints and builds the office in another look. The geometry is new afterwards, so the page has to
+/// fetch it again.
+@export("office_look")
+pub fn office_look(h: u64, look: u32) -> bool {
+    if look >= LOOKS { return false }
+    std.hot.try_with_box_mut<Office, bool>(h) { mut o =>
+        if o.stage.look == look { return false }
+        o.stage.look = look
+        o.kit = build_parts(look)
+        true
+    } ?? false
+}
+
 /// How many binders stand on the shelf.
 @export("office_binders")
 pub fn office_binders(h: u64, n: u32) {
@@ -95,6 +116,7 @@ pub fn office_binders(h: u64, n: u32) {
 @export("office_focus")
 pub fn office_focus(h: u64, desk: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        o.stage.petted = NOBODY
         o.stage.attend(desk)
         if desk == HIT_TABLE { o.view.gather(); return () }
         if desk < DESKS && o.stage.people[desk.to_u64()].here {
@@ -121,10 +143,159 @@ pub fn office_watch(h: u64, desk: u32, wall: bool) {
     }
 }
 
-/// Startles the cat.
-@export("office_pet")
-pub fn office_pet(h: u64) {
-    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.cat.hop = 1.0; o.stage.cat.timer = 0.4 }
+/// Takes over the list of things in the office, `THING_FLOATS` numbers for each.
+@export("office_furnish")
+pub fn office_furnish(h: u64, list: [f32]) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.furnish(list) }
+}
+
+/// Does what thing `id` is for. Returns one of the `USED_*` numbers, or who is on their way.
+@export("office_use")
+pub fn office_use(h: u64, id: u32) -> u32 {
+    std.hot.try_with_box_mut<Office, u32>(h) { mut o => o.stage.use_thing(id) } ?? 0
+}
+
+/// Fills `out` with where a new thing of this kind would go: x, z and the way it looks.
+@export("office_room_for")
+pub fn office_room_for(h: u64, kind: u32, mut out: [f32]) -> bool {
+    let d = std.hot.try_with_box<Office, Option<Place>>(h) { o => o.stage.find_room(kind) } ?? return false
+    if d is .Some(p) { return copy_out([p.x, p.z, p.yaw], mut out) }
+    false
+}
+
+/// Puts the ring round a thing, or takes it away.
+@export("office_ring")
+pub fn office_ring(h: u64, id: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.marked = id }
+}
+
+/// Starts to move a thing.
+@export("office_hold")
+pub fn office_hold(h: u64, id: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.hold(id) }
+}
+
+/// Moves it to the floor under the pointer. Returns 0 if it can stand there.
+@export("office_carry")
+pub fn office_carry(h: u64, x: f32, y: f32) -> u32 {
+    std.hot.try_with_box_mut<Office, u32>(h) { mut o =>
+        if o.view.floor_at(x, y) is .Some(p) { o.stage.carry(p) }
+        o.stage.held_fits
+    } ?? OUTSIDE
+}
+
+/// Lets go of it. Returns 0 if it stays, or else why it went back.
+@export("office_drop")
+pub fn office_drop(h: u64) -> u32 {
+    std.hot.try_with_box_mut<Office, u32>(h) { mut o => o.stage.drop() } ?? OUTSIDE
+}
+
+/// Moves a thing by so many metres, and says what is in the way.
+@export("office_shift")
+pub fn office_shift(h: u64, id: u32, dx: f32, dz: f32) -> u32 {
+    std.hot.try_with_box_mut<Office, u32>(h) { mut o => o.stage.shift(id, dx, dz) } ?? OUTSIDE
+}
+
+@export("office_turn")
+pub fn office_turn(h: u64, id: u32) -> bool {
+    std.hot.try_with_box_mut<Office, bool>(h) { mut o => o.stage.turn(id) } ?? false
+}
+
+/// Goes nearer to a thing.
+@export("office_near_thing")
+pub fn office_near_thing(h: u64, id: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        if o.stage.thing(id) is .Some(i) {
+            let t = o.stage.things[i]
+            let (w, _) = size_of(t.kind)
+            o.view.go_near(v3(t.at.x, o.stage.ground(Spot.new(t.at.x, t.at.z)) + 0.7, t.at.z), 5.2 + w * 1.6)
+        }
+    }
+}
+
+/// About one thing: where it was put (x, z, yaw), 1 if there is no room for it just now, and then
+/// the place over it on the page, in clip space, with the distance.
+@export("office_thing")
+pub fn office_thing(h: u64, id: u32, mut out: [f32]) -> bool {
+    let v = std.hot.try_with_box<Office, Vec<f32>>(h) { o =>
+        let v: Vec<f32> = []
+        if o.stage.thing(id) is .Some(i) {
+            let t = o.stage.things[i]
+            v.push(t.want.x); v.push(t.want.z); v.push(t.want.yaw); v.push(if t.away { 1.0 } else { 0.0 })
+            put(mut v, o.view.project(v3(t.at.x, o.stage.ground(Spot.new(t.at.x, t.at.z)) + height_of(t.kind) + 0.12, t.at.z)))
+        }
+        v
+    } ?? return false
+    v.len() > 0 && copy_out(v, mut out)
+}
+
+/// Takes over the list of pets, `PET_FLOATS` numbers for each.
+@export("office_pets")
+pub fn office_pets(h: u64, list: [f32]) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.keep_pets(list) }
+}
+
+/// Asks something of a pet: 1 to be stroked, 2 to eat, 3 to fetch, 4 for a trick.
+@export("office_ask_pet")
+pub fn office_ask_pet(h: u64, id: u32, what: u32) -> bool {
+    std.hot.try_with_box_mut<Office, bool>(h) { mut o =>
+        let eye = Spot.new(o.view.eye.x, o.view.eye.z)
+        o.stage.ask_pet(id, what, eye)
+    } ?? false
+}
+
+/// Goes down to a pet and stays with it, or gets up again when there is no such pet.
+@export("office_with_pet")
+pub fn office_with_pet(h: u64, id: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        o.stage.petted = NOBODY
+        if o.stage.pet(id) is .Some(i) {
+            o.stage.attend(DESKS)
+            o.stage.petted = id
+            // It gets up to see who is there.
+            if o.stage.pets[i].mood is .Free { o.stage.pets[i].path = []; o.stage.pets[i].sleepy = false; o.stage.pets[i].timer = 6.0 }
+            o.view.crouch(o.stage.pets[i])
+            if o.stage.pets[i].mood is .Free { o.stage.come_out(i, o.view.going_to()) }
+        } else { o.view.home() }
+    }
+}
+
+/// The picture of one thing (`what` below 100) or pet (100 and its kind) in front of a plain
+/// `backdrop`. Fills the same lists as a frame does.
+@export("office_still")
+pub fn office_still(what: u32, coat: u32, look: u32, backdrop: u32, t: f32, part: f32, aspect: f32, mut out: [f32], mut counts: [u32], mut scene: [f32]) -> u32 {
+    let sheet = Sheet.new()
+    let view = View.new()
+    if what >= 100 {
+        let p = Pet.new_for_photo(what - 100, coat, t)
+        sheet.pet(p)
+        let tall: f32 = match p.kind { 0 => 0.66, 1 => 0.76, 3 => 0.50, _ => 0.54 }
+        view.frame_thing(v3(0.0, tall * (if p.kind == TORTOISE { 0.17 } else { 0.32 }), 0.02), tall / std.f32.max(part, 0.05), aspect)
+    } else {
+        let stage = Stage.new()
+        stage.look = look
+        stage.time = 0.4 + t
+        let kind = std.num.min(what, KINDS - 1)
+        let d = Place { x: 0.0, z: 0.0, yaw: 0.0 }
+        let thing = Thing { id: 0, kind, want: d, at: d, away: false, on: true, up: 1.0, act: 0.0 }
+        sheet.thing(stage, thing, math.Mat4 {})
+        let (w, deep) = size_of(kind)
+        let tall = std.f32.max(height_of(kind) * 1.12 + deep * 0.75, w * 2.0 * 0.98 + deep * 0.9) * 1.10
+        view.frame_thing(v3(0.0, height_of(kind) * 0.5, 0.0), tall / std.f32.max(part, 0.05), aspect)
+    }
+    let batch = sheet.batch()
+    // The light comes from over your left shoulder.
+    let light = light_at(9.4)
+    light.dir = math.Vec3.normalize_or_zero(v3(-0.35, 0.85, 0.75))
+    light.clip = light_clip(light.dir)
+    light.sun = math.Vec3.scale(light.sun, 0.40)
+    light.near = paint(backdrop, 1.25)
+    light.far = paint(backdrop, 0.92)
+    let v = scene_floats(view, light, t, look)
+    if out.len() < batch.data.len() || counts.len() < batch.counts.len() || !copy_out(v, mut scene) { return 0 }
+    for i in 0..batch.data.len() { out[i] = batch.data[i] }
+    for i in 0..batch.counts.len() { counts[i] = batch.counts[i] }
+    (batch.data.len() / INSTANCE_FLOATS).to_u32()
 }
 
 @export("office_orbit")
@@ -146,7 +317,7 @@ pub fn office_pan(h: u64, dx: f32, dy: f32) {
 pub fn office_inset(h: u64, x: f32, y: f32, room: f32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
         o.view.inset(x, y, room)
-        if o.stage.picked == DESKS && !o.view.at_screen { if o.view.at_table { o.view.gather() } else { o.view.home() } }
+        if o.stage.picked == DESKS && !o.view.at_screen && o.stage.petted == NOBODY { if o.view.at_table { o.view.gather() } else { o.view.home() } }
     }
 }
 
@@ -161,18 +332,30 @@ pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut
     let batch = std.hot.try_with_box_mut<Office, Batch>(h) { mut o =>
         let step = std.f32.clamp(dt, 0.0, 0.1)
         o.hour = hour
-        if std.f32.abs(o.view.aspect - aspect) > 0.05 && o.stage.picked == DESKS && !o.view.at_screen {
+        if std.f32.abs(o.view.aspect - aspect) > 0.05 && o.stage.picked == DESKS && !o.view.at_screen && o.stage.petted == NOBODY {
             o.view.aspect = aspect
             if o.view.at_table { o.view.gather() } else { o.view.home() }
         }
         o.view.aspect = std.f32.max(aspect, 0.2)
         let eye = Spot.new(o.view.eye.x, o.view.eye.z)
+        o.stage.facing = o.view.yaw
+        o.stage.lens = eye
         o.stage.step(step, eye)
         o.stage.front = ease(o.stage.front, if o.view.at_table { 0.16 } else { 1.0 }, 3.0, step)
         let follow: Option<math.Vec3> = .None
         if o.stage.picked < DESKS {
             let p = o.stage.people[o.stage.picked.to_u64()]
             if p.here { follow = .Some(p.head_at()) }
+        }
+        if o.stage.pet(o.stage.petted) is .Some(i) {
+            let p = o.stage.pets[i]
+            if p.mood is .Chasing | .Bringing {
+                o.view.overlook(o.stage.toy.from, v3(o.stage.toy.to.x, 0.3, o.stage.toy.to.z))
+                o.fetching = true
+            } else {
+                if o.fetching { o.fetching = false; o.view.crouch(p) }
+                follow = .Some(v3(p.at.x, p.up + 0.34, p.at.z))
+            }
         }
         o.view.step(step, follow)
         o.sheet.fill(o.stage, hour)
@@ -204,7 +387,7 @@ pub fn office_portrait(look: [u32], backdrop: u32, t: f32, turn: f32, tall: f32,
     light.sky = math.Vec3.scale(light.sky, 0.80)
     light.near = paint(backdrop, 1.25)
     light.far = paint(backdrop, 0.92)
-    let v = scene_floats(view, light, t)
+    let v = scene_floats(view, light, t, TROPICAL)
     if out.len() < batch.data.len() || counts.len() < batch.counts.len() || !copy_out(v, mut scene) { return 0 }
     for i in 0..batch.data.len() { out[i] = batch.data[i] }
     for i in 0..batch.counts.len() { counts[i] = batch.counts[i] }
@@ -232,16 +415,30 @@ priv fn copy_out(from: Vec<f32>, mut out: [f32]) -> bool {
 }
 
 /// The frame's matrices and colours: camera 0, light 16, eye 32, sun direction 35, sun 38, sky 41,
-/// ground 44, far 47, near 50, lamps 53, time 54, camera distance 55.
+/// ground 44, far 47, near 50, lamps 53, time 54, camera distance 55, then ten lamps of seven
+/// numbers: position, power and colour.
 @export("office_scene")
 pub fn office_scene(h: u64, mut out: [f32]) -> bool {
     let all = std.hot.try_with_box<Office, Vec<f32>>(h) { o =>
-        scene_floats(o.view, light_at(o.hour), o.stage.time)
+        let l = lit(o.stage.look, o.hour)
+        let lamps = l.lamps
+        let v = scene_floats(o.view, l, o.stage.time, o.stage.look)
+        // Floor lamps take the last four places. By day they get more power, or nobody would see them.
+        let k: u64 = 56 + 6 * 7
+        for t in o.stage.things {
+            if t.kind != IS_LAMP || !t.on || t.away || k >= 56 + 70 { continue }
+            let warm = ceiling_lamp(o.stage.look, 1).rgb
+            v[k] = t.at.x; v[k + 1] = 1.62; v[k + 2] = t.at.z
+            v[k + 3] = (0.55 + 1.7 * lamps) / lamps * t.up
+            v[k + 4] = warm.x; v[k + 5] = warm.y; v[k + 6] = warm.z
+            k += 7
+        }
+        v
     } ?? return false
     copy_out(all, mut out)
 }
 
-priv fn scene_floats(view: View, l: Light, time: f32) -> Vec<f32> {
+priv fn scene_floats(view: View, l: Light, time: f32, look: u32) -> Vec<f32> {
     let v: Vec<f32> = []
     put_mat(mut v, view.clip)
     put_mat(mut v, l.clip)
@@ -255,6 +452,12 @@ priv fn scene_floats(view: View, l: Light, time: f32) -> Vec<f32> {
     v.push(l.lamps)
     v.push(time)
     v.push(view.dist)
+    for i in 0..LAMPS {
+        let lamp = if i < 6 { ceiling_lamp(look, i) } else { no_lamp() }
+        put(mut v, lamp.at)
+        v.push(lamp.power)
+        put(mut v, lamp.rgb)
+    }
     v
 }
 

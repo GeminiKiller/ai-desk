@@ -1,0 +1,287 @@
+/// How the animals look. Each is put together from balls and tubes when it is drawn, so that every
+/// leg, ear and tail can move.
+namespace world
+
+/// Main colour, second colour and the dark one, for each coat of each kind.
+pub fn coat_of(kind: u32, coat: u32) -> (u32, u32, u32) {
+    let c = coat % COATS
+    match kind {
+        // Ginger, grey, black, cream.
+        0 => match c { 0 => (0xdf8f3f, 0xf7ead6, 0xc46f28), 1 => (0x8b9096, 0xf0efec, 0x6a6f76), 2 => (0x2c2b30, 0xf4f2ee, 0x1b1a1e), _ => (0xf3e6d0, 0xfffaf0, 0x8a6a52) }
+        // Golden, brown and white, black and tan, white.
+        1 => match c { 0 => (0xd9a45c, 0xf5e3c2, 0xb47c38), 1 => (0x8a5532, 0xf6efe4, 0x6a3d22), 2 => (0x2e2a2b, 0xc98a4e, 0x1d1a1b), _ => (0xf5f1e8, 0xffffff, 0xd8cbb6) }
+        // White, brown, grey, spotted.
+        2 => match c { 0 => (0xf6f3ee, 0xffffff, 0xf0b9b4), 1 => (0xa87850, 0xf2e6d6, 0x8a5e3c), 2 => (0x9a9ba3, 0xf0f0f2, 0x7c7d86), _ => (0xf6f3ee, 0xffffff, 0x4a3a34) }
+        // The shell, the skin, the lines on the shell.
+        3 => match c { 0 => (0x7a6a3a, 0x8fa05c, 0x574a26), 1 => (0x4f7a4a, 0xa3b56a, 0x365a34), 2 => (0xa9713c, 0xb7a46a, 0x7a4e26), _ => (0x3f6d86, 0x9cb39a, 0x2b4f64) }
+        // White, mallard, yellow, black.
+        _ => match c { 0 => (0xf8f6ef, 0xffffff, 0xdcd6c6), 1 => (0xb9a88e, 0x1f6b4a, 0x6b5238), 2 => (0xf6cf4a, 0xfbe08a, 0xdcae2c), _ => (0x34343c, 0x4a4a55, 0x202027) }
+    }
+}
+
+pub fn Sheet.pet(mut s: Sheet, p: Pet) {
+    // A trick lasts from 1 down to 0.
+    let show: f32 = if p.mood is .Showing { std.f32.clamp(p.timer / (if p.kind == TORTOISE { 3.6 } else { 2.0 }), 0.0, 1.0) } else { 0.0 }
+    let place = mul(move_to(v3(p.at.x, p.up, p.at.z)), spin(p.yaw))
+    match p.kind {
+        0 => s.cat(place, p, show)
+        1 => s.dog(place, p, show)
+        2 => s.rabbit(place, p, show)
+        3 => s.tortoise(place, p, show)
+        _ => s.duck(place, p, show)
+    }
+    if p.mood is .Eating {
+        // Their own bowl, which is gone when it is empty.
+        let far: f32 = match p.kind { 1 => 0.42, 0 => 0.32, 3 => 0.36, _ => 0.27 }
+        let bowl = mul(place, move_to(v3(0.0, 0.0, far)))
+        s.dot(bowl, v3(0.0, 0.022, 0.0), 0.085, 0.026, 0.085, 0xc9472f)
+        s.dot(bowl, v3(0.0, 0.036, 0.0), 0.066, 0.022 * std.f32.clamp(p.timer / 4.0, 0.15, 1.0), 0.066, 0x8a5a34)
+    }
+}
+
+priv fn side_of(k: u32) -> f32 { if k == 0 { 1.0 } else { -1.0 } }
+
+/// Two eyes that blink now and then, and close in sleep.
+pub fn Sheet.eyes(mut s: Sheet, root: math.Mat4, at: math.Vec3, apart: f32, r: f32, p: Pet) {
+    let shut = p.nap > 0.5 || std.f32.rem_euclid(p.clock, 3.7) < 0.12 || p.mood is .Loved
+    for k in 0..2u32 {
+        let x = side_of(k)
+        s.dot(root, v3(at.x + apart * x, at.y, at.z), r * 0.85, r * (if shut { 0.18 } else { 1.0 }), r * 0.7, EYE_INK)
+        if !shut { s.dot(root, v3(at.x + apart * x + r * 0.25, at.y + r * 0.35, at.z + r * 0.55), r * 0.28, r * 0.3, r * 0.25, 0xffffff) }
+    }
+}
+
+pub fn Sheet.cat(mut s: Sheet, place: math.Mat4, p: Pet, show: f32) {
+    let (fur, pale, dark) = coat_of(CAT, p.coat)
+    let n = p.nap
+    let t = p.clock
+    // The trick is a jump with a full turn.
+    let jump = std.f32.sin(show * std.f32.PI)
+    let root = mul(place, mul(move_to(v3(0.0, jump * 0.62, 0.0)), math.Mat4.from_rotation_y(show * std.f32.TAU)))
+    let loved: f32 = if p.mood is .Loved { 1.0 } else { 0.0 }
+    let eats: f32 = if p.mood is .Eating { 1.0 } else { 0.0 }
+    let breath = 1.0 + 0.03 * std.f32.sin(t * 1.9) * n
+    let y = std.f32.lerp(0.185, 0.075, n) + 0.012 * loved
+    s.dot(root, v3(0.0, y, 0.0), 0.085 + 0.03 * n, 0.082 * breath, 0.165 - 0.02 * n, fur)
+    s.dot(root, v3(0.0, y - 0.02, 0.075), 0.062, 0.062, 0.075, pale)
+    for i in 0..3u32 { s.dot(root, v3(0.0, y + 0.070 - 0.004 * i.to_f32(), -0.02 - i.to_f32() * 0.042), 0.050, 0.014, 0.011, dark) }
+    let hx = 0.085 * n + 0.02 * loved * std.f32.sin(t * 3.0)
+    let hy = std.f32.lerp(0.295, 0.105, n) - 0.175 * eats + 0.012 * eats * std.f32.sin(t * 9.0)
+    let hz = std.f32.lerp(0.185, 0.130, n) + 0.05 * eats
+    s.dot(root, v3(hx, hy, hz), 0.074, 0.066, 0.066, fur)
+    s.dot(root, v3(hx, hy - 0.020, hz + 0.050), 0.030, 0.022, 0.024, pale)
+    s.dot(root, v3(hx, hy - 0.008, hz + 0.073), 0.008, 0.006, 0.006, 0xd9705c)
+    s.eyes(root, v3(hx, hy + 0.012, hz + 0.057), 0.028, 0.012, p)
+    for side in 0..2u32 {
+        let k = side_of(side)
+        let ear = mul(move_to(v3(hx + 0.042 * k, hy + 0.045, hz)), mul(math.Mat4.from_rotation_z(-0.25 * k), grow(0.026, 0.052, 0.016)))
+        s.add(PART_EAR, mul(root, ear), fur, 0.0)
+        for end in 0..2u32 {
+            let front = side_of(end)
+            let swing = if p.path.len() > 0 { std.f32.sin(p.stride * 22.0 + (side + end).to_f32() * std.f32.PI) * 0.055 } else { 0.0 }
+            let hip = v3(0.045 * k, y - 0.03, 0.095 * front)
+            let paw = v3(0.048 * k, 0.018 + jump * 0.05, 0.10 * front + swing + 0.03 * n * front + jump * 0.06 * front)
+            s.tube(root, hip, paw, 0.021, fur)
+            s.dot(root, paw, 0.024, 0.018, 0.030, pale)
+        }
+    }
+    let prev = v3(0.0, y + 0.02, -0.15 + 0.02 * n)
+    for i in 1..=6u32 {
+        let f = i.to_f32() / 6.0
+        let wave = std.f32.sin(t * 2.2 + f * 2.6) * 0.05 * f * (1.0 - n * 0.7)
+        let up = v3(wave, y + 0.02 + f * (0.24 + 0.05 * loved), -0.15 - 0.10 * f)
+        let round = v3(-0.17 * std.f32.sin(f * 2.4), 0.03, -0.13 + 0.17 * f * f + wave * 0.1)
+        let q = math.Vec3.lerp(up, round, n)
+        s.tube(root, prev, q, 0.019 - 0.004 * f, fur)
+        s.dot(root, q, 0.018 - 0.004 * f, 0.018 - 0.004 * f, 0.018 - 0.004 * f, if i == 6 { pale } else { fur })
+        prev = q
+    }
+}
+
+pub fn Sheet.dog(mut s: Sheet, place: math.Mat4, p: Pet, show: f32) {
+    let (fur, pale, dark) = coat_of(DOG, p.coat)
+    let n = p.nap
+    let t = p.clock
+    let going = p.path.len() > 0
+    // The trick is to roll over, once round along its own back.
+    let roll_over = std.f32.smoothstep(0.08, 0.92, show) * std.f32.TAU * (if show > 0.0 { 1.0 } else { 0.0 })
+    let low = std.f32.sin(show * std.f32.PI)
+    let root = mul(place, mul(move_to(v3(0.0, 0.13 * low, 0.0)), mul(math.Mat4.from_rotation_z(roll_over), move_to(v3(0.0, -0.13 * low, 0.0)))))
+    let glad: f32 = if p.mood is .Loved | .Chasing | .Bringing { 1.0 } else { 0.0 }
+    let eats: f32 = if p.mood is .Eating { 1.0 } else { 0.0 }
+    // Awake and standing still it sits, with its back end down.
+    let sit: f32 = if going || eats > 0.0 || show > 0.0 { 0.0 } else { 1.0 - n }
+    let y = std.f32.lerp(0.30, 0.10, n) - 0.12 * low
+    let back = y - 0.13 * sit
+    s.dot(root, v3(0.0, y + 0.01, 0.13), 0.098, 0.102, 0.120, fur)
+    s.tube(root, v3(0.0, y + 0.01, 0.12), v3(0.0, back, -0.15), 0.092, fur)
+    s.dot(root, v3(0.0, back, -0.15), 0.094, 0.096, 0.105, fur)
+    s.dot(root, v3(0.0, y - 0.03, 0.17), 0.070, 0.075, 0.080, pale)
+    let nod = 0.012 * std.f32.sin(t * 6.5) * glad
+    let hy = std.f32.lerp(0.465, 0.12, n) - 0.27 * eats + 0.015 * eats * std.f32.sin(t * 10.0) + nod - 0.20 * low
+    let hz = std.f32.lerp(0.255, 0.30, n) + 0.05 * eats
+    s.tube(root, v3(0.0, y + 0.05, 0.17), v3(0.0, hy - 0.02, hz - 0.03), 0.062, fur)
+    s.dot(root, v3(0.0, hy, hz), 0.092, 0.084, 0.088, fur)
+    s.dot(root, v3(0.0, hy - 0.026, hz + 0.082), 0.048, 0.040, 0.062, pale)
+    s.dot(root, v3(0.0, hy - 0.006, hz + 0.140), 0.020, 0.015, 0.013, EYE_INK)
+    // Out of breath, or happy to see you.
+    if n < 0.3 && eats == 0.0 && p.mood is .Free | .Loved | .Chasing | .Waiting { s.dot(root, v3(0.012, hy - 0.062 - 0.006 * std.f32.sin(t * 11.0), hz + 0.105), 0.018, 0.008, 0.030, 0xe8707a) }
+    s.eyes(root, v3(0.0, hy + 0.020, hz + 0.077), 0.036, 0.014, p)
+    if p.coat == 1 { s.dot(root, v3(0.040, hy + 0.026, hz + 0.036), 0.040, 0.042, 0.042, dark) }
+    for side in 0..2u32 {
+        let k = side_of(side)
+        let flap = (if going { 0.16 * std.f32.sin(p.stride * 13.0) } else { 0.0 }) + 0.05 * glad * std.f32.sin(t * 8.0)
+        let ear = mul(move_to(v3(0.082 * k, hy + 0.018, hz - 0.008)), mul(math.Mat4.from_rotation_z(k * (0.24 + flap)), move_to(v3(0.0, -0.045, 0.0))))
+        s.add(PART_BALL, mul(root, mul(ear, grow(0.020, 0.068, 0.042))), dark, 0.0)
+        for end in 0..2u32 {
+            let front = side_of(end)
+            let gait = if going { std.f32.sin(p.stride * 13.0 + (side + end).to_f32() * std.f32.PI) * 0.095 } else { 0.0 }
+            let rear = end == 1
+            let hip = v3(0.060 * k, (if rear { back } else { y }) - 0.03, if rear { -0.15 } else { 0.14 })
+            let paw = v3(0.064 * k, 0.022 + 0.10 * low, (if rear { -0.15 + 0.12 * sit } else { 0.155 }) + gait + 0.10 * n * front)
+            s.tube(root, hip, paw, if rear { 0.036 } else { 0.031 }, fur)
+            s.dot(root, paw, 0.034, 0.024, 0.044, if p.coat == 0 { fur } else { pale })
+        }
+    }
+    // The tail says how it feels.
+    let wag = std.f32.sin(t * (if glad > 0.0 { 17.0 } else { 5.0 })) * (if glad > 0.0 { 0.10 } else { 0.035 }) * (1.0 - n)
+    let base = v3(0.0, back + 0.04, -0.235)
+    let mid = v3(wag * 0.6, back + 0.10 * (1.0 - n) + 0.02, -0.305)
+    let tip = v3(wag * 1.7, back + 0.21 * (1.0 - n) + 0.01, -0.330 - 0.03 * n)
+    s.tube(root, base, mid, 0.024, fur)
+    s.dot(root, mid, 0.023, 0.023, 0.023, fur)
+    s.tube(root, mid, tip, 0.021, fur)
+    s.dot(root, tip, 0.021, 0.021, 0.021, pale)
+    // A red collar.
+    let ring = mul(mul(root, move_to(v3(0.0, std.f32.lerp(y + 0.085, hy, 0.25), std.f32.lerp(0.18, hz, 0.45)))), math.Mat4.from_rotation_x(0.35))
+    s.add(PART_BALL, mul(ring, grow(0.072, 0.014, 0.072)), 0xc9472f, 0.0)
+}
+
+pub fn Sheet.rabbit(mut s: Sheet, place: math.Mat4, p: Pet, show: f32) {
+    let (fur, pale, dark) = coat_of(RABBIT, p.coat)
+    let n = p.nap
+    let t = p.clock
+    // It hops wherever it goes. The trick is one big hop with a twist in it.
+    let going = p.path.len() > 0
+    let beat_ = std.f32.rem_euclid(p.stride / 0.44, 1.0)
+    let hop = if going { std.f32.sin(beat_ * std.f32.PI) } else { 0.0 }
+    let leap = std.f32.sin(show * std.f32.PI)
+    let root = mul(place, mul(move_to(v3(0.0, hop * 0.12 + leap * 0.55, 0.0)), mul(math.Mat4.from_rotation_y(leap * 0.9), mul(math.Mat4.from_rotation_x(if going { 0.28 * std.f32.cos(beat_ * std.f32.PI) * -1.0 } else { 0.0 }), math.Mat4.from_rotation_z(leap * 0.55)))))
+    let eats: f32 = if p.mood is .Eating { 1.0 } else { 0.0 }
+    let y: f32 = 0.105
+    s.dot(root, v3(0.0, y, -0.05), 0.092, 0.092 + 0.003 * std.f32.sin(t * 2.4), 0.118, fur)
+    s.dot(root, v3(0.0, y - 0.005, 0.055), 0.066, 0.070, 0.070, fur)
+    if p.coat == 3 { s.dot(root, v3(0.035, y + 0.050, -0.075), 0.050, 0.044, 0.048, dark) }
+    s.dot(root, v3(0.0, y + 0.012, -0.172), 0.038, 0.038, 0.034, pale)
+    let hy = 0.205 - 0.055 * n - 0.09 * eats
+    let hz = 0.115 + 0.02 * eats
+    s.dot(root, v3(0.0, hy, hz), 0.062, 0.058, 0.066, fur)
+    s.dot(root, v3(0.0, hy - 0.018, hz + 0.052), 0.030, 0.022, 0.022, pale)
+    // The nose never rests.
+    s.dot(root, v3(0.0, hy - 0.006 + 0.0025 * std.f32.sin(t * 17.0) * (1.0 - n), hz + 0.071), 0.009, 0.007, 0.006, 0xe58a86)
+    s.eyes(root, v3(0.0, hy + 0.014, hz + 0.034), 0.049, 0.013, p)
+    for side in 0..2u32 {
+        let k = side_of(side)
+        let fold = 0.32 + 0.95 * n + 0.45 * hop + 0.05 * std.f32.sin(t * 1.3 + k)
+        let ear = mul(move_to(v3(0.027 * k, hy + 0.040, hz - 0.012)), mul(math.Mat4.from_rotation_x(-fold), mul(math.Mat4.from_rotation_z(-0.14 * k), move_to(v3(0.0, 0.075, 0.0)))))
+        s.add(PART_BALL, mul(root, mul(ear, grow(0.021, 0.086, 0.012))), if p.coat == 3 && side == 0 { dark } else { fur }, 0.0)
+        s.add(PART_BALL, mul(root, mul(ear, mul(move_to(v3(0.0, -0.004, 0.0065)), grow(0.012, 0.066, 0.007)))), 0xf0b9b4, 0.0)
+        s.dot(root, v3(0.066 * k, 0.058, -0.075), 0.040, 0.055, 0.066, fur)
+        s.dot(root, v3(0.066 * k, 0.018, -0.035 - 0.06 * hop), 0.022, 0.017, 0.056, pale)
+        let paw = v3(0.034 * k, 0.018 + 0.02 * eats, 0.088 + 0.05 * hop)
+        s.tube(root, v3(0.032 * k, y - 0.01, 0.075), paw, 0.017, fur)
+        s.dot(root, paw, 0.019, 0.017, 0.026, pale)
+    }
+}
+
+pub fn Sheet.tortoise(mut s: Sheet, place: math.Mat4, p: Pet, show: f32) {
+    let (shell, skin, line) = coat_of(TORTOISE, p.coat)
+    let t = p.clock
+    let going = p.path.len() > 0
+    // Asleep, or for a trick, everything goes inside.
+    let hide = std.f32.max(p.nap, std.f32.smoothstep(0.0, 0.25, show) * (1.0 - std.f32.smoothstep(0.75, 1.0, show)))
+    let out = 1.0 - hide
+    let sway = if going { 0.05 * std.f32.sin(p.stride * 42.0) } else { 0.0 }
+    let root = mul(place, mul(move_to(v3(0.0, -0.022 * hide, 0.0)), math.Mat4.from_rotation_z(sway)))
+    s.dot(root, v3(0.0, 0.098, -0.01), 0.152, 0.110, 0.182, shell)
+    s.dot(root, v3(0.0, 0.070, -0.01), 0.166, 0.032, 0.197, line)
+    s.dot(root, v3(0.0, 0.055, 0.0), 0.130, 0.028, 0.165, skin)
+    // The plates of the shell: one on top and six round it.
+    let plate = mix(shell, 0xffffff, 0.16)
+    s.dot(root, v3(0.0, 0.198, -0.01), 0.056, 0.018, 0.066, plate)
+    for i in 0..6u32 {
+        let a = i.to_f32() / 6.0 * std.f32.TAU + 0.52
+        let at = v3(std.f32.cos(a) * 0.105, 0.172, std.f32.sin(a) * 0.126 - 0.01)
+        let tilt = mul(move_to(at), mul(math.Mat4.from_rotation_z(-std.f32.cos(a) * 0.72), math.Mat4.from_rotation_x(std.f32.sin(a) * 0.62)))
+        s.add(PART_BALL, mul(root, mul(tilt, grow(0.046, 0.017, 0.054))), plate, 0.0)
+    }
+    let eats: f32 = if p.mood is .Eating { 1.0 } else { 0.0 }
+    let glad: f32 = if p.mood is .Loved { 1.0 } else { 0.0 }
+    let reach = 0.115 + out * (0.115 + 0.035 * glad)
+    let hy = 0.075 + out * (0.045 + 0.055 * glad - 0.045 * eats + 0.008 * std.f32.sin(t * (if eats > 0.0 { 8.0 } else { 1.1 })))
+    s.tube(root, v3(0.0, 0.070, 0.10), v3(0.0, hy, reach), 0.032, skin)
+    s.dot(root, v3(0.0, hy + 0.006, reach + 0.018), 0.043, 0.038, 0.052, skin)
+    if out > 0.4 { s.eyes(root, v3(0.0, hy + 0.020, reach + 0.048), 0.026, 0.009, p) }
+    for side in 0..2u32 {
+        let k = side_of(side)
+        for end in 0..2u32 {
+            let front = side_of(end)
+            let step = if going { std.f32.sin(p.stride * 42.0 + (side + end).to_f32() * std.f32.PI) * 0.028 } else { 0.0 }
+            s.dot(root, v3((0.085 + 0.045 * out) * k, 0.032, (0.095 + 0.03 * out) * front + step), 0.036, 0.034, 0.042, skin)
+        }
+    }
+    s.dot(root, v3(0.0, 0.045, -0.185 - 0.02 * out), 0.014, 0.012, 0.030, skin)
+}
+
+pub fn Sheet.duck(mut s: Sheet, place: math.Mat4, p: Pet, show: f32) {
+    let (body, head, wing) = coat_of(DUCK, p.coat)
+    let n = p.nap
+    let t = p.clock
+    let going = p.path.len() > 0
+    let run = p.mood is .Chasing | .Bringing
+    let waddle = if going { std.f32.sin(p.stride * 26.0) } else { 0.0 }
+    let fly = std.f32.sin(show * std.f32.PI)
+    let root = mul(place, mul(move_to(v3(0.0, fly * 0.42, 0.0)), math.Mat4.from_rotation_z(waddle * 0.13)))
+    let eats: f32 = if p.mood is .Eating { 1.0 } else { 0.0 }
+    let y = std.f32.lerp(0.155, 0.085, n)
+    s.dot(root, v3(0.0, y, -0.01), 0.092, 0.082, 0.130, body)
+    s.dot(root, v3(0.0, y + 0.045, -0.125), 0.040, 0.034, 0.052, body)
+    s.dot(root, v3(0.0, y - 0.012, 0.050), 0.074, 0.070, 0.080, if p.coat == 1 { 0x7a4a34 } else { body })
+    // Awake the neck is up. Asleep the bill lies on its back.
+    let hy = std.f32.lerp(0.325, 0.170, n) - 0.21 * eats + 0.02 * eats * std.f32.sin(t * 12.0)
+    let hz = std.f32.lerp(0.095, 0.055, n) + 0.085 * eats + (if going { 0.014 * std.f32.sin(p.stride * 52.0) } else { 0.0 })
+    s.tube(root, v3(0.0, y + 0.035, 0.065), v3(0.0, hy - 0.02, hz - 0.008), 0.034, if p.coat == 1 { 0xf4f2ee } else { head })
+    s.dot(root, v3(0.0, hy, hz), 0.050, 0.049, 0.053, head)
+    let quack: f32 = if p.mood is .Loved | .Showing { std.f32.max(0.0, std.f32.sin(t * 13.0)) } else { 0.0 }
+    s.dot(root, v3(0.0, hy - 0.006 + 0.008 * quack, hz + 0.062), 0.026, 0.009, 0.034, 0xef8f2c)
+    s.dot(root, v3(0.0, hy - 0.016 - 0.010 * quack, hz + 0.056), 0.022, 0.007, 0.028, 0xd97a1e)
+    s.eyes(root, v3(0.0, hy + 0.014, hz + 0.034), 0.034, 0.009, p)
+    for side in 0..2u32 {
+        let k = side_of(side)
+        let flap = fly * (0.9 + 0.7 * std.f32.sin(t * 26.0)) + (if run { 0.45 + 0.35 * std.f32.sin(t * 22.0) } else { 0.0 }) + (if p.mood is .Loved { 0.22 * std.f32.max(0.0, std.f32.sin(t * 12.0)) } else { 0.0 })
+        let w = mul(move_to(v3(0.072 * k, y + 0.036, -0.02)), mul(math.Mat4.from_rotation_z(k * flap), move_to(v3(0.018 * k + 0.05 * flap * k, -0.022 * (1.0 - std.f32.min(flap, 1.0)), -0.012))))
+        s.add(PART_BALL, mul(root, mul(w, grow(0.024 + 0.06 * std.f32.min(flap, 1.2), 0.046 * (1.0 - 0.5 * std.f32.min(flap, 1.0)), 0.092))), wing, 0.0)
+        if n > 0.7 { continue }
+        let step = if going { std.f32.sin(p.stride * 26.0 + (if side == 0 { 0.0 } else { std.f32.PI })) } else { 0.0 }
+        let foot = v3(0.038 * k, 0.010 + 0.022 * std.f32.max(0.0, step), 0.010 + 0.045 * step)
+        s.tube(root, v3(0.036 * k, y - 0.05, 0.0), foot, 0.009, 0xe08a2a)
+        s.dot(root, v3(foot.x, foot.y, foot.z + 0.018), 0.026, 0.007, 0.034, 0xe08a2a)
+    }
+}
+
+test "every animal can be drawn in every coat and mood" {
+    for kind in 0..PET_KINDS {
+        for coat in 0..COATS {
+            for mood in [Mood.Free, Mood.Loved, Mood.Eating, Mood.Showing] {
+                let p = Pet.new_for_photo(kind, coat, 1.0)
+                p.mood = mood
+                p.timer = 1.0
+                let s = Sheet.new()
+                s.pet(p)
+                let n: u32 = 0
+                for c in s.batch().counts { n += c }
+                assert n > 10 && n < 90
+            }
+        }
+    }
+}

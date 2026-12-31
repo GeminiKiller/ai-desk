@@ -5,7 +5,7 @@ import { INSTANCE_FLOATS } from './world.js';
 
 // Parts from world/parts.blood: the roof only casts shadows, and glass is drawn over the rest.
 const PART_ROOF = 1;
-const GLASS = new Set([42, 44, 46]);
+const GLASS = new Set([42, 44, 46, 59]);
 // The pictures on the screens, which web/screens.js paints: four across and four down.
 export const SHOT = { w: 512, h: 320, across: 4 };
 
@@ -146,7 +146,8 @@ uniform mat4 uLight;
 uniform vec3 uEye, uSunDir, uSun, uSky, uGround;
 uniform float uLamps, uTime;
 uniform vec2 uSize;
-uniform vec4 uLampAt[6];
+uniform vec4 uLampAt[10];
+uniform vec3 uLampRgb[10];
 uniform float uGlowAt[12];
 uniform vec3 uGlowPos[12];
 out vec4 outColor;
@@ -268,7 +269,57 @@ void main() {
     base *= mix(0.90, 0.70 + 0.42 * (over > 0.5 ? 1.0 - f.y * 1.3 : 1.0 - f.x * 1.3), fade);
     wrap = 0.1; gloss = 0.03;
   }
-  else if (vMat == 4) glow = vInk * (vExtra > 0.0 ? 0.35 + vExtra * 1.9 : 0.25 + uLamps * 3.4);
+  else if (vMat == 12) {
+    // Floorboards, each with a grain and a shade of its own, laid half over the next.
+    vec2 g = vec2(vPos.x / 1.9, vPos.z / 0.17);
+    float row = floor(g.y);
+    g.x += hash(vec2(row, 3.7));
+    float board = floor(g.x), tint = hash(vec2(board, row));
+    vec2 f = fract(g), w = fwidth(g) + vec2(0.0015, 0.018);
+    float gap = min(smoothstep(0.0, w.x, f.x), smoothstep(0.0, w.y, f.y)) * min(smoothstep(0.0, w.x, 1.0 - f.x), smoothstep(0.0, w.y, 1.0 - f.y));
+    float grain = noise(vec2(vPos.x * 2.2 + tint * 40.0, vPos.z * 38.0)) * 0.65 + noise(vec2(vPos.x * 9.0, vPos.z * 120.0 + tint * 9.0)) * 0.35;
+    base *= (0.80 + 0.24 * tint) * (0.84 + 0.26 * grain) * mix(0.55, 1.0, gap);
+    gloss = 0.16; shine = 60.0;
+  }
+  else if (vMat == 13) {
+    // Bricks in half-steps with pale mortar between them.
+    vec2 q = abs(n.y) > 0.6 ? vPos.xz : vec2(abs(n.x) > 0.6 ? vPos.z : vPos.x, vPos.y);
+    vec2 g = q / vec2(0.24, 0.08);
+    float row = floor(g.y);
+    g.x += 0.5 * mod(row, 2.0);
+    float tint = hash(vec2(floor(g.x), row) + 0.5);
+    vec2 f = abs(fract(g) - 0.5), w = fwidth(g);
+    float joint = max(smoothstep(0.462 - w.x, 0.470, f.x), smoothstep(0.40 - w.y, 0.425, f.y));
+    joint *= 1.0 - smoothstep(18.0, 60.0, dist) * 0.5;
+    base *= 0.66 + 0.62 * tint;
+    base = mix(base, base.grb * 0.9, 0.16 * hash(vec2(row, floor(g.x)) + 7.0));
+    base = mix(base * (0.88 + 0.22 * noise(q * 60.0)), vec3(0.50, 0.44, 0.38), joint * 0.62);
+    gloss = 0.02;
+  }
+  else if (vMat == 14) {
+    // Poured concrete: clouds, small pits, and a joint every two and a half metres.
+    vec2 q = abs(n.y) > 0.6 ? vPos.xz : vec2(vPos.x + vPos.z, vPos.y);
+    base *= 0.76 + 0.26 * noise(q * 0.9) + 0.16 * noise(q * 3.7) + 0.06 * noise(q * 40.0);
+    vec2 g = abs(fract(q / 2.5) - 0.5) * 2.5;
+    float joint = min(1.25 - g.x, 1.25 - g.y);
+    base *= mix(1.0, 0.62, (1.0 - smoothstep(0.004, 0.004 + fwidth(joint) * 1.2, joint)) * step(0.5, n.y));
+    gloss = 0.20; shine = 45.0;
+  }
+  else if (vMat == 15) {
+    base *= 0.94 + 0.08 * noise(vPos.xy * 34.0 + vPos.z * 21.0);
+    glow = base * (uSun * 0.105 + uSky * 0.16 + vec3(1.0, 0.72, 0.42) * uLamps * 0.42);
+    wrap = 0.3; gloss = 0.0;
+  }
+  else if (vMat == 16) {
+    vec2 q = vPos.xz + vec2(0.0, 0.25), g = abs(fract(q / 1.25) - 0.5) * 1.25, w = fwidth(q) * 1.3;
+    vec2 near = vec2(0.625) - g;
+    float line = max(1.0 - smoothstep(0.006, 0.010 + w.x, near.x), 1.0 - smoothstep(0.006, 0.010 + w.y, near.y));
+    float halo = exp(-min(near.x, near.y) * 16.0);
+    vec3 tint = mix(vec3(0.10, 0.42, 1.0), vec3(1.0, 0.12, 0.55), smoothstep(-6.5, 6.5, vPos.x * 0.7 + vPos.z));
+    glow = tint * (line * 0.26 + halo * 0.04) * step(0.5, n.y);
+    gloss = 0.45; shine = 60.0;
+  }
+  else if (vMat == 4) glow = vInk * (vExtra < 0.0 ? 0.03 : vExtra > 0.0 ? 0.35 + vExtra * 1.9 : 0.25 + uLamps * 3.4);
   else if (vMat == 7) { glow = screen(vLocal, dx, dy, vExtra) * 1.35; base = vec3(0.01); gloss = 0.3; }
   else if (vMat == 11) { glow = panel(vLocal.xy, dx, dy, vExtra) * 1.35; base = vec3(0.01); gloss = 0.12; }
 
@@ -287,14 +338,15 @@ void main() {
   float fres = pow(1.0 - max(dot(n, v), 0.0), 5.0);
   vec3 spec = uSun * sun * gloss * pow(max(dot(n, h), 0.0), shine) * 1.6 + uSky * gloss * (0.10 + 1.2 * fres) * ao;
 
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < 10; i++) {
+    if (uLampAt[i].w <= 0.0) continue;
     vec3 to = uLampAt[i].xyz - vPos;
     float d2 = dot(to, to);
     vec3 dir = to * inversesqrt(d2);
     float down = smoothstep(-0.25, 0.75, dir.y);
     float k = uLampAt[i].w * uLamps * down / (0.55 + d2);
-    light += vec3(1.0, 0.70, 0.38) * k * clamp((dot(n, dir) + wrap) / (1.0 + wrap), 0.0, 1.0) * mix(1.0, ao, 0.7);
-    spec += vec3(1.0, 0.70, 0.38) * k * gloss * pow(max(dot(n, normalize(dir + v)), 0.0), shine);
+    light += uLampRgb[i] * k * clamp((dot(n, dir) + wrap) / (1.0 + wrap), 0.0, 1.0) * mix(1.0, ao, 0.7);
+    spec += uLampRgb[i] * k * gloss * pow(max(dot(n, normalize(dir + v)), 0.0), shine);
   }
   // A lit laptop catches the face behind it.
   for (int i = 0; i < 12; i++) {
@@ -313,7 +365,7 @@ void main() {
     float frost = 1.0 - smoothstep(0.78, 0.80, vLocal.y);
     vec2 g = fract(vec2(vPos.x + vPos.z, vPos.y) * 9.0) - 0.5;
     frost *= 0.55 + 0.45 * smoothstep(0.34, 0.38, max(abs(g.x), abs(g.y)));
-    c = mix(uSky * 0.9 + uSun * sun * 0.10, vInk * (amb + uSun * sun * 0.4) + vec3(1.0, 0.70, 0.38) * uLamps * 0.05, frost);
+    c = mix(uSky * 0.9 + uSun * sun * 0.10, vInk * (amb + uSun * sun * 0.4) + uLampRgb[0] * uLamps * 0.05, frost);
     alpha = clamp(0.06 + 0.30 * frost + 0.55 * fres, 0.0, 0.8);
   }
   c = pow(tone(c), vec3(1.0 / 2.2));
@@ -321,15 +373,8 @@ void main() {
   outColor = vec4(c, alpha);
 }`;
 
-// Hanging lamps, as position and strength. They match the pendants and beams in world/room.blood.
-const LAMPS = [
-  [7.66, 2.15, 0.7, 6.8],
-  [-6.0, 2.75, -1.6, 5.0],
-  [-1.8, 2.75, -1.6, 5.0],
-  [2.3, 2.75, -1.6, 5.0],
-  [-3.4, 2.75, 2.2, 5.0],
-  [1.2, 2.75, 2.2, 5.0],
-];
+// How many lamps the world sends along with each frame.
+const LAMPS = 10;
 
 const NO_GLOW = { level: new Float32Array(12), at: new Float32Array(36) };
 
@@ -357,21 +402,20 @@ export class Renderer {
     this.aoPass = this.#program(QUAD, AO);
     this.blur = this.#program(QUAD, BLUR);
 
-    const mesh = this.world.mesh();
-    this.spans = mesh.spans;
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, mesh.verts, gl.STATIC_DRAW);
+    this.verts = gl.createBuffer();
+    this.index = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.verts);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
     gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 28, 24);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.index);
     this.inst = gl.createBuffer();
     for (let i = 3; i < 8; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
     gl.bindVertexArray(null);
     this.empty = gl.createVertexArray();
+    this.fetch();
 
     this.shadowSize = Math.min(this.size || this.detail < 1 ? 2048 : 4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     this.shadowTex = this.#depthTexture(this.shadowSize, this.shadowSize, true);
@@ -387,6 +431,18 @@ export class Renderer {
     const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
     if (sharp && !this.size) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(sharp.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
     this.painted?.();
+  }
+
+  // Takes over the shapes, at the start and after the office has got another look.
+  fetch() {
+    if (this.lost) return;
+    const gl = this.gl, mesh = this.world.mesh();
+    this.spans = mesh.spans;
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.verts);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.verts, gl.STATIC_DRAW);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
   }
 
   // Puts new pictures on the screens: a list of [number, canvas].
@@ -561,7 +617,10 @@ export class Renderer {
     gl.uniform1f(m.uLamps, s[53]);
     gl.uniform1f(m.uTime, time);
     gl.uniform2f(m.uSize, this.w, this.h);
-    gl.uniform4fv(m.uLampAt, LAMPS.flat());
+    const at = [], rgb = [];
+    for (let i = 0; i < LAMPS; i++) { const k = 56 + i * 7; at.push(...s.subarray(k, k + 4)); rgb.push(...s.subarray(k + 4, k + 7)); }
+    gl.uniform4fv(m.uLampAt, at);
+    gl.uniform3fv(m.uLampRgb, rgb);
     gl.uniform1fv(m.uGlowAt, glows.level);
     gl.uniform3fv(m.uGlowPos, glows.at);
     this.#bind(0, this.shadowTex, m.uShadow);
@@ -579,10 +638,15 @@ export class Renderer {
 
   // Draws one person and copies the middle of the picture to a small canvas. It borrows the office's
   // own canvas, so draw the office again straight after, before the browser shows anything.
-  portrait(to, look, backdrop, options) {
+  portrait(to, look, backdrop, options) { this.#still(to, (o) => this.world.portrait(look, backdrop, { ...options, ...o })); }
+
+  // The same for one kind of thing or pet, as `still` in web/world.js has them.
+  still(to, what, options) { this.#still(to, (o) => this.world.still(what, { ...options, ...o })); }
+
+  #still(to, fill) {
     this.#resize();
     const shape = to.width / to.height, h = Math.min(this.h, this.w / shape), w = h * shape;
-    this.world.portrait(look, backdrop, { ...options, part: h / this.h, aspect: this.w / this.h });
+    fill({ part: h / this.h, aspect: this.w / this.h });
     this.draw(NO_GLOW);
     to.getContext('2d').drawImage(this.canvas, (this.w - w) / 2, (this.h - h) / 2, w, h, 0, 0, to.width, to.height);
   }

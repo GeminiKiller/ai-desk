@@ -12,17 +12,17 @@ flowchart LR
 
 | Folder | What is in it |
 | --- | --- |
-| `world/` | The 3D office: shapes, light, people, walking, the cat. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
-| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, the rest is chat and forms. |
-| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `world/` | The 3D office: shapes, light, people, walking, the looks, the things and the pets. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
+| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
 | `tests/` | Checks what the office makes of spoken words: `node tests/orders.mjs`. |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
-| `.office/` | Made when you first start: settings, chats, the to-do list, the office log and which conversation belongs to whom. |
+| `.office/` | Made when you first start: settings, the decoration, chats, the to-do list, the office log and which conversation belongs to whom. |
 
-The people, the furniture and the room are made of shapes described in code. There are no model files, no pictures and no assets from elsewhere, apart from the typeface.
+The people, the furniture and the room are made of shapes described in code. There are no model files and no assets from elsewhere, apart from the typeface. The only pictures, in `web/looks/`, are photos of this office in its five looks.
 
 ## Building
 
@@ -90,6 +90,18 @@ No spoken sentence can fire anyone, or reset or clear anything. The page does no
 A meeting is only talk. Whoever may change files or run programs at their desk can only read the shared folder while they speak there.
 
 "One answer each" has no turns: everyone answers at the same time, without hearing the others, and nobody writes notes. If two people in a row cannot answer, for example because the AI is signed out, the meeting stops by itself.
+
+## Looks, things and pets
+
+The look, the things and the pets are kept in `.office/decor.json`. The page changes the office first and then sends the whole list to `/api/decor`. The server takes only looks, things and animals it knows, places inside the room, and at most 40 things and 8 pets (`office/decor.blood`).
+
+- **A look** (`world/looks.blood`, `world/walls.blood`) has its own walls, windows and lamps. The furniture is the same, painted in other colours.
+- **A thing** (`world/things.blood`) may stand where it fits and where everyone can still get from the door to every desk, the meeting room and the other things. If you put the desks another way, a thing that is in the way moves to the nearest free place. If there is none it is put away, and it comes back when there is room again.
+- **People** come to a thing only when they have nothing to do. If you give them work, they go back to their desk.
+- **A pet** (`world/pets.blood`) walks about, naps, and keeps out of closed corners. None of this asks an AI anything.
+- **Music and the gong** are made in the browser while they play (`web/sound.js`). The music stops while the office listens to you, and gets softer while someone reads an answer aloud.
+
+To add a thing, give it a number, a size and a use in `world/things.blood`, draw it there, and add its name in the same place of the lists in `web/world.js` and `office/decor.blood`.
 
 ## The set-up and its checks
 

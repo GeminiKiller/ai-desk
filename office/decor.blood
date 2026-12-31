@@ -1,0 +1,104 @@
+/// How the office is decorated: its look, the things that people have put in it, and the pets. The
+/// page and the 3D world know what these look like. The server only keeps them, and makes sure that
+/// what it keeps makes sense.
+namespace office
+
+/// The same names as in `web/world.js`.
+pub const LOOK_NAMES: [str; 5] = ["tropical", "modern", "loft", "paper", "neon"]
+pub const THING_NAMES: [str; 18] = ["monstera", "palm", "snakeplant", "chair", "table", "rug", "sofa", "beanbag", "bookshelf", "divider", "lamp", "jukebox", "coffee", "tennis", "arcade", "aquarium", "gong", "petbed"]
+pub const PET_NAMES: [str; 5] = ["cat", "dog", "rabbit", "tortoise", "duck"]
+
+priv const MOST_THINGS: u64 = 40
+priv const MOST_PETS: u64 = 8
+priv const COATS: u64 = 4
+/// Half the size of the room, in metres.
+priv const HALF_X: f64 = 10.0
+priv const HALF_Z: f64 = 6.5
+
+@derive(std.Json)
+pub struct Thing {
+    pub id: u64,
+    pub kind: str,
+    /// Metres from the middle of the room, and the way it looks in radians.
+    pub x: f64,
+    pub z: f64,
+    pub turn: f64 = 0.0,
+    pub on: bool = false,
+}
+
+@derive(std.Json)
+pub struct Pet {
+    pub id: u64,
+    pub kind: str,
+    pub coat: u64 = 0,
+    pub name: str,
+}
+
+@derive(std.Json)
+pub struct Decor {
+    /// Someone has changed it. Until then the page shows the office as it comes.
+    pub set: bool = false,
+    pub look: str = "tropical",
+    pub things: Vec<Thing> = [],
+    pub pets: Vec<Pet> = [],
+}
+
+priv fn known(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+/// What is wrong with it, or nothing.
+pub fn Decor.trouble(d: Decor) -> str {
+    let bad = "The page sent something the office could not read. Reload the page."
+    if !known(LOOK_NAMES, d.look) { return bad }
+    if d.things.len() > MOST_THINGS { return "There is room for $MOST_THINGS things. Take something away first." }
+    if d.pets.len() > MOST_PETS { return "The office has room for $MOST_PETS pets." }
+    let ids: Vec<u64> = []
+    for t in d.things {
+        if !known(THING_NAMES, t.kind) || ids.contains(t.id) || t.id == 0 || t.id > 60_000 { return bad }
+        if !(t.x >= -HALF_X && t.x <= HALF_X && t.z >= -HALF_Z && t.z <= HALF_Z && t.turn >= -100.0 && t.turn <= 100.0) { return bad }
+        ids.push(t.id)
+    }
+    ids.clear()
+    for p in d.pets {
+        if !known(PET_NAMES, p.kind) || ids.contains(p.id) || p.id == 0 || p.id > 60_000 || p.coat >= COATS { return bad }
+        if p.name.trim().is_empty() { return "Give your ${p.kind} a name." }
+        if p.name.len() > 60 { return "That name is too long for a collar." }
+        ids.push(p.id)
+    }
+    ""
+}
+
+/// The decoration as it was saved, or as it comes if there is none or the file is damaged.
+pub fn load_decor(dir: str) -> Decor needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/decor.json"))
+    let d: Option<Decor> = try std.json.decode<Decor>(text ?? "{}")
+    let found = d ?? Decor {}
+    if found.trouble().is_empty() { found } else { Decor {} }
+}
+
+test "only things and pets that exist, inside the room, are kept" {
+    assert Decor {}.trouble().is_empty()
+    let lamp = Thing { id: 1, kind: "lamp", x: 2.0, z: -3.5, on: true }
+    let kopi = Pet { id: 1, kind: "cat", name: "Kopi" }
+    let good = Decor { set: true, look: "loft", things: [lamp.clone()], pets: [kopi.clone()] }
+    assert good.trouble().is_empty()
+    let again: Option<Decor> = try std.json.decode<Decor>(std.json.encode<Decor>(good))
+    assert again is .Some(d) && d.look == "loft" && d.things.len() == 1 && d.things[0].on && d.things[0].z == -3.5 && d.pets[0].name == "Kopi"
+
+    assert !Decor { look: "swamp" }.trouble().is_empty()
+    let out = lamp.clone()
+    out.x = 11.0
+    assert !Decor { things: [out] }.trouble().is_empty()
+    let odd = lamp.clone()
+    odd.kind = "../lamp"
+    assert !Decor { things: [odd] }.trouble().is_empty()
+    assert !Decor { things: [lamp.clone(), lamp.clone()] }.trouble().is_empty()
+    let nameless = kopi.clone()
+    nameless.name = "  "
+    assert Decor { pets: [nameless] }.trouble() == "Give your cat a name."
+    let herd: Vec<Pet> = []
+    for i in 0..9u64 { let p = kopi.clone(); p.id = i + 1; herd.push(p) }
+    assert Decor { pets: herd }.trouble() == "The office has room for 8 pets."
+}

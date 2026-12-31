@@ -19,17 +19,26 @@ pub const MAT_WEAVE: u32 = 9
 pub const MAT_GLASS: u32 = 10
 /// A flat picture that the page paints: a screen on the wall, moving words, or a lit sign.
 pub const MAT_PANEL: u32 = 11
+pub const MAT_BOARDS: u32 = 12
+pub const MAT_BRICK: u32 = 13
+pub const MAT_CONCRETE: u32 = 14
+/// Paper that the light comes through.
+pub const MAT_PAPER: u32 = 15
+/// A dark floor with lines of light in it.
+pub const MAT_GRID: u32 = 16
 
 /// A vertex and index buffer under construction, with the brush that new shapes are drawn in.
 pub struct Mesh {
     pub verts: Vec<u32>,
     pub index: Vec<u32>,
+    /// Whose colours `paint` uses, as in `world/looks.blood`.
+    pub look: u32,
     priv place: math.Mat4,
     priv ink: u32,
 }
 
 pub fn Mesh.new() -> Mesh {
-    Mesh { verts: [], index: [], place: math.Mat4 {}, ink: 0xffffff }
+    Mesh { verts: [], index: [], look: TROPICAL, place: math.Mat4 {}, ink: 0xffffff }
 }
 
 /// `0xRRGGBB` and a material as the packed word a vertex carries (little-endian `r, g, b, mat`).
@@ -41,7 +50,13 @@ pub fn ink(rgb: u32, mat: u32) -> u32 {
 }
 
 /// Sets the colour and material for the shapes that follow.
-pub fn Mesh.paint(mut m: Mesh, rgb: u32, mat: u32) { m.ink = ink(rgb, mat) }
+pub fn Mesh.paint(mut m: Mesh, rgb: u32, mat: u32) {
+    let (to, made) = dressed(m.look, rgb, mat)
+    m.ink = ink(to, made)
+}
+
+/// The same, with a colour that stays as it is in every look.
+pub fn Mesh.raw(mut m: Mesh, rgb: u32, mat: u32) { m.ink = ink(rgb, mat) }
 
 /// Places the shapes that follow at `(x, y, z)`, turned by `yaw` radians.
 pub fn Mesh.at(mut m: Mesh, x: f32, y: f32, z: f32, yaw: f32) {

@@ -4,9 +4,9 @@
 // team follows a script.
 (() => {
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
-  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], settings: ['settings'] };
-  const WORDS = { chats: 'chats', team: 'team and skills', company: 'handbook', settings: 'settings and notice' };
-  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', about: '', sops: [], company: '', settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false } });
+  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], decor: ['decor'], settings: ['settings'] };
+  const WORDS = { chats: 'chats', team: 'team and skills', company: 'handbook', decor: 'decoration and pets', settings: 'settings and notice' };
+  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', about: '', sops: [], company: '', decor: { set: false }, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false } });
   const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
   const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5, ASKS = 6;
   const system = /Win/.test(navigator.userAgent) ? 'windows' : /Mac/.test(navigator.userAgent) ? 'mac' : 'linux';
@@ -16,7 +16,7 @@
   const waiting = [], rounds = [], running = new Map();
 
   // What is kept in this browser between visits.
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
   const opened = (async () => {
@@ -683,6 +683,13 @@
       if (m.notice !== s.settings.notice) record('notice', '', m.notice ? 'A new notice went up.' : 'The notice was taken down.');
       s.settings = m;
       return changed();
+    },
+    // The page checks where things may stand. The server also checks what it is sent, in office/decor.blood.
+    decor(d) {
+      s.decor = { ...d, set: true };
+      keep();
+      tell({ kind: 'decor', decor: s.decor });
+      return '';
     },
     check: () => { tell({ kind: 'team' }); return ''; },
     try: (t) => { s.trial = t; if (t.brain) tryOut(t); return ''; },

@@ -11,6 +11,7 @@ import { handbookDialog, sopDialog } from './handbook.js';
 import { talk, closeCard, voiceDialog } from './voice.js';
 import { planDialog, planCard } from './plan.js';
 import { Screens, screenDialog, screensDialog } from './screens.js';
+import { Decor } from './decorate.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
@@ -31,9 +32,10 @@ export const app = {
   plan: (layout) => world?.plan(layout),
   // Takes the camera to someone's screen, or back to where it was.
   watch: (id, wall) => { if (id) world?.watch(app.person(id).desk, wall); else look(); },
+  lost: () => lost(true),
 };
 
-let world = null, renderer = null, studio, chat = null, screens = null;
+let world = null, renderer = null, studio, chat = null, screens = null, decor = null;
 const seated = new Map();   // desk -> what is drawn there
 const faces = new Map();    // look -> portrait canvas
 const cards = new Map();    // id -> roster parts
@@ -54,6 +56,7 @@ async function start() {
     note(`${e.message} You can still talk to everyone from the list.`, true);
   }
   chat = app.chat = new Chat(app, $('chat'));
+  decor = app.decor = new Decor(app, { world, renderer, get studio() { return photographer(); } });
   await listen();
   if (renderer) { controls(); requestAnimationFrame(frame); }
   if (!app.state.settings.welcomed) welcomeDialog(app);
@@ -143,6 +146,7 @@ function hear(e) {
     s.trial = e.trial;
     document.dispatchEvent(new CustomEvent('trial'));
   } else if (e.kind === 'spent') s.spent = e.spent;
+  else if (e.kind === 'decor') decor.hear(e.decor);
   else if (e.kind === 'team') app.reload();
 }
 
@@ -155,6 +159,7 @@ function take(s) {
     const layout = layoutOf(s.settings.desks);
     world.arrange(layout);
     lights(world.plan(layout));
+    decor.apply();
   }
   const here = new Set();
   for (const p of s.team) {
@@ -327,11 +332,13 @@ function frame(now) {
   last = now;
   if (calm.matches) for (let i = 0; i < 24; i++) world.frame(0.1, hour(), renderer.aspect);
   if (app.preview && photographer()) app.preview(studio, now / 1000);
+  decor.tick();
   screens.tick(now, cost > 90);
   draw(Math.min(ms / 1000, 0.1));
   if (still > 20) renderer.pace(cost); else still++;
   drawn = true;
   label(now);
+  decor.place();
   hover();
 }
 
@@ -382,17 +389,18 @@ const headOf = (s) => { const t = bare(s.slice(0, 400)); return t.length > 84 ? 
 
 // Moving round the room
 
-let pointer = null, over = HIT.none;
+let pointer = null, over = HIT.none, more = '';
 
 function controls() {
   const v = $('view'), down = new Map();
-  let moved = 0, gap = 0;
+  let moved = 0, gap = 0, held = false;
   const spot = (e) => [e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2];
   v.addEventListener('pointerdown', (e) => {
     v.setPointerCapture(e.pointerId);
     down.set(e.pointerId, [e.clientX, e.clientY]);
-    if (down.size === 1) moved = 0;
+    if (down.size === 1) moved = 0; else decor.release();
     gap = 0;
+    held = down.size === 1 && e.button === 0 && decor.grab(world.pick(...spot(e)), spot(e));
   });
   v.addEventListener('pointermove', (e) => {
     pointer = e.pointerType === 'mouse' ? spot(e) : null;
@@ -402,6 +410,7 @@ function controls() {
     moved += Math.abs(dx) + Math.abs(dy);
     down.set(e.pointerId, [e.clientX, e.clientY]);
     if (moved < 6) return;
+    if (held) { decor.carry(spot(e)); return; }
     if (down.size === 2) {
       const [a, b] = [...down.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
       if (gap) world.zoom(gap / d);
@@ -413,6 +422,7 @@ function controls() {
   });
   const up = (e) => {
     const was = down.delete(e.pointerId);
+    if (held) { held = false; decor.release(); return; }
     if (was && e.type === 'pointerup' && moved < 6 && e.button === 0) press(world.pick(...spot(e)));
   };
   v.addEventListener('pointerup', up);
@@ -440,6 +450,7 @@ function lost(yes) {
 const atDesk = (hit) => { const desk = hit >= HIT.screen && hit < HIT.screen + DESKS * 2 ? (hit - HIT.screen) % DESKS : hit; return app.state.team.find((q) => q.desk === desk); };
 
 function press(hit) {
+  if (decor.open) { decor.choose(null); return; }
   const p = atDesk(hit);
   if (hit < DESKS) { if (p) chat.show(p.id); }
   else if (hit >= HIT.screen && hit < HIT.screen + DESKS * 2) { if (p) screenDialog(app, p.id, { wall: hit >= HIT.screen + DESKS }); else hire(hit - HIT.screen - DESKS); }
@@ -449,22 +460,25 @@ function press(hit) {
   else if (hit === HIT.table) chat.show('all');
   else if (hit === HIT.board) boardDialog(app);
   else if (hit === HIT.shelf) handbookDialog(app);
-  else if (hit === HIT.cat) { world.pet(); note('Kopi, the office cat. No skills. Very good at naps.'); }
+  else if (hit >= HIT.thing) decor.press(hit);
 }
 
 const hint = el('div', { id: 'hint', hidden: true });
 document.body.append(hint);
 
 function hover() {
-  const hit = pointer ? world.pick(...pointer) : HIT.none;
-  if (hit !== over) {
-    over = hit;
+  let hit = pointer ? world.pick(...pointer) : HIT.none;
+  const extra = decor.open || hit >= HIT.thing ? decor.hint(hit) : '';
+  // While you decorate, only things can be taken hold of. A rug does nothing at other times.
+  if ((decor.open || hit >= HIT.thing) && !extra) hit = HIT.none;
+  if (hit !== over || extra !== more) {
+    over = hit; more = extra;
     const p = atDesk(hit), free = hit >= HIT.screen + DESKS && hit < HIT.screen + DESKS * 2 || hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS;
     const text = p ? (hit < DESKS ? `Talk to ${p.name}` : `Watch ${p.name}’s screen`) : free ? 'Free desk: add a co-worker'
-      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.cat]: 'Kopi', [HIT.wall]: 'All screens', [HIT.plan]: 'To do' }[hit] ?? '';
+      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.wall]: 'All screens', [HIT.plan]: 'To do' }[hit] ?? extra;
     hint.textContent = text;
     hint.hidden = !text;
-    $('view').style.cursor = text ? 'pointer' : '';
+    $('view').style.cursor = !text ? '' : decor.open ? 'grab' : 'pointer';
   }
   if (!hint.hidden && pointer) hint.style.transform = `translate(${(pointer[0] + 1) / 2 * innerWidth + 14}px, ${(1 - pointer[1]) / 2 * innerHeight + 16}px)`;
 }
@@ -472,12 +486,14 @@ function hover() {
 // Slides the office out from under the panels.
 export function inset() {
   if (!world) return;
-  const w = innerWidth, h = innerHeight, panel = app.open ? $('chat').getBoundingClientRect() : null;
+  const w = innerWidth, h = innerHeight, panel = app.open || decor.open ? $(app.open ? 'chat' : 'decor').getBoundingClientRect() : null;
   if (narrow.matches) { world.inset(0, panel ? (h - panel.top) / h - 0.1 : -0.02, 1); return; }
   const left = $('rack').getBoundingClientRect().right, right = panel ? w - panel.left : 0;
   world.inset((left - right) / w, 0.02, (w - left - right) / w);
 }
 app.moved = () => {
+  // A chat takes the place of the Decorate panel, and takes you away from a pet.
+  if (app.open && (decor.close() || decor.leave())) return;
   back.hidden = true;
   inset();
   look();
@@ -534,6 +550,7 @@ function go(what) {
   if (what === 'plan') planDialog(app);
   if (what === 'screens') screensDialog(app);
   if (what === 'settings') settings();
+  if (what === 'decorate') decor.show();
   if (what === 'voice') voiceDialog(app);
   if (what === 'folder') {
     if (app.state.preview) note('The preview has no shared folder.');
@@ -541,7 +558,10 @@ function go(what) {
   }
 }
 $('bar').addEventListener('click', (e) => go(e.target.closest('button')?.dataset.do));
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('dialog').open && !closeCard() && app.open) chat.close(); });
+addEventListener('keydown', (e) => {
+  if ($('dialog').open || decor?.key(e) || e.key !== 'Escape' || closeCard()) return;
+  if (app.open) chat.close(); else if (decor.chosen) decor.choose(null); else if (!decor.leave()) decor.close();
+});
 document.addEventListener('visibilitychange', () => { if (app.open && app.open !== 'all') show(app.open); });
 
 start();

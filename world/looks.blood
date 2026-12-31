@@ -1,0 +1,131 @@
+/// The looks the office can have. Every piece of furniture is painted in the colours of the tropical
+/// office, and a look swaps them for its own. The walls, the windows and the lamps are built anew.
+namespace world
+
+// `web/world.js` has their names in the same order.
+pub const LOOKS: u32 = 5
+pub const TROPICAL: u32 = 0
+/// White walls, pale oak and tall windows in black steel.
+pub const MODERN: u32 = 1
+/// Red brick, a concrete floor and factory windows.
+pub const LOFT: u32 = 2
+/// Sliding paper screens, cedar and straw.
+pub const PAPER: u32 = 3
+/// Always night, with strips of light.
+pub const NEON: u32 = 4
+
+/// What a colour of the tropical office is in the four others, or white where they keep it.
+priv fn swap(rgb: u32) -> [u32; 4] {
+    match rgb {
+        // Jade enamel and dark steel.
+        0x2f7d6b => [0x2b3036, 0x2f2c2a, 0x6d7c54, 0x3a3270]
+        0x1f5a4d => [0x1d2125, 0x211f1e, 0x4a3226, 0x1d1738]
+        0x3a4744 | 0x23302d | 0x202a28 => [0x2b3036, 0x2a2826, 0x4a3226, 0x15112a]
+        0xe3e9e0 => [0xf1f0ec, 0xa4533c, 0xf0e7d3, 0x2c2450]
+        // Teak, light and dark, and the desks.
+        0x9a5f36 => [0xd2b083, 0x80573a, 0xc99f6e, 0x40366f]
+        0x6f4124 => [0xb48f62, 0x54371f, 0x6b4630, 0x261f47]
+        0xa8683a => [0xdcc09a, 0x8a5c38, 0xd3ab7b, 0x453a78]
+        0x8a5029 => [0xc3a176, 0x6b4527, 0xb98d5f, 0x342b60]
+        0xd0a25c => [0xcfc9bd, 0xa8683c, 0xd8bd85, 0x5b4ea0]
+        0xc79a63 => [0xd9d4ca, 0xb08a5c, 0xcdb27f, 0x40366f]
+        // The two bright ones.
+        0xe7c25a => [0x3560d8, 0xd69b2d, 0xd9b36a, 0xf0489c]
+        0xdb5a42 => [0xe8e4dc, 0x9a352c, 0xc8452c, 0x19b9cc]
+        0x274b6d => [0x9fb4c8, 0x5c6a5a, 0x34506f, 0x6a4be0]
+        // Rugs and carpet.
+        0x3f8f7c => [0xb9bfc4, 0x7a3b32, 0x34506f, 0x4a359a]
+        0x3f7f70 => [0x8f979e, 0x4b4a48, 0xb3ad7c, 0x322a6b]
+        // Filing cabinets and the fridge.
+        0x9ccab8 => [0xe6e8ea, 0x5f6863, 0xc59a68, 0x3c3470]
+        0x7fb8a4 => [0xc9d3de, 0x6d776f, 0xb88b5a, 0x4a4088]
+        0x8fbfae => [0xd8dcdf, 0x545c58, 0xb98d5f, 0x342d64]
+        0x9ed3c4 => [0xf0f1f0, 0xb23a2e, 0xe9dfc9, 0x19a7c0]
+        0x86c0b0 => [0xe2e4e4, 0x9a2f25, 0xd9cdb2, 0x1790a8]
+        // Tiles and the counter's top.
+        0xf1f3ec | 0xeef1ea => [0xf4f4f2, 0xe9e1d0, 0xb4bf9c, 0x3a3168]
+        0xdbe9e0 => [0xe3e8ee, 0xd8cdb6, 0xa2b088, 0x4d418a]
+        0xe9ece4 => [0xf6f6f4, 0x80573a, 0xc99f6e, 0x221b42]
+        // The blades of the fans.
+        0xdfe8e2 => [0xf4f4f2, 0x3a3735, 0xe8dcc0, 0x5b4ea0]
+        _ => [0xffffff, 0xffffff, 0xffffff, 0xffffff]
+    }
+}
+
+/// A colour of the tropical office as `look` has it.
+pub fn dyed(look: u32, rgb: u32) -> u32 {
+    if look == TROPICAL || look >= LOOKS { return rgb }
+    let to = swap(rgb)[(look - 1).to_u64()]
+    if to == 0xffffff { rgb } else { to }
+}
+
+/// The colour and the material. A few things are made of something else altogether.
+pub fn dressed(look: u32, rgb: u32, mat: u32) -> (u32, u32) {
+    let to = dyed(look, rgb)
+    let made = match (look, mat) {
+        (2 | 3, 2) => MAT_WOOD
+        (1 | 4, 2) => MAT_GLOSS
+        // Enamel edges turn into tubes of light.
+        (4, 1) => if rgb == 0xe7c25a { MAT_GLOW } else { MAT_GLOSS }
+        // Wooden cabinets.
+        (3, 1) => if rgb == 0x9ccab8 || rgb == 0x7fb8a4 || rgb == 0x8fbfae { MAT_WOOD } else { MAT_GLOSS }
+        _ => mat
+    }
+    (to, made)
+}
+
+/// The light of day in a look: the same sun, with another sky round the building.
+pub fn lit(look: u32, hour: f32) -> Light {
+    // Neon belongs to the night, whatever the clock says.
+    let l = light_at(if look == NEON { 23.0 } else { hour })
+    match look {
+        1 => { l.far = by(l.far, v3(1.55, 1.05, 1.24)); l.near = by(l.near, v3(1.26, 1.03, 1.18)); l.sky = by(l.sky, v3(1.10, 1.02, 1.06)) }
+        2 => { l.far = by(l.far, v3(1.25, 0.62, 0.62)); l.near = by(l.near, v3(1.05, 0.70, 0.66)); l.sky = by(l.sky, v3(1.02, 0.94, 0.90)) }
+        3 => { l.far = by(l.far, v3(1.50, 0.92, 0.66)); l.near = by(l.near, v3(1.32, 1.00, 0.86)); l.sky = by(l.sky, v3(1.10, 1.00, 0.88)) }
+        4 => {
+            l.far = v3(0.050, 0.018, 0.125)
+            l.near = v3(0.185, 0.045, 0.250)
+            l.sky = v3(0.300, 0.235, 0.520)
+            l.ground = v3(0.200, 0.075, 0.210)
+            l.sun = v3(0.42, 0.44, 1.05)
+        }
+        _ => ()
+    }
+    l
+}
+
+priv fn by(a: math.Vec3, k: math.Vec3) -> math.Vec3 { v3(a.x * k.x, a.y * k.y, a.z * k.z) }
+
+@derive(Copy)
+pub struct Lamp { pub at: math.Vec3, pub power: f32, pub rgb: math.Vec3 }
+
+pub const LAMPS: u32 = 10
+priv const CEILING: u32 = 6
+
+/// The lamps that hang from the ceiling and light the room at night.
+pub fn ceiling_lamp(look: u32, i: u32) -> Lamp {
+    let spots: [(f32, f32, f32); 6] = [(7.66, 0.7, 6.8), (-6.0, -1.6, 5.0), (-1.8, -1.6, 5.0), (2.3, -1.6, 5.0), (-3.4, 2.2, 5.0), (1.2, 2.2, 5.0)]
+    let (x, z, power) = spots[i.to_u64()]
+    let rgb = match look {
+        1 => v3(1.0, 0.84, 0.64)
+        2 => v3(1.0, 0.62, 0.28)
+        3 => v3(1.0, 0.74, 0.46)
+        // Pink and blue take turns, so that every face has one of each.
+        4 => if i % 2 == 0 { v3(1.0, 0.30, 0.66) } else { v3(0.28, 0.72, 1.0) }
+        _ => v3(1.0, 0.70, 0.38)
+    }
+    Lamp { at: v3(x, if i == 0 { 2.15 } else { 2.75 }, z), power, rgb }
+}
+
+pub fn no_lamp() -> Lamp { Lamp { at: v3(0.0, 0.0, 0.0), power: 0.0, rgb: v3(0.0, 0.0, 0.0) } }
+
+test "a look only changes colours it knows, and the tropical office changes nothing" {
+    assert dyed(TROPICAL, 0x2f7d6b) == 0x2f7d6b
+    assert dyed(MODERN, 0x123456) == 0x123456
+    for look in 1..LOOKS { assert dyed(look, 0x2f7d6b) != 0x2f7d6b }
+}
+
+test "in the neon office it is always night" {
+    assert lit(NEON, 12.0).lamps > 0.95
+    assert lit(MODERN, 12.0).lamps < 0.2
+}

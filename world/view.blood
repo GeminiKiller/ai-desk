@@ -102,6 +102,38 @@ pub fn View.sit_with(mut v: View, p: Person) {
     v.to_yaw = v.yaw + turn_between(v.yaw, v.to_yaw)
 }
 
+/// The way it will look when it has turned.
+pub fn View.going_to(v: View) -> f32 { v.to_yaw }
+
+/// Stands back to see both ends of a throw.
+pub fn View.overlook(mut v: View, a: math.Vec3, b: math.Vec3) {
+    v.to_pitch = 0.66
+    v.to_dist = std.f32.clamp((4.2 + math.Vec3.distance(a, b) * 0.85) / std.f32.clamp(v.aspect * v.room / 1.4, 0.45, 1.0), 5.0, 17.0)
+    v.to_aim = math.Vec3.lerp(a, b, 0.5)
+}
+
+/// Down on the floor with a pet, on the side you came from.
+pub fn View.crouch(mut v: View, p: Pet) {
+    v.at_table = false
+    v.at_screen = false
+    v.to_pitch = 0.42
+    v.to_dist = std.f32.clamp(2.9 / std.f32.max(v.aspect * v.room, 0.45), 2.6, 5.4)
+    v.to_aim = v3(p.at.x, p.up + 0.28, p.at.z)
+    // The walls are behind it, never in front.
+    let swing = std.f32.clamp(turn_between(0.35, v.to_yaw), -0.85, 0.85)
+    v.to_yaw = v.yaw + turn_between(v.yaw, 0.35 + swing)
+}
+
+/// Goes nearer to a place on the floor, from the side it is seen best from.
+pub fn View.go_near(mut v: View, p: math.Vec3, far: f32) {
+    v.at_table = false
+    v.at_screen = false
+    v.to_aim = p
+    v.to_pitch = 0.42
+    v.to_dist = far / std.f32.clamp(v.aspect * v.room / 1.4, 0.45, 1.0)
+    v.to_yaw = v.yaw + turn_between(v.yaw, 0.38)
+}
+
 /// Looks over someone's shoulder at their screen, which is at `at` and shows its picture to `yaw`.
 pub fn View.look_at(mut v: View, at: math.Vec3, yaw: f32, tall: f32) {
     v.at_table = false
@@ -112,6 +144,20 @@ pub fn View.look_at(mut v: View, at: math.Vec3, yaw: f32, tall: f32) {
     v.to_yaw = v.yaw + turn_between(v.yaw, yaw + (if own { if at.x < -1.0 { 0.85 } else { -0.85 } } else { 0.0 }))
     v.to_dist = std.f32.clamp(tall * 3.6 / std.f32.min(1.0, std.f32.max(v.aspect * v.room, 0.4)), 1.6, 9.0)
     v.to_aim = at
+}
+
+/// Looks at something on a table top, for its picture: `aim` is its middle and `tall` what has to fit.
+pub fn View.frame_thing(mut v: View, aim: math.Vec3, tall: f32, aspect: f32) {
+    v.aspect = aspect
+    v.yaw = 0.55
+    v.pitch = 0.38
+    v.dist = tall * 0.5 / std.f32.tan(FOV * 0.5)
+    v.aim = aim
+    v.to_yaw = v.yaw
+    v.to_pitch = v.pitch
+    v.to_dist = v.dist
+    v.to_aim = v.aim
+    v.step(0.0, .None)
 }
 
 /// Stands in front of someone at the origin who faces the breeze blocks, with `tall` metres in view.
@@ -153,8 +199,10 @@ pub fn View.project(v: View, p: math.Vec3) -> math.Vec3 {
 }
 
 pub const HIT_NONE: u32 = 255
+/// Things and pets, counted as they stand in their lists.
+pub const HIT_THING: u32 = 300
+pub const HIT_PET: u32 = 400
 pub const HIT_FREE_DESK: u32 = 100
-pub const HIT_CAT: u32 = 200
 pub const HIT_TABLE: u32 = 201
 pub const HIT_BOARD: u32 = 202
 pub const HIT_SHELF: u32 = 203
@@ -180,6 +228,46 @@ priv fn hit_tile(from: math.Vec3, dir: math.Vec3, t: Tile, more: f32) -> f32 {
     let p = math.Vec3.sub(math.Vec3.add(from, math.Vec3.scale(dir, far)), t.at)
     let across = p.x * n.z - p.z * n.x
     if far > 0.0 && std.f32.abs(across) < t.w * 0.5 + more && std.f32.abs(p.y) < t.h * 0.5 + more { far } else { std.f32.MAX }
+}
+
+/// How far away a thing is, if the pointer is on the box round it.
+priv fn hit_thing(from: math.Vec3, dir: math.Vec3, t: Thing, up: f32) -> f32 {
+    let (w, d) = size_of(t.kind)
+    let c = std.f32.cos(t.at.yaw)
+    let s = std.f32.sin(t.at.yaw)
+    // The pointer's line as the thing sees it.
+    let fx = from.x - t.at.x
+    let fz = from.z - t.at.z
+    let o: [f32; 3] = [fx * c - fz * s, from.y - up, fx * s + fz * c]
+    let l: [f32; 3] = [dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c]
+    let low: [f32; 3] = [-w - 0.04, 0.0, -d - 0.04]
+    let high: [f32; 3] = [w + 0.04, height_of(t.kind), d + 0.04]
+    let near: f32 = 0.0
+    let far = std.f32.MAX
+    for k in 0..3u64 {
+        if std.f32.abs(l[k]) < 0.00001 {
+            if o[k] < low[k] || o[k] > high[k] { return std.f32.MAX }
+            continue
+        }
+        let a = (low[k] - o[k]) / l[k]
+        let b = (high[k] - o[k]) / l[k]
+        near = std.f32.max(near, std.f32.min(a, b))
+        far = std.f32.min(far, std.f32.max(a, b))
+    }
+    if near > far { return std.f32.MAX }
+    // A rug is round and lies under everything else.
+    if t.kind == IS_RUG { let x = o[0] + l[0] * near; let z = o[2] + l[2] * near; if x * x + z * z > w * w { return std.f32.MAX }; return near + 0.5 }
+    near
+}
+
+/// The point of the floor under the clip-space point `(x, y)`.
+pub fn View.floor_at(v: View, x: f32, y: f32) -> Option<Spot> {
+    let back = math.Mat4.try_inverse(v.clip) ?? return .None
+    let q = math.Mat4.mul_vec4(back, math.Vec4 { x, y, z: 1.0, w: 1.0 })
+    let dir = math.Vec3.normalize_or_zero(math.Vec3.sub(v3(q.x / q.w, q.y / q.w, q.z / q.w), v.eye))
+    if dir.y > -0.01 { return .None }
+    let t = -v.eye.y / dir.y
+    .Some(Spot.new(v.eye.x + dir.x * t, v.eye.z + dir.z * t))
 }
 
 /// What is under the clip-space point `(x, y)`: a person's desk number or one of the `HIT_*` codes.
@@ -214,8 +302,17 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
             if far < best { best = far; hit = HIT_WALL }
         }
     }
-    let c = hit_ball(v.eye, dir, v3(s.cat.at.x, 0.15, s.cat.at.z), 0.30)
-    if c < best { best = c; hit = HIT_CAT }
+    for i in 0..s.pets.len() {
+        let p = s.pets[i]
+        let c = hit_ball(v.eye, dir, v3(p.at.x, p.up + back_of(p.kind) * 0.6, p.at.z), if v.dist > 20.0 { 0.32 } else { 0.26 })
+        if c < best { best = c; hit = HIT_PET + i.to_u32() }
+    }
+    for i in 0..s.things.len() {
+        let t = s.things[i]
+        if t.away { continue }
+        let c = hit_thing(v.eye, dir, t, s.ground(Spot.new(t.at.x, t.at.z)))
+        if c < best { best = c; hit = HIT_THING + i.to_u32() }
+    }
     if dir.x < -0.001 {
         // The pinboard on the left wall.
         let t = (0.13 - ROOM_X - v.eye.x) / dir.x

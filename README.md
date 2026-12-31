@@ -34,7 +34,7 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 
 - **Start with a whole company.** Pick a trading desk, a social media studio, a training company, an online shop, an app studio, or the small office. Each brings its own people, skills and SOPs, and a short text about the company where you fill in the blanks. Change company in Settings, and undo it on the notice board.
 - **Talk to one person.** Click them, or pick them from the list.
-- **Speak instead of typing.** Press "Talk" and say "Marlo, what should we do first?", "Call a meeting about our prices", "Show me Dot's screen" or "Open the handbook". Each chat has a microphone too. You see your words before they go out, and people read their answer aloud when you asked by voice. Your voice can't fire anyone, or reset or clear anything, because computers mishear.
+- **Speak instead of typing.** Press "Talk" and say "Marlo, what should we do first?", "Call a meeting about our prices", "Show me Dot's screen", "Open the handbook", "Make the office modern" or "Play some music". Each chat has a microphone too. You see your words before they go out, and people read their answer aloud when you asked by voice. Your voice can't fire anyone, or reset or clear anything, because computers mishear.
 - **Give the team a job.** Ask Marlo, the office manager. Marlo passes the parts to the right people and brings the results back.
 - **Call a meeting.** Pick who comes in and say what it is about. They walk into the meeting room, sit down and talk it through: they react to each other, and whoever is asked something goes next. You can speak up while they talk. At the end one of them writes down what was decided and who does what, and the whole team remembers it. For something small, choose "One answer each".
 - **Follow the work.** What a meeting decided lands on the to-do list by itself, with a name on each job. Start one, start all of them, or write your own. You see what is being done and what waits for you, and only you tick a job off. If you want, the work starts as soon as a meeting ends.
@@ -45,12 +45,21 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Add co-workers.** Five are ready to start, any one person from another company can join, or make your own, looks included. You can also write new skills.
 - **Watch their screens.** Click a laptop to see someone's work appear while they write it, with the steps they took. "All screens" shows everyone at once, and on the trading floor that is a whole wall. It is their real work and nothing else: the wall has no live prices.
 - **Choose your kind of office.** A trading floor with standing desks before a wall of screens. A content studio with a film set, a sofa, beanbags and a high table. Or an ordinary office with the desks in groups, in a horseshoe, at one long table, scattered, or in rows. Settings shows a small floor plan of each, and the trading and social media companies bring their own room.
+- **Decorate it.** Press "Decorate" and pick a look: Tropical, Modern, Loft, Paper house or Neon night. Then add things and drag them where you want them. A red ring shows where something cannot stand, because it would block a desk or a door.
+- **Play with what is in it.** Many things do something when you click them. The jukebox plays music and someone comes to dance, the coffee cart gets you a coffee, two people play table tennis, the gong makes everyone cheer. Only people who are free join in, and none of it uses your AI plan.
+- **Keep pets.** Kopi the cat is there from the start. Add a cat, a dog, a rabbit, a tortoise or a duck, up to eight, and give them a colour and a name. Click one to stroke it, give it a treat, throw a ball or see its trick.
 - **Fire them, too.** Open the "..." menu in someone's chat. They pack a box and walk out, the office log keeps the date and your reason, and you can hire them back.
 - **Pin up a notice.** Everyone reads the notice board before each answer, so it is the place for what matters this week. The office log hangs there as well.
 - **Keep what is useful.** Copy a reply, or save a whole chat as a file.
 - **Start over, carefully.** Settings has "Reset the office". You choose what goes back to the first day, you have to type the word *reset*, and you can undo it. It never touches your shared folder.
 
 ![Marlo at a desk, passing parts of a job to Dot and Iqbal](docs/pictures/talk.jpg)
+
+![The Decorate panel beside an office with a jukebox, a sofa, table tennis and a coffee cart](docs/pictures/decorate.jpg)
+
+| Tropical | Modern | Loft | Paper house | Neon night |
+| --- | --- | --- | --- | --- |
+| ![White walls, terrazzo and ceiling fans](web/looks/tropical.jpg) | ![Tall windows, oak and black steel](web/looks/modern.jpg) | ![Red brick, concrete and factory lamps](web/looks/loft.jpg) | ![Paper screens, cedar and round lanterns](web/looks/paper.jpg) | ![A dark office with glowing lines](web/looks/neon.jpg) |
 
 ## Ready-made companies
 
@@ -132,7 +141,7 @@ So do not put AI Desk on a server for other people, or sell access to it, with e
 
 If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
 
-**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, and a meeting left its jobs and questions on the list), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, the check of the set-up notices an AI program that is not there, and people answer in practice mode, meet, finish a job from the list, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
+**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, and a meeting left its jobs and questions on the list), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, the check of the set-up notices an AI program that is not there, and people answer in practice mode, meet, finish a job from the list, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. The jukebox and the gong were checked by measuring the sound, and nobody has listened to them yet. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
 
 ## For developers
 

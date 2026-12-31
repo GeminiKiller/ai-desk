@@ -1,0 +1,236 @@
+/// The two walls, the floor and the hanging lamps of every look but the tropical one.
+namespace world
+
+/// The openings in the back wall, from left to right.
+priv const LEFT: f32 = -6.0
+priv const RIGHT: f32 = 4.2
+
+pub fn other_floor(mut m: Mesh) {
+    match m.look {
+        1 => m.raw(0xcfae84, MAT_BOARDS)
+        2 => m.raw(0xa09c96, MAT_CONCRETE)
+        3 => m.raw(0xb98352, MAT_BOARDS)
+        _ => m.raw(0x1c1636, MAT_GRID)
+    }
+    m.block(0.0, -0.06, 0.0, ROOM_X * 2.0 + 0.24, 0.12, ROOM_Z * 2.0 + 0.24, 0.02)
+    m.paint(0x1f5a4d, MAT_PAINT)
+    m.block(0.0, -0.25, 0.0, ROOM_X * 2.0 + 0.1, 0.27, ROOM_Z * 2.0 + 0.1, 0.02)
+}
+
+/// What a plain stretch of wall is made of.
+priv fn Mesh.plaster(mut m: Mesh) {
+    match m.look {
+        1 => m.raw(0xf1f0ec, MAT_PAINT)
+        2 => m.raw(0xa4533c, MAT_BRICK)
+        3 => m.raw(0xf0e7d3, MAT_PAINT)
+        _ => m.raw(0x2f2756, MAT_PAINT)
+    }
+}
+
+/// The parts of the back wall that have no openings: both ends, below the sill and above the top.
+priv fn solid(mut m: Mesh, sill: f32, top: f32) {
+    let z = -ROOM_Z
+    let t: f32 = 0.16
+    m.plaster()
+    m.brick((LEFT - ROOM_X) * 0.5, WALL_H * 0.5, z, LEFT + ROOM_X, WALL_H, t)
+    m.brick((RIGHT + ROOM_X) * 0.5, WALL_H * 0.5, z, ROOM_X - RIGHT, WALL_H, t)
+    m.brick((LEFT + RIGHT) * 0.5, sill * 0.5, z, RIGHT - LEFT, sill, t)
+    m.brick((LEFT + RIGHT) * 0.5, (top + WALL_H) * 0.5, z, RIGHT - LEFT, WALL_H - top, t)
+    // The corner where the two walls meet.
+    m.brick(-ROOM_X, WALL_H * 0.5, z, t, WALL_H, t)
+}
+
+pub fn other_back_wall(mut m: Mesh) {
+    match m.look {
+        1 => windows(mut m)
+        2 => factory(mut m)
+        3 => screens(mut m)
+        _ => strips(mut m)
+    }
+}
+
+/// Six tall panes in thin black steel, and oak slats beside them.
+priv fn windows(mut m: Mesh) {
+    let z = -ROOM_Z
+    solid(mut m, 0.24, WALL_H - 0.16)
+    m.raw(0x1d2125, MAT_GLOSS)
+    let tall = WALL_H - 0.40
+    for i in 0..7u32 { m.brick(LEFT + i.to_f32() * 1.7, 0.24 + tall * 0.5, z, 0.055, tall, 0.12) }
+    for y in [0.255f32, 2.42, WALL_H - 0.175] { m.brick((LEFT + RIGHT) * 0.5, y, z, RIGHT - LEFT, 0.045, 0.11) }
+    m.raw(0xd9b98d, MAT_WOOD)
+    m.block((LEFT + RIGHT) * 0.5, 0.26, z + 0.16, RIGHT - LEFT, 0.05, 0.30, 0.012)
+    for i in 0..41u32 { m.brick(LEFT - 0.10 - i.to_f32() * 0.0935, WALL_H * 0.5, z + 0.10, 0.045, WALL_H - 0.06, 0.05) }
+    // A low plinth in black runs along the rest.
+    m.raw(0x2b3036, MAT_GLOSS)
+    m.brick((RIGHT + ROOM_X) * 0.5, 0.05, z + 0.085, ROOM_X - RIGHT, 0.10, 0.02)
+}
+
+/// Four factory windows with small panes, brick piers, and a duct under the ceiling.
+priv fn factory(mut m: Mesh) {
+    let z = -ROOM_Z
+    let (low, high): (f32, f32) = (0.92, 2.72)
+    solid(mut m, low, high)
+    let step = (RIGHT - LEFT) / 4.0
+    let pier: f32 = 0.50
+    m.plaster()
+    for i in 0..5u32 {
+        let x = LEFT + i.to_f32() * step
+        m.brick(x, (low + high) * 0.5, z, pier, high - low, 0.16)
+    }
+    for i in 0..4u32 {
+        let x = LEFT + (i.to_f32() + 0.5) * step
+        let w = step - pier
+        m.raw(0xbdb7ac, MAT_CONCRETE)
+        m.block(x, low, z + 0.03, w + 0.16, 0.08, 0.26, 0.012)
+        m.block(x, high + 0.05, z + 0.01, w + 0.30, 0.16, 0.19, 0.012)
+        m.raw(0x1f1d1c, MAT_GLOSS)
+        for k in 0..5u32 { m.brick(x - w * 0.5 + w * k.to_f32() / 4.0, (low + high) * 0.5, z, if k % 4 == 0 { 0.06 } else { 0.028 }, high - low, 0.05) }
+        for k in 0..6u32 { m.brick(x, low + (high - low) * k.to_f32() / 5.0, z, w, if k % 5 == 0 { 0.06 } else { 0.028 }, 0.05) }
+    }
+    // The duct, with a collar every so often, and two pipes on the brick.
+    m.raw(0xb4bab9, MAT_GLOSS)
+    m.strut(v3(-9.7, 2.98, z + 0.42), v3(9.7, 2.98, z + 0.42), 0.17, 20)
+    m.raw(0x8f9796, MAT_GLOSS)
+    for i in 0..9u32 {
+        let x = -9.2 + i.to_f32() * 2.3
+        m.strut(v3(x - 0.03, 2.98, z + 0.42), v3(x + 0.03, 2.98, z + 0.42), 0.19, 20)
+    }
+    m.raw(0xb06a3a, MAT_GLOSS)
+    m.strut(v3(-6.6, 0.0, z + 0.13), v3(-6.6, WALL_H, z + 0.13), 0.028, 10)
+    m.strut(v3(-6.74, 0.0, z + 0.13), v3(-6.74, WALL_H, z + 0.13), 0.020, 10)
+}
+
+/// Sliding screens of paper on a wooden lattice. Two of the six stand open.
+priv fn screens(mut m: Mesh) {
+    let z = -ROOM_Z
+    let (low, high): (f32, f32) = (0.14, 2.42)
+    solid(mut m, low, WALL_H - 0.14)
+    m.raw(0x54341f, MAT_WOOD)
+    m.block((LEFT + RIGHT) * 0.5, low, z, RIGHT - LEFT + 0.2, 0.12, 0.24, 0.014)
+    m.block((LEFT + RIGHT) * 0.5, high + 0.05, z, RIGHT - LEFT + 0.2, 0.12, 0.22, 0.014)
+    for x in [-9.90f32, -8.0, LEFT, RIGHT, 7.1, 9.90] { m.block(x, WALL_H * 0.5, z + 0.02, 0.15, WALL_H, 0.20, 0.014) }
+    // Upright slats above the screens.
+    for i in 0..61u32 { m.brick(LEFT + 0.10 + i.to_f32() * 0.168, (high + WALL_H - 0.03) * 0.5, z, 0.035, WALL_H - high - 0.17, 0.05) }
+    for i in 0..6u32 {
+        // The open ones have been slid in front of the ones next to them.
+        let x = LEFT + 0.85 + (match i { 1 => 0.35, 4 => 4.65, _ => i.to_f32() }) * 1.7
+        let front: f32 = if i == 1 || i == 4 { 0.055 } else { -0.01 }
+        m.at(x, 0.0, z + front, 0.0)
+        m.raw(0xf6ecd8, MAT_PAPER)
+        m.brick(0.0, (0.62 + high) * 0.5, 0.0, 1.64, high - 0.66, 0.010)
+        m.raw(0x6b4630, MAT_WOOD)
+        m.brick(0.0, 0.41, 0.0, 1.64, 0.42, 0.030)
+        for k in 0..2u32 { m.brick(if k == 0 { -0.82 } else { 0.82 }, (0.20 + high) * 0.5, 0.0, 0.055, high - 0.20, 0.045) }
+        for y in [0.63f32, high - 0.03] { m.brick(0.0, y, 0.0, 1.64, 0.05, 0.045) }
+        for k in 1..4u32 { m.brick(-0.82 + k.to_f32() * 0.41, (0.62 + high) * 0.5, 0.0, 0.020, high - 0.62, 0.030) }
+        for k in 1..6u32 { m.brick(0.0, 0.63 + k.to_f32() * 0.295, 0.0, 1.62, 0.020, 0.030) }
+    }
+    m.at(0.0, 0.0, 0.0, 0.0)
+}
+
+/// Dark ribs, one long slot to look out of, and tubes of light.
+priv fn strips(mut m: Mesh) {
+    let z = -ROOM_Z
+    solid(mut m, 1.18, 2.46)
+    m.raw(0x231c44, MAT_GLOSS)
+    for i in 0..67u32 {
+        let x = -9.85 + i.to_f32() * 0.30
+        if x > RIGHT { continue }
+        m.brick(x, 0.57, z + 0.10, 0.10, 1.10, 0.05)
+    }
+    m.raw(0x15112a, MAT_GLOSS)
+    for i in 0..6u32 { m.brick(LEFT + i.to_f32() * 2.04, 1.82, z, 0.07, 1.28, 0.12) }
+    tube(mut m, 0xf0489c, v3(-9.9, 1.18, z + 0.13), v3(RIGHT, 1.18, z + 0.13))
+    tube(mut m, 0x27b6f0, v3(-9.9, 2.50, z + 0.12), v3(9.9, 2.50, z + 0.12))
+    // A palm tree in the window, drawn with one bent tube after another.
+    m.raw(0x35e0b0, MAT_GLOW)
+    let foot = v3(-8.0, 1.36, z + 0.16)
+    let head = v3(-7.86, 1.98, z + 0.16)
+    m.strut(foot, v3(-7.98, 1.70, z + 0.16), 0.020, 8)
+    m.strut(v3(-7.98, 1.70, z + 0.16), head, 0.020, 8)
+    for i in 0..5u32 {
+        let a = 0.15 + i.to_f32() * 0.71
+        let mid = v3(head.x + std.f32.cos(a) * 0.20, head.y + std.f32.sin(a) * 0.14 + 0.05, head.z)
+        let tip = v3(head.x + std.f32.cos(a) * 0.36, head.y + std.f32.sin(a) * 0.18 - 0.05, head.z)
+        m.strut(head, mid, 0.016, 8)
+        m.strut(mid, tip, 0.016, 8)
+    }
+    m.raw(0xffb13d, MAT_GLOW)
+    m.ring(-8.0, 1.80, z + 0.13, 0.56, 0.018, -2.6, 5.2, 40)
+}
+
+priv fn tube(mut m: Mesh, rgb: u32, a: math.Vec3, b: math.Vec3) {
+    m.raw(rgb, MAT_GLOW)
+    m.strut(a, b, 0.020, 8)
+}
+
+/// The left wall from `z0` to `z1`, up to the ceiling.
+pub fn other_left_wall(mut m: Mesh, z0: f32, z1: f32) {
+    let x = -ROOM_X
+    let t: f32 = 0.16
+    let mid = (z0 + z1) * 0.5
+    m.plaster()
+    m.brick(x, WALL_H * 0.5, mid, t, WALL_H, z1 - z0)
+    match m.look {
+        1 => {
+            m.raw(0x2b3036, MAT_GLOSS)
+            m.brick(x + 0.085, 0.05, mid, 0.02, 0.10, z1 - z0)
+        }
+        2 => {
+            m.raw(0x6b6762, MAT_CONCRETE)
+            m.brick(x + 0.02, 0.09, mid, t + 0.02, 0.18, z1 - z0)
+        }
+        3 => {
+            m.raw(0x54341f, MAT_WOOD)
+            m.brick(x + 0.03, 2.47, mid, t, 0.12, z1 - z0)
+            m.brick(x + 0.03, 0.06, mid, t, 0.12, z1 - z0)
+            for i in 0..5u32 {
+                let z = -ROOM_Z + 0.08 + i.to_f32() * 2.86
+                if z > z0 && z < z1 { m.brick(x + 0.03, WALL_H * 0.5, z, t, WALL_H, 0.13) }
+            }
+        }
+        _ => {
+            tube(mut m, 0xf0489c, v3(x + 0.13, 1.02, z0), v3(x + 0.13, 1.02, z1))
+            tube(mut m, 0x27b6f0, v3(x + 0.12, 2.86, z0), v3(x + 0.12, 2.86, z1))
+        }
+    }
+}
+
+/// What hangs from the beam instead of a fan.
+pub fn hanging(mut m: Mesh) {
+    match m.look {
+        1 => {
+            m.raw(0x1d2125, MAT_GLOSS)
+            m.lathe(0.0, -0.10, 0.0, [(0.0, 0.10), (0.05, 0.09), (0.36, 0.02), (0.36, 0.0)], 36)
+            m.raw(0xffe9c9, MAT_GLOW)
+            m.lathe(0.0, -0.10, 0.0, [(0.355, 0.0), (0.0, 0.0)], 36)
+        }
+        2 => {
+            m.raw(0x1f2a27, MAT_GLOSS)
+            m.lathe(0.0, -0.30, 0.0, [(0.0, 0.32), (0.06, 0.30), (0.08, 0.22), (0.30, 0.06), (0.33, 0.0)], 30)
+            m.raw(0xe9dcc0, MAT_PAINT)
+            m.lathe(0.0, -0.30, 0.0, [(0.32, 0.005), (0.07, 0.20), (0.0, 0.21)], 30)
+            m.raw(0xffd08a, MAT_GLOW)
+            m.ball(0.0, -0.22, 0.0, 0.075, 0.085, 0.075, 16)
+        }
+        3 => {
+            m.raw(0xfbeccc, MAT_PAPER)
+            m.blob(0.0, -0.34, 0.0, 0.34, 0.31, 0.34, 40) { d => 1.0 - 0.025 * std.f32.max(0.0, std.f32.cos(d.y * 44.0)) }
+            m.raw(0x54341f, MAT_WOOD)
+            m.rod(0.0, -0.04, 0.0, 0.09, 0.09, 0.03, 16)
+        }
+        _ => {
+            m.raw(0x15112a, MAT_GLOSS)
+            m.rod(0.0, -0.05, 0.0, 0.05, 0.06, 0.09, 16)
+            m.raw(0x9a6bff, MAT_GLOW)
+            m.with(math.Mat4.mul(math.Mat4.from_translation(v3(0.0, -0.16, 0.0)), math.Mat4.from_rotation_x(std.f32.HALF_PI)))
+            m.ring(0.0, 0.0, 0.0, 0.42, 0.020, 0.0, std.f32.TAU, 44)
+            m.at(0.0, 0.0, 0.0, 0.0)
+            m.raw(0x15112a, MAT_GLOSS)
+            for i in 0..3u32 {
+                let a = i.to_f32() / 3.0 * std.f32.TAU
+                m.strut(v3(0.0, -0.01, 0.0), v3(std.f32.cos(a) * 0.42, -0.16, std.f32.sin(a) * 0.42), 0.006, 6)
+            }
+        }
+    }
+}

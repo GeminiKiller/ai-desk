@@ -42,10 +42,15 @@ const STOP = /^(?:stop|cancel|never ?mind|forget it|be quiet|quiet|stop (?:liste
 const THINGS = [
   [/^(?:company )?(?:handbook|hand book)$/, 'book'], [/^(?:sops?|s o ps?|procedures?|standard operating procedures?)$/, 'book'],
   [/^(?:new|add) (?:sop|s o p|procedure)$/, 'sop'],
-  [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'],
+  [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'], [/^(?:re)?decorat(?:e|ing|ions?)(?: (?:the|our|my) office)?$/, 'decorate'],
   [/^(?:to[ -]?dos?(?:[ -]?list)?|action plan|job list|list of jobs|tasks?(?: list)?)$/, 'plan'],
   [/^(?:all )?(?:the )?(?:screens?|monitors?)(?: wall)?$|^wall of screens$|^every(?:one|body)s screens?$/, 'screens'], [/^(?:shared )?(?:folder|files)$/, 'folder'], [/^(?:meeting ?room|meeting)$/, 'meet'],
 ];
+
+// "Make the office modern", "switch to the neon look".
+const LOOK = /^(?:make|turn|change|switch|set|paint|give)(?: (?:the|our|my|us|it|to))*(?: (?:office|room|look|style|design))?(?: (?:look|style))?(?: (?:to|into|in|a|an|the|more|look|like))* (tropical|modern|loft|industrial|brick|paper|japanese|neon)(?: (?:house|night|loft|look|style|office|one|design))*$/;
+const LOOKS = { industrial: 'loft', brick: 'loft', japanese: 'paper' };
+const MUSIC = /^(play|start|put on|turn on|stop|turn off|pause|switch off|switch on)(?: (?:the|some|our|a|bit|of))* (?:music|jukebox|song|tunes?)$/;
 
 // `strict` is for speaking to someone in particular: there only plain requests to open something
 // or to go to someone else count, and all the rest is for the person you are talking to.
@@ -62,6 +67,9 @@ export function order(said, team, { strict = false } = {}) {
   const whose = asks && thing.match(/^(.+?) ?(?:screen|laptop|monitor)$/), seen = whose && named(tokens(whose[1].replace(/s$/, '')), 0, team, true) || whose && named(tokens(whose[1]), 0, team, true);
   if (seen) return { do: 'watch', to: seen.p };
   if (/^(?:close|leave|go back|back)(?: (?:the|this))?(?: (?:chat|window|panel|to the office))?$/.test(core)) return { do: 'close' };
+  const look = !strict && core.match(LOOK), tune = !strict && core.match(MUSIC);
+  if (look) return { do: 'look', what: LOOKS[look[1]] ?? look[1] };
+  if (tune) return { do: 'music', on: /^(?:play|start|put on|turn on|switch on)$/.test(tune[1]) };
   if (!strict && /^(?:add|hire|get|find) (?:(?:a|an|another|someone|somebody)\s?)?(?:new\s?)?(?:co ?-?workers?|colleagues?|person|people|staff|team member|employee)?$/.test(core) && !/^(?:get|find|add)$/.test(core)) return { do: 'open', what: 'hire' };
   if (!strict && /^(?:write|make|add|create) (?:a|an|another) (?:new )?(?:sop|s o p)$/.test(core)) return { do: 'open', what: 'sop' };
 

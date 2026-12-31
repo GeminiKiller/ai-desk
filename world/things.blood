@@ -1,0 +1,786 @@
+/// The things people put in the office: what there is, how much floor each takes up, where someone
+/// stands or sits to use it, and where one may be put. `web/world.js` has their names in this order.
+namespace world
+
+pub const KINDS: u32 = 18
+pub const IS_MONSTERA: u32 = 0
+pub const IS_PALM: u32 = 1
+pub const IS_SNAKE_PLANT: u32 = 2
+pub const IS_CHAIR: u32 = 3
+pub const IS_TABLE: u32 = 4
+pub const IS_RUG: u32 = 5
+pub const IS_SOFA: u32 = 6
+pub const IS_BEANBAG: u32 = 7
+pub const IS_SHELF: u32 = 8
+pub const IS_DIVIDER: u32 = 9
+pub const IS_LAMP: u32 = 10
+pub const IS_JUKEBOX: u32 = 11
+pub const IS_COFFEE: u32 = 12
+pub const IS_TENNIS: u32 = 13
+pub const IS_ARCADE: u32 = 14
+pub const IS_AQUARIUM: u32 = 15
+pub const IS_GONG: u32 = 16
+pub const IS_BED: u32 = 17
+/// Nothing at all.
+pub const NO_KIND: u32 = 99
+
+pub const MOST_THINGS: u64 = 40
+
+pub struct Thing {
+    pub id: u32,
+    pub kind: u32,
+    /// Where it was put, and where it stands. The two differ while the desks are in the way.
+    pub want: Place,
+    pub at: Place,
+    /// There is no room for it while the desks stand like this.
+    pub away: bool,
+    pub on: bool,
+    /// How far it has come up out of the floor, 0 to 1.
+    pub up: f32,
+    /// Seconds left of what it is doing.
+    pub act: f32,
+}
+
+/// Half its width and half its depth.
+pub fn size_of(kind: u32) -> (f32, f32) {
+    match kind {
+        0 | 1 => (0.29, 0.29)
+        2 => (0.21, 0.21)
+        3 => (0.36, 0.36)
+        4 => (0.27, 0.27)
+        5 => (1.45, 1.45)
+        6 => (0.98, 0.42)
+        7 => (0.42, 0.42)
+        8 => (0.70, 0.20)
+        9 => (0.86, 0.20)
+        10 => (0.20, 0.20)
+        11 => (0.44, 0.32)
+        12 => (0.72, 0.34)
+        13 => (1.12, 0.62)
+        14 => (0.35, 0.40)
+        15 => (0.65, 0.24)
+        16 => (0.60, 0.24)
+        _ => (0.38, 0.38)
+    }
+}
+
+pub fn height_of(kind: u32) -> f32 {
+    match kind { 0 => 1.15, 1 => 1.55, 2 => 1.10, 3 => 1.0, 4 => 0.55, 5 => 0.03, 6 => 0.85, 7 => 0.70, 8 => 1.72, 9 => 1.60, 10 => 1.75, 11 => 1.50, 12 => 2.05, 13 => 0.80, 14 => 1.65, 15 => 1.15, 16 => 1.75, _ => 0.22 }
+}
+
+/// Where someone is while they use a thing.
+@derive(Copy)
+pub struct Stand { pub at: Spot, pub yaw: f32, pub sits: bool }
+
+/// The floor in front of someone who sits.
+pub fn Stand.legs(s: Stand) -> Place {
+    let p = ahead(s.at.x, s.at.z, s.yaw, 0.76, 0.0)
+    Place { x: p.x, z: p.z, yaw: s.yaw }
+}
+
+/// How many people can use it at once.
+pub fn places_at(kind: u32) -> u32 {
+    match kind { 0 | 1 | 2 | 3 | 7 | 8 | 12 | 14 | 15 => 1, 6 | 11 | 13 => 2, _ => 0 }
+}
+
+pub fn stand_at(kind: u32, d: Place, side: u32) -> Stand {
+    let k: f32 = if side == 0 { -1.0 } else { 1.0 }
+    let (right, out, turn, sits): (f32, f32, f32, bool) = match kind {
+        0 | 1 | 2 => (0.0, 0.62, std.f32.PI, false)
+        3 => (0.0, 0.03, 0.0, true)
+        6 => (k * 0.46, 0.06, 0.0, true)
+        7 => (0.0, 0.02, 0.0, true)
+        8 => (0.15, 0.56, 0.45, false)
+        11 => (k * 0.42, 0.92, std.f32.PI - k * 0.35, false)
+        12 => (0.0, 0.72, std.f32.PI, false)
+        13 => (k * 1.52, 0.0, -k * std.f32.HALF_PI, false)
+        14 => (0.0, 0.66, std.f32.PI, false)
+        _ => (0.0, 0.66, std.f32.PI, false)
+    }
+    let p = ahead(d.x, d.z, d.yaw, out, right)
+    Stand { at: Spot.new(p.x, p.z), yaw: d.yaw + turn, sits }
+}
+
+/// How much floor someone needs round them while they use it. Table tennis takes a swing.
+priv fn elbows(kind: u32) -> f32 { if kind == IS_TENNIS { 0.44 } else { 0.26 } }
+
+/// Where a new one goes if there is room, and which way it looks.
+priv fn favourite(kind: u32) -> Place {
+    let (x, z, yaw): (f32, f32, f32) = match kind {
+        3 => (-3.9, 5.0, 0.5)
+        4 => (-4.8, 5.2, 0.0)
+        5 => (0.4, 5.0, 0.0)
+        6 => (-2.2, 4.9, 0.0)
+        7 => (-3.4, 5.2, 0.3)
+        8 => (-7.7, -6.2, 0.0)
+        9 => (-8.0, 2.5, 0.0)
+        10 => (-8.4, 5.9, 0.0)
+        11 => (-9.5, -2.2, std.f32.HALF_PI)
+        12 => (3.6, 5.1, 0.0)
+        13 => (0.9, 5.2, 0.0)
+        14 => (-4.0, 5.1, 0.35)
+        15 => (7.4, 4.75, 0.0)
+        16 => (4.3, 4.9, -0.2)
+        17 => (-4.6, 5.7, 0.0)
+        _ => (4.7, 5.7, 0.0)
+    }
+    Place { x, z, yaw }
+}
+
+// Where a thing may stand
+
+pub const FITS: u32 = 0
+pub const OUTSIDE: u32 = 1
+pub const TAKEN: u32 = 2
+/// It would cut someone off from their desk, the door, the kitchen or another thing.
+pub const SHUTS_IN: u32 = 3
+
+/// The floor as it is without any things on it, with every place kept free that people need.
+pub fn Floor.to_furnish(layout: u32) -> Floor {
+    let f = Floor.new(layout)
+    for i in 0..DESKS { f.block_box_at(seat_spot(desk_place(layout, i)), 0.36, 0.36) }
+    f.block_box_at(Spot.new(-9.4, DOOR_Z), 0.75, 0.62)
+    f.block_box_at(Spot.new(6.75, -5.05), 1.25, 0.32)
+    // The meeting room, and the way in.
+    f.block_box_at(Spot.new((GLASS_X + ROOM_X) * 0.5, (GLASS_BACK + GLASS_FRONT) * 0.5), (ROOM_X - GLASS_X) * 0.5 + 0.1, (GLASS_FRONT - GLASS_BACK) * 0.5)
+    f.block_box_at(Spot.new(GLASS_X - 0.45, (DOOR_FAR + DOOR_NEAR) * 0.5), 0.50, 0.50)
+    f.block_steps(layout)
+    f
+}
+
+priv fn blocks(kind: u32) -> bool { kind != IS_RUG }
+
+/// Whether `kind` can stand at `d`, on a floor from `to_furnish` that already has the others on it.
+pub fn Floor.fits(f: Floor, s: Stage, id: u32, kind: u32, d: Place) -> u32 {
+    let (w, h) = size_of(kind)
+    let room = f.has_room(d, w, h, kind)
+    if room != FITS || !blocks(kind) { return room }
+    for side in 0..places_at(kind) {
+        let t = stand_at(kind, d, side)
+        if t.sits {
+            // Room for the legs.
+            if f.has_room(t.legs(), 0.20, 0.20, kind) != FITS { return TAKEN }
+            continue
+        }
+        if std.f32.abs(t.at.x) > ROOM_X - 0.2 || std.f32.abs(t.at.z) > ROOM_Z - 0.2 { return OUTSIDE }
+        // Elbows need room as well.
+        let air = elbows(kind)
+        if f.is_blocked(t.at) || f.has_room(Place { x: t.at.x, z: t.at.z, yaw: 0.0 }, air, air, kind) == TAKEN { return TAKEN }
+    }
+    // Pretend it stands there, and see whether everyone still gets everywhere.
+    let floor = Floor.new(s.layout)
+    for t in s.things { if t.id != id && !t.away && t.up > 0.0 { floor.block_thing(t.kind, t.at) } }
+    floor.block_thing(kind, d)
+    let only = Floor.empty()
+    only.block_thing(kind, d)
+    let reached = floor.from_the_door()
+    for i in 0..DESKS { if !floor.gets_to(reached, seat_spot(desk_place(s.layout, i))) { return SHUTS_IN } }
+    for p in [Spot.new(5.95, (DOOR_FAR + DOOR_NEAR) * 0.5), Spot.new(6.75, -5.05)] { if !floor.gets_to(reached, p) { return SHUTS_IN } }
+    for side in 0..places_at(kind) { if !floor.gets_to(reached, stand_at(kind, d, side).at) { return SHUTS_IN } }
+    for t in s.things {
+        if t.id == id || t.away || t.up <= 0.0 { continue }
+        for side in 0..places_at(t.kind) {
+            let p = stand_at(t.kind, t.at, side)
+            if !floor.gets_to(reached, p.at) { return SHUTS_IN }
+            let free = if p.sits { p.legs() } else { Place { x: p.at.x, z: p.at.z, yaw: 0.0 } }
+            let air = elbows(t.kind) - 0.06
+            if t.kind > IS_SNAKE_PLANT && only.has_room(free, air, air, t.kind) == TAKEN { return SHUTS_IN }
+        }
+    }
+    FITS
+}
+
+/// Marks the floor under a thing, with a little air round it.
+pub fn Floor.block_thing(mut f: Floor, kind: u32, d: Place) {
+    if !blocks(kind) { return }
+    let (w, h) = size_of(kind)
+    f.block_turned(d, w + 0.09, h + 0.09)
+}
+
+/// The free place nearest to `near`, looking the same way.
+pub fn Floor.search(f: Floor, s: Stage, id: u32, kind: u32, near: Place) -> Option<Place> {
+    let (w, h) = size_of(kind)
+    let open: Vec<Place> = []
+    let far: Vec<f32> = []
+    for i in 0..CELLS {
+        let c = center(i.to_u32())
+        let d = Place { x: c.x, z: c.z, yaw: near.yaw }
+        if f.has_room(d, w, h, kind) != FITS { continue }
+        open.push(d)
+        far.push(c.distance(Spot.new(near.x, near.z)))
+    }
+    // Most of the time the first one is fine.
+    for _ in 0..60u32 {
+        let best: u64 = 0
+        let least: f32 = 1000.0
+        for i in 0..open.len() { if far[i] < least { least = far[i]; best = i } }
+        if least >= 1000.0 { return .None }
+        if f.fits(s, id, kind, open[best]) == FITS { return .Some(open[best]) }
+        far[best] = 1000.0
+    }
+    .None
+}
+
+pub fn Stage.thing(s: Stage, id: u32) -> Option<u64> {
+    for i in 0..s.things.len() { if s.things[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The floor for placing thing `id`, with all the others on it.
+pub fn Stage.around(s: Stage, id: u32) -> Floor {
+    let f = Floor.to_furnish(s.layout)
+    for t in s.things { if t.id != id && !t.away && t.up > 0.0 { f.block_thing(t.kind, t.at) } }
+    f
+}
+
+/// Puts everything where it belongs. Whatever the desks are in the way of goes to the nearest free
+/// place, or away if there is none, and comes back when the desks stand another way.
+pub fn Stage.settle(mut s: Stage) {
+    let was: Vec<f32> = []
+    // Nothing counts as being there until it has found its place.
+    for i in 0..s.things.len() { was.push(s.things[i].up); s.things[i].up = 0.0; s.things[i].away = false }
+    for round in 0..2u32 {
+        for i in 0..s.things.len() {
+            if s.things[i].up > 0.0 || s.things[i].away { continue }
+            let (id, kind, want) = (s.things[i].id, s.things[i].kind, s.things[i].want)
+            let f = s.around(id)
+            if f.fits(s, id, kind, want) == FITS { s.things[i].at = want; s.things[i].up = 1.0; continue }
+            if round == 0 { continue }
+            match (f.search(s, id, kind, want)) {
+                .Some(d) => { s.things[i].at = d; s.things[i].up = 1.0 }
+                .None => s.things[i].away = true
+            }
+        }
+    }
+    for i in 0..s.things.len() { s.things[i].up = std.f32.max(was[i], 0.02) }
+    s.keep_floor()
+}
+
+priv fn Stage.keep_floor(mut s: Stage) {
+    s.floor = Floor.new(s.layout)
+    for t in s.things { if !t.away { s.floor.block_thing(t.kind, t.at) } }
+    s.reroute()
+}
+
+/// The same after a change of one thing, or none, that is known to be all right where it is. When
+/// everything else stands where it was put, there is nothing to find out.
+pub fn Stage.settle_one(mut s: Stage) {
+    for t in s.things { if t.away || t.at.x != t.want.x || t.at.z != t.want.z || t.at.yaw != t.want.yaw { s.settle(); return } }
+    s.keep_floor()
+}
+
+/// Numbers for each thing in the list that the page sends: id, kind, x, z, yaw, and 1 if it is on.
+pub const THING_FLOATS: u64 = 6
+
+/// Takes over the page's list. Things that were there before go on with what they were doing.
+pub fn Stage.furnish(mut s: Stage, list: [f32]) {
+    let next: Vec<Thing> = []
+    let first = s.time == 0.0
+    let same = s.things.len() == list.len() / THING_FLOATS
+    let changed: Vec<u32> = []
+    for i in 0..std.num.min(list.len() / THING_FLOATS, MOST_THINGS) {
+        let k = i * THING_FLOATS
+        let kind = list[k + 1].to_u32()
+        if kind >= KINDS { continue }
+        let want = Place { x: list[k + 2], z: list[k + 3], yaw: list[k + 4] }
+        let t = Thing { id: list[k].to_u32(), kind, want, at: want, away: false, on: list[k + 5] > 0.5, up: if first { 1.0 } else { 0.02 }, act: 0.0 }
+        if s.thing(t.id) is .Some(j) {
+            let o = s.things[j]
+            if o.kind == kind {
+                t.up = o.up; t.act = o.act; t.at = o.at; t.away = o.away
+                if o.want.x != want.x || o.want.z != want.z || o.want.yaw != want.yaw { changed.push(t.id); t.at = want }
+            } else { changed.push(t.id) }
+        } else { changed.push(t.id) }
+        next.push(move t)
+    }
+    s.things = move next
+    if same && changed.len() == 0 { return }
+    // Most changes are about one thing. If that fits, all the others can stay.
+    if changed.len() == 0 { s.settle_one(); return }
+    if changed.len() == 1 {
+        if s.thing(changed[0]) is .Some(i) {
+            let f = s.around(changed[0])
+            if f.fits(s, changed[0], s.things[i].kind, s.things[i].want) == FITS { s.things[i].away = false; s.settle_one(); return }
+        }
+    }
+    s.settle()
+}
+
+/// Where a new thing of this kind would go.
+pub fn Stage.find_room(s: Stage, kind: u32) -> Option<Place> {
+    if kind >= KINDS || s.things.len() >= MOST_THINGS { return .None }
+    s.around(NOBODY).search(s, NOBODY, kind, favourite(kind))
+}
+
+pub const NOBODY: u32 = 0xffff
+
+/// Picks a thing up to move it, or nothing with an id that does not exist.
+pub fn Stage.hold(mut s: Stage, id: u32) {
+    s.held = id
+    s.held_fits = FITS
+    s.grip = .None
+    if s.thing(id) is .Some(i) { s.held_from = s.things[i].at; s.held_floor = s.around(id) } else { s.held = NOBODY }
+}
+
+/// Moves what is held to `p`, whether it fits there or not.
+pub fn Stage.carry(mut s: Stage, p: Spot) {
+    if s.thing(s.held) is .Some(i) {
+        // It moves as far as the pointer does, wherever it was taken hold of.
+        let grip = s.grip ?? Spot.new(s.things[i].at.x - p.x, s.things[i].at.z - p.z)
+        s.grip = .Some(grip)
+        let step: f32 = 0.125
+        let d = Place { x: std.f32.round((p.x + grip.x) / step) * step, z: std.f32.round((p.z + grip.z) / step) * step, yaw: s.things[i].at.yaw }
+        if d.x == s.things[i].at.x && d.z == s.things[i].at.z { return }
+        s.things[i].at = d
+        s.held_fits = s.held_floor.fits(s, s.held, s.things[i].kind, d)
+    }
+}
+
+/// Lets go. Where it does not fit it goes back to where it came from.
+pub fn Stage.drop(mut s: Stage) -> u32 {
+    let id = s.held
+    s.held = NOBODY
+    if s.thing(id) is .Some(i) {
+        if s.held_fits == FITS { s.things[i].want = s.things[i].at; s.settle_one() } else { s.things[i].at = s.held_from }
+        return s.held_fits
+    }
+    TAKEN
+}
+
+/// Moves a thing a little way, for people who use the keyboard. Says what `drop` says.
+pub fn Stage.shift(mut s: Stage, id: u32, dx: f32, dz: f32) -> u32 {
+    s.hold(id)
+    s.grip = .Some(Spot.new(0.0, 0.0))
+    if s.thing(id) is .Some(i) { s.carry(Spot.new(s.things[i].at.x + dx, s.things[i].at.z + dz)) }
+    s.drop()
+}
+
+/// Turns a thing by an eighth, or as far as it takes until it fits.
+pub fn Stage.turn(mut s: Stage, id: u32) -> bool {
+    if s.thing(id) is .Some(i) {
+        let f = s.around(id)
+        for k in 1..8u32 {
+            let d = s.things[i].at
+            d.yaw = std.f32.rem_euclid(d.yaw + k.to_f32() * std.f32.PI * 0.25, std.f32.TAU)
+            if f.fits(s, id, s.things[i].kind, d) == FITS {
+                s.things[i].want = d
+                s.things[i].at = d
+                s.settle_one()
+                return true
+            }
+        }
+    }
+    false
+}
+
+// Shapes. All of them stand at the origin and look towards `+z`.
+
+priv fn thing_part(mut m: Mesh, kind: u32) {
+    match kind {
+        0 => monstera(mut m, 0.0, 0.0, 1.05, 0)
+        1 => palm(mut m, 0.0, 0.0, 1.05)
+        2 => snake_plant(mut m, 0.0, 0.0, 0.95, CUSTARD)
+        3 => rattan_chair(mut m, 0.0, 0.0, 0.0)
+        4 => side_table(mut m)
+        5 => rug(mut m)
+        6 => sofa(mut m)
+        7 => beanbag(mut m)
+        8 => bookshelf(mut m)
+        9 => divider(mut m)
+        10 => floor_lamp(mut m)
+        11 => jukebox(mut m)
+        12 => coffee_cart(mut m)
+        13 => tennis_table(mut m)
+        14 => arcade(mut m)
+        15 => aquarium(mut m)
+        16 => gong(mut m)
+        _ => pet_bed(mut m)
+    }
+    m.at(0.0, 0.0, 0.0, 0.0)
+}
+
+priv fn side_table(mut m: Mesh) {
+    m.paint(TEAK, MAT_WOOD)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, 0.44), (0.27, 0.44), (0.28, 0.42), (0.0, 0.41)], 32)
+    m.paint(TEAK_DARK, MAT_WOOD)
+    for i in 0..3u32 {
+        let a = i.to_f32() / 3.0 * std.f32.TAU + 0.5
+        m.strut(v3(std.f32.cos(a) * 0.10, 0.42, std.f32.sin(a) * 0.10), v3(std.f32.cos(a) * 0.24, 0.0, std.f32.sin(a) * 0.24), 0.014, 8)
+    }
+    // A small radio.
+    let base = math.Mat4.mul(math.Mat4.from_translation(v3(0.02, 0.44, 0.0)), math.Mat4.from_rotation_y(0.4))
+    m.with(base)
+    m.paint(0xc8472f, MAT_GLOSS)
+    m.block(0.0, 0.080, 0.0, 0.24, 0.145, 0.075, 0.022)
+    m.paint(0xf4e6c0, MAT_WEAVE)
+    m.with(math.Mat4.mul(base, math.Mat4.mul(math.Mat4.from_translation(v3(-0.055, 0.072, 0.036)), math.Mat4.from_rotation_x(std.f32.HALF_PI))))
+    m.rod(0.0, 0.0, 0.0, 0.046, 0.046, 0.006, 22)
+    m.paint(0xe7c25a, MAT_GLOSS)
+    m.with(math.Mat4.mul(base, math.Mat4.mul(math.Mat4.from_translation(v3(0.066, 0.055, 0.036)), math.Mat4.from_rotation_x(std.f32.HALF_PI))))
+    m.rod(0.0, 0.0, 0.0, 0.018, 0.016, 0.014, 14)
+    m.with(base)
+    m.strut(v3(0.10, 0.15, -0.02), v3(0.15, 0.33, -0.02), 0.004, 6)
+}
+
+priv fn rug(mut m: Mesh) {
+    m.paint(0x3f8f7c, MAT_WEAVE)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, 0.016), (1.42, 0.016), (1.45, 0.0)], 48)
+    m.paint(CUSTARD, MAT_WEAVE)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, 0.019), (1.18, 0.019), (1.19, 0.016)], 48)
+    m.paint(0x3f8f7c, MAT_WEAVE)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, 0.022), (1.02, 0.022), (1.03, 0.019)], 48)
+}
+
+priv fn sofa(mut m: Mesh) {
+    m.paint(TEAK_DARK, MAT_WOOD)
+    for x in [-0.86f32, 0.86] { for z in [-0.30f32, 0.30] { m.strut(v3(x, 0.16, z), v3(x * 1.03, 0.0, z * 1.1), 0.022, 8) } }
+    m.block(0.0, 0.17, 0.0, 1.90, 0.06, 0.78, 0.02)
+    m.paint(0x274b6d, MAT_CLOTH)
+    m.block(0.0, 0.25, 0.0, 1.92, 0.15, 0.80, 0.05)
+    m.block(0.0, 0.56, -0.32, 1.92, 0.56, 0.18, 0.07)
+    for x in [-0.90f32, 0.90] { m.block(x, 0.42, 0.02, 0.17, 0.34, 0.80, 0.07) }
+    for x in [-0.405f32, 0.405] {
+        m.block(x, 0.385, 0.06, 0.79, 0.13, 0.62, 0.05)
+        m.with(math.Mat4.mul(math.Mat4.from_translation(v3(x, 0.62, -0.19)), math.Mat4.from_rotation_x(-0.16)))
+        m.block(0.0, 0.0, 0.0, 0.77, 0.36, 0.14, 0.06)
+        m.at(0.0, 0.0, 0.0, 0.0)
+    }
+    m.paint(CUSTARD, MAT_WEAVE)
+    m.with(math.Mat4.mul(math.Mat4.from_translation(v3(-0.72, 0.60, 0.00)), math.Mat4.mul(math.Mat4.from_rotation_y(0.5), math.Mat4.from_rotation_z(0.35))))
+    m.block(0.0, 0.0, 0.0, 0.34, 0.34, 0.12, 0.055)
+}
+
+priv fn beanbag(mut m: Mesh) {
+    m.paint(CORAL, MAT_CLOTH)
+    m.blob(0.0, 0.25, 0.0, 0.43, 0.36, 0.43, 56) { d =>
+        // A high back, a hollow where people sit, soft folds, and a flat bottom.
+        let up = std.f32.smoothstep(-0.1, 1.0, d.y)
+        let back = std.f32.smoothstep(0.15, -0.55, d.z)
+        let folds = 0.016 * std.f32.sin(std.f32.atan2(d.x, d.z) * 9.0) * (1.0 - std.f32.abs(d.y))
+        let r = 1.0 + 0.24 * up * back - 0.36 * up * (1.0 - back) + folds
+        let down = std.f32.max(-d.y, 0.0)
+        r / std.f32.pow(1.0 + std.f32.pow(down * r * 1.44, 6.0), 1.0 / 6.0)
+    }
+}
+
+priv fn bookshelf(mut m: Mesh) {
+    m.paint(TEAK, MAT_WOOD)
+    for x in [-0.68f32, 0.68] { m.block(x, 0.86, 0.0, 0.035, 1.72, 0.36, 0.008) }
+    for i in 0..5u32 { m.block(0.0, 0.08 + i.to_f32() * 0.405, 0.0, 1.34, 0.032, 0.36, 0.008) }
+    m.paint(TEAK_DARK, MAT_WOOD)
+    m.brick(0.0, 0.88, -0.17, 1.34, 1.62, 0.015)
+    let covers: [u32; 7] = [CORAL, 0x274b6d, 0xf4f1e6, JADE, CUSTARD, 0x7a5a38, 0xbcd3e6]
+    for shelf in 0..4u32 {
+        let x: f32 = -0.62
+        let n: u32 = 0
+        while x < 0.60 && n < 24 {
+            let k = shelf * 11 + n * 7
+            let t = 0.030 + (k % 5).to_f32() * 0.008
+            let tall = 0.21 + (k % 7).to_f32() * 0.016
+            // A gap here and there for something else.
+            let gap = (shelf == 1 && x > 0.02) || (shelf == 2 && x < -0.22) || (shelf == 3 && x > 0.28)
+            if !gap {
+                m.paint(covers[(k % 7).to_u64()], MAT_PAINT)
+                m.brick(x + t * 0.5, 0.096 + shelf.to_f32() * 0.405 + tall * 0.5, 0.01 + (k % 3).to_f32() * 0.008, t * 0.92, tall, 0.24)
+            }
+            x += t + 0.003
+            n += 1
+        }
+    }
+    m.at(0.32, 0.50, 0.04, 0.0)
+    keepsake(mut m, 6)
+    m.at(-0.42, 0.905, 0.04, 0.3)
+    keepsake(mut m, 3)
+    m.at(0.48, 1.31, 0.02, 0.0)
+    keepsake(mut m, 2)
+    m.at(-0.30, 1.716, 0.0, 0.2)
+    keepsake(mut m, 0)
+}
+
+/// Three panels that fold.
+priv fn divider(mut m: Mesh) {
+    for i in 0..3u32 {
+        let k = i.to_f32() - 1.0
+        let turn: f32 = if i == 1 { -0.22 } else { 0.22 }
+        m.at(k * 0.565, 0.0, 0.0, turn)
+        m.paint(TEAK, MAT_WOOD)
+        for x in [-0.27f32, 0.27] { m.block(x, 0.80, 0.0, 0.035, 1.60, 0.035, 0.008) }
+        for y in [0.14f32, 1.10, 1.58] { m.block(0.0, y, 0.0, 0.55, 0.035, 0.030, 0.008) }
+        if m.look == PAPER { m.raw(0xf6ecd8, MAT_PAPER) } else { m.paint(RATTAN, MAT_WEAVE) }
+        m.brick(0.0, 0.62, 0.0, 0.52, 0.93, 0.012)
+        m.paint(if m.look == PAPER { 0x274b6d } else { CORAL }, MAT_WEAVE)
+        m.brick(0.0, 1.34, 0.0, 0.52, 0.45, 0.012)
+    }
+}
+
+priv fn floor_lamp(mut m: Mesh) {
+    m.paint(0x3a4744, MAT_GLOSS)
+    m.rod(0.0, 0.0, 0.0, 0.17, 0.16, 0.03, 26)
+    m.strut(v3(0.0, 0.02, 0.0), v3(0.0, 1.42, 0.0), 0.014, 10)
+    m.paint(if m.look == NEON { 0x274b6d } else { RATTAN }, MAT_WEAVE)
+    m.lathe(0.0, 0.0, 0.0, [(0.13, 1.70), (0.24, 1.36)], 30)
+    m.lathe(0.0, 0.0, 0.0, [(0.235, 1.36), (0.125, 1.70)], 30)
+    m.paint(0xffe2a8, MAT_GLOW)
+    m.ball(0.0, 1.50, 0.0, 0.085, 0.095, 0.085, 16)
+    m.lathe(0.0, 0.0, 0.0, [(0.236, 1.365), (0.0, 1.365)], 30)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, 1.69), (0.128, 1.69)], 30)
+}
+
+/// Round-shouldered, with tubes of light. The record and the moving lights are drawn by themselves.
+priv fn jukebox(mut m: Mesh) {
+    m.paint(TEAK, MAT_WOOD)
+    m.block(0.0, 0.50, 0.0, 0.84, 1.0, 0.56, 0.05)
+    m.with(math.Mat4.mul(math.Mat4.from_translation(v3(0.0, 1.0, -0.28)), math.Mat4.from_rotation_x(std.f32.HALF_PI)))
+    m.rod(0.0, 0.0, 0.0, 0.42, 0.42, 0.56, 44)
+    m.at(0.0, 0.0, 0.0, 0.0)
+    m.paint(0x3a4744, MAT_GLOSS)
+    m.block(0.0, 0.04, 0.0, 0.88, 0.08, 0.60, 0.02)
+    // The window with the turntable behind it.
+    m.raw(0xf6e9c4, MAT_PAINT)
+    m.with(math.Mat4.mul(math.Mat4.from_translation(v3(0.0, 1.02, 0.272)), math.Mat4.from_rotation_x(std.f32.HALF_PI)))
+    m.rod(0.0, 0.0, 0.0, 0.29, 0.29, 0.016, 40)
+    m.at(0.0, 0.0, 0.0, 0.0)
+    m.paint(CORAL, MAT_WEAVE)
+    m.block(0.0, 0.36, 0.275, 0.56, 0.40, 0.03, 0.012)
+    m.paint(CUSTARD, MAT_GLOSS)
+    for i in 0..5u32 { m.block(-0.22 + i.to_f32() * 0.11, 0.36, 0.295, 0.018, 0.42, 0.012, 0.005) }
+    m.raw(0xf4f1e6, MAT_GLOSS)
+    m.block(0.0, 0.65, 0.29, 0.62, 0.075, 0.06, 0.02)
+    let keys: [u32; 6] = [0xdb5a42, 0xf4c84a, 0x3a9a83, 0xdb5a42, 0xf4c84a, 0x3a9a83]
+    for i in 0..6u64 { m.raw(keys[i], MAT_GLOSS); m.block(-0.23 + i.to_f32() * 0.092, 0.655, 0.324, 0.060, 0.035, 0.012, 0.005) }
+    m.raw(0xffb347, MAT_GLOW)
+    m.ring(0.0, 1.0, 0.285, 0.365, 0.026, 0.0, std.f32.PI, 34)
+    for x in [-0.365f32, 0.365] { m.strut(v3(x, 0.12, 0.285), v3(x, 1.0, 0.285), 0.026, 10) }
+}
+
+/// A cart on two wheels with a striped awning, a steel machine and paper cups.
+priv fn coffee_cart(mut m: Mesh) {
+    m.paint(JADE, MAT_GLOSS)
+    m.block(0.0, 0.52, 0.0, 1.36, 0.60, 0.56, 0.03)
+    m.paint(TEAK, MAT_WOOD)
+    m.block(0.0, 0.85, 0.0, 1.46, 0.05, 0.66, 0.015)
+    for i in 0..7u32 { m.brick(-0.57 + i.to_f32() * 0.19, 0.52, 0.283, 0.13, 0.46, 0.012) }
+    m.paint(0x3a4744, MAT_GLOSS)
+    for x in [-0.46f32, 0.46] {
+        m.ring(x, 0.20, 0.33, 0.185, 0.022, 0.0, std.f32.TAU, 30)
+        for k in 0..4u32 { let a = k.to_f32() * std.f32.PI * 0.25; m.strut(v3(x - std.f32.cos(a) * 0.18, 0.20 - std.f32.sin(a) * 0.18, 0.33), v3(x + std.f32.cos(a) * 0.18, 0.20 + std.f32.sin(a) * 0.18, 0.33), 0.008, 6) }
+    }
+    for x in [-0.66f32, 0.66] { m.strut(v3(x, 0.86, -0.24), v3(x, 1.92, -0.24), 0.018, 8); m.strut(v3(x, 0.86, 0.26), v3(x, 1.74, 0.26), 0.018, 8) }
+    // The awning.
+    for i in 0..8u32 {
+        if i % 2 == 0 { m.paint(CORAL, MAT_CLOTH) } else { m.raw(0xf7f1e2, MAT_CLOTH) }
+        m.with(math.Mat4.mul(math.Mat4.from_translation(v3(-0.665 + i.to_f32() * 0.19, 1.86, 0.04)), math.Mat4.from_rotation_x(0.30)))
+        m.brick(0.0, 0.0, 0.0, 0.19, 0.022, 0.80)
+        m.block(0.0, -0.055, 0.395, 0.185, 0.13, 0.018, 0.008)
+    }
+    m.at(0.0, 0.0, 0.0, 0.0)
+    // The machine.
+    m.raw(0xccd4d3, MAT_GLOSS)
+    m.block(-0.28, 1.08, -0.06, 0.52, 0.12, 0.36, 0.03)
+    m.block(-0.28, 0.98, -0.17, 0.50, 0.24, 0.14, 0.02)
+    m.block(-0.28, 0.888, 0.02, 0.52, 0.03, 0.34, 0.01)
+    m.raw(0x2b2f30, MAT_GLOSS)
+    for x in [-0.40f32, -0.16] { m.rod(x, 0.995, 0.06, 0.035, 0.035, 0.035, 14); m.strut(v3(x, 1.01, 0.08), v3(x, 1.0, 0.24), 0.013, 8) }
+    m.raw(0xd8432f, MAT_GLOW)
+    m.ball(-0.06, 1.08, 0.125, 0.012, 0.012, 0.012, 8)
+    m.raw(0xf4f1e6, MAT_PAINT)
+    for i in 0..3u32 { m.rod(0.18 + i.to_f32() * 0.10, 0.876, -0.12, 0.033, 0.042, 0.20 - i.to_f32() * 0.04, 14) }
+    m.at(0.52, 0.876, 0.02, 0.0)
+    cup(mut m)
+    m.at(0.34, 0.876, 0.14, 0.0)
+    cup(mut m)
+}
+
+pub const TENNIS_H: f32 = 0.68
+
+priv fn tennis_table(mut m: Mesh) {
+    m.paint(JADE, MAT_PAINT)
+    m.block(0.0, TENNIS_H - 0.02, 0.0, 2.20, 0.035, 1.22, 0.010)
+    m.raw(0xf6f6f0, MAT_PAINT)
+    let y = TENNIS_H - 0.0015
+    for z in [-0.595f32, 0.0, 0.595] { m.brick(0.0, y, z, 2.18, 0.003, if z == 0.0 { 0.010 } else { 0.022 }) }
+    for x in [-1.08f32, 1.08] { m.brick(x, y, 0.0, 0.022, 0.003, 1.19) }
+    m.brick(0.0, TENNIS_H + 0.125, 0.0, 0.008, 0.014, 1.30)
+    m.raw(0x26302e, MAT_WEAVE)
+    m.brick(0.0, TENNIS_H + 0.06, 0.0, 0.004, 0.115, 1.29)
+    m.paint(0x3a4744, MAT_GLOSS)
+    for z in [-0.65f32, 0.65] { m.block(0.0, TENNIS_H + 0.05, z, 0.02, 0.17, 0.02, 0.006) }
+    for x in [-0.72f32, 0.72] {
+        for z in [-0.45f32, 0.45] { m.strut(v3(x, TENNIS_H - 0.04, z), v3(x * 1.08, 0.0, z * 1.05), 0.022, 8) }
+        m.strut(v3(x * 1.04, 0.30, -0.46), v3(x * 1.04, 0.30, 0.46), 0.014, 8)
+    }
+}
+
+/// Where the arcade machine's screen is, leaning back.
+pub fn arcade_screen() -> math.Mat4 { math.Mat4.mul(math.Mat4.from_translation(v3(0.0, 1.13, 0.052)), math.Mat4.from_rotation_x(-0.30)) }
+
+priv fn arcade(mut m: Mesh) {
+    m.paint(CORAL, MAT_GLOSS)
+    for x in [-0.325f32, 0.325] {
+        m.block(x, 0.42, 0.0, 0.035, 0.84, 0.72, 0.012)
+        m.block(x, 1.18, -0.12, 0.035, 0.90, 0.48, 0.012)
+        m.block(x, 1.54, -0.05, 0.035, 0.22, 0.60, 0.012)
+    }
+    m.paint(0x23302d, MAT_GLOSS)
+    m.block(0.0, 0.42, -0.02, 0.62, 0.84, 0.62, 0.01)
+    m.block(0.0, 1.16, -0.18, 0.62, 0.90, 0.32, 0.01)
+    m.block(0.0, 1.55, -0.06, 0.62, 0.18, 0.54, 0.01)
+    m.paint(CUSTARD, MAT_GLOSS)
+    m.with(math.Mat4.mul(math.Mat4.from_translation(v3(0.0, 0.86, 0.22)), math.Mat4.from_rotation_x(0.22)))
+    m.block(0.0, 0.0, 0.0, 0.62, 0.04, 0.30, 0.012)
+    m.raw(0x1b1b1b, MAT_GLOSS)
+    m.rod(-0.16, 0.02, 0.0, 0.012, 0.010, 0.09, 8)
+    m.raw(0xd8432f, MAT_GLOSS)
+    m.ball(-0.16, 0.125, 0.0, 0.028, 0.028, 0.028, 12)
+    let tops: [u32; 3] = [0xd8432f, 0x2f7dd0, 0x35a86a]
+    for i in 0..3u64 { m.raw(tops[i], MAT_GLOSS); m.rod(0.06 + i.to_f32() * 0.085, 0.02, if i == 1 { -0.03 } else { 0.02 }, 0.028, 0.026, 0.016, 14) }
+    m.with(arcade_screen())
+    m.raw(0x0b1030, MAT_GLOSS)
+    m.brick(0.0, 0.0, -0.012, 0.58, 0.48, 0.02)
+    m.at(0.0, 0.0, 0.0, 0.0)
+    m.raw(0xffd257, MAT_GLOW)
+    m.brick(0.0, 1.55, 0.217, 0.58, 0.13, 0.012)
+    m.raw(0xc8472f, MAT_PAINT)
+    // Little aliens on the sign.
+    for i in 0..3u32 {
+        let x = -0.18 + i.to_f32() * 0.18
+        m.brick(x, 1.555, 0.226, 0.066, 0.036, 0.006)
+        m.brick(x, 1.578, 0.226, 0.036, 0.020, 0.006)
+        for s in [-0.026f32, 0.026] { m.brick(x + s, 1.528, 0.226, 0.016, 0.024, 0.006) }
+    }
+}
+
+/// The tank's inside: its floor, how high the water stands, and half its width and depth.
+pub const TANK_Y: f32 = 0.60
+pub const TANK_H: f32 = 0.46
+pub const TANK_W: f32 = 0.60
+pub const TANK_D: f32 = 0.19
+
+priv fn aquarium(mut m: Mesh) {
+    m.paint(TEAK, MAT_WOOD)
+    m.block(0.0, 0.29, 0.0, 1.26, 0.56, 0.44, 0.02)
+    m.paint(TEAK_DARK, MAT_WOOD)
+    for x in [-0.31f32, 0.31] { m.block(x, 0.29, 0.222, 0.58, 0.46, 0.012, 0.005) }
+    m.paint(CUSTARD, MAT_GLOSS)
+    for x in [-0.06f32, 0.06] { m.ball(x, 0.31, 0.236, 0.014, 0.014, 0.012, 10) }
+    m.raw(0xe9d3a0, MAT_PAINT)
+    m.block(0.0, TANK_Y + 0.02, 0.0, 1.20, 0.05, 0.40, 0.012)
+    m.raw(0x15425a, MAT_PAINT)
+    m.brick(0.0, TANK_Y + TANK_H * 0.5, -0.195, 1.20, TANK_H, 0.012)
+    m.raw(0x2b2f30, MAT_GLOSS)
+    m.block(0.0, TANK_Y + TANK_H + 0.045, 0.0, 1.26, 0.07, 0.44, 0.015)
+    m.block(0.0, TANK_Y - 0.012, 0.0, 1.25, 0.03, 0.43, 0.01)
+    for x in [-0.61f32, 0.61] { for z in [-0.20f32, 0.20] { m.brick(x, TANK_Y + TANK_H * 0.5, z, 0.018, TANK_H, 0.018) } }
+    m.raw(0xbfefff, MAT_GLOW)
+    m.brick(0.0, TANK_Y + TANK_H + 0.008, 0.02, 1.0, 0.006, 0.10)
+    // Weed, a stone arch and a wreck of a jar.
+    for i in 0..7u32 {
+        let x = -0.50 + i.to_f32() * 0.065 + (i % 2).to_f32() * 0.03
+        m.raw(if i % 2 == 0 { 0x3f9a4f } else { 0x6fb84f }, MAT_LEAF)
+        m.ball(x, TANK_Y + 0.12 + (i % 3).to_f32() * 0.03, -0.08 + (i % 2).to_f32() * 0.05, 0.012, 0.11 + (i % 3).to_f32() * 0.03, 0.006, 10)
+    }
+    m.raw(0x8d8f93, MAT_CONCRETE)
+    m.ring(0.30, TANK_Y + 0.04, -0.04, 0.11, 0.035, 0.0, std.f32.PI, 16)
+    m.raw(0xc8644a, MAT_PAINT)
+    m.ball(-0.02, TANK_Y + 0.07, 0.06, 0.055, 0.042, 0.042, 14)
+}
+
+/// The glass is two metres too high in here, because the shader frosts whatever is low.
+priv fn tank_glass(mut m: Mesh) {
+    m.raw(0x9fdcf0, MAT_GLASS)
+    m.brick(0.0, 2.0 + TANK_Y + TANK_H * 0.5, 0.0, 1.205, TANK_H, 0.385)
+}
+
+pub const GONG_Y: f32 = 1.50
+
+priv fn gong(mut m: Mesh) {
+    m.paint(TEAK_DARK, MAT_WOOD)
+    for x in [-0.52f32, 0.52] {
+        m.block(x, 0.86, 0.0, 0.075, 1.70, 0.075, 0.015)
+        m.block(x, 0.04, 0.0, 0.11, 0.08, 0.46, 0.02)
+    }
+    m.block(0.0, 1.66, 0.0, 1.30, 0.085, 0.095, 0.02)
+    m.block(0.0, 0.26, 0.0, 1.0, 0.05, 0.05, 0.012)
+    m.paint(CORAL, MAT_GLOSS)
+    for x in [-0.68f32, 0.68] { m.ball(x, 1.66, 0.0, 0.05, 0.055, 0.06, 12) }
+    // The mallet hangs on the right post.
+    m.paint(TEAK, MAT_WOOD)
+    m.strut(v3(0.58, 1.20, 0.05), v3(0.58, 0.72, 0.05), 0.012, 8)
+    m.raw(0xf0e2c4, MAT_CLOTH)
+    m.ball(0.58, 0.70, 0.05, 0.052, 0.055, 0.052, 14)
+}
+
+/// The bronze disc, hanging from the origin so that it can swing.
+priv fn gong_disc(mut m: Mesh) {
+    m.raw(0x3a2a1c, MAT_PAINT)
+    for x in [-0.20f32, 0.20] { m.strut(v3(x, 0.14, 0.0), v3(x, -0.16, 0.0), 0.007, 6) }
+    m.with(math.Mat4.mul(math.Mat4.from_translation(v3(0.0, -0.50, -0.02)), math.Mat4.from_rotation_x(std.f32.HALF_PI)))
+    m.raw(0xc98a2e, MAT_GLOSS)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, 0.075), (0.09, 0.070), (0.12, 0.040), (0.37, 0.040), (0.40, 0.030), (0.40, 0.0), (0.0, 0.0)], 44)
+    m.raw(0x8a5a1c, MAT_GLOSS)
+    m.lathe(0.0, 0.0, 0.0, [(0.30, 0.0405), (0.31, 0.044), (0.33, 0.044), (0.34, 0.0405)], 44)
+}
+
+priv fn pet_bed(mut m: Mesh) {
+    m.paint(RATTAN, MAT_WEAVE)
+    m.lathe(0.0, 0.0, 0.0, [(0.29, 0.10), (0.31, 0.17), (0.35, 0.18), (0.38, 0.14), (0.38, 0.03), (0.34, 0.0)], 34)
+    m.paint(CORAL, MAT_CLOTH)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, 0.085), (0.22, 0.090), (0.295, 0.105), (0.30, 0.06)], 34)
+}
+
+/// The things of `DECOR` in web/world.js.
+priv fn first_things() -> Vec<f32> {
+    let kinds: [(u32, f32, f32, f32); 10] = [
+        (IS_RUG, -6.75, 4.75, 0.0), (0, -9.25, -3.55, 0.0), (1, 4.375, -5.875, 0.0), (0, 9.25, 5.55, 0.0), (IS_SNAKE_PLANT, -9.3, 1.15, 0.0),
+        (IS_SNAKE_PLANT, 9.35, -4.9, 0.0), (1, -9.125, 5.625, 0.0), (IS_CHAIR, -7.55, 4.3, 0.95), (IS_CHAIR, -5.95, 4.13, -0.55), (IS_TABLE, -6.625, 3.625, 0.0),
+    ]
+    let list: Vec<f32> = []
+    let id: f32 = 1.0
+    for (kind, x, z, yaw) in kinds { for n in [id, kind.to_f32(), x, z, yaw, 0.0] { list.push(n) }; id += 1.0 }
+    list
+}
+
+priv fn stands_as_put(t: Thing) -> bool { !t.away && t.at.x == t.want.x && t.at.z == t.want.z && t.at.yaw == t.want.yaw }
+
+test "the office comes with things that all stand where they were put" {
+    let s = Stage.new()
+    s.furnish(first_things())
+    assert s.things.len() == 10
+    for t in s.things { assert stands_as_put(t) }
+}
+
+test "what does not fit goes back where it was, and the rest is kept" {
+    let s = Stage.new()
+    let list = first_things()
+    for n in [11.0f32, IS_SOFA.to_f32(), -2.0, 4.5, 0.0, 0.0] { list.push(n) }
+    s.furnish(list)
+    let i = s.thing(11) ?? 0
+    assert stands_as_put(s.things[i])
+    // Into the first desk, wherever it was taken hold of.
+    let desk = desk_place(s.layout, 0)
+    s.hold(11)
+    s.carry(Spot.new(-2.5, 4.0))
+    s.carry(Spot.new(desk.x - 0.5, desk.z - 0.5))
+    assert s.drop() == TAKEN
+    assert s.things[i].at.x == -2.0 && s.things[i].at.z == 4.5
+    // Out of the building.
+    assert s.shift(11, 0.0, 9.0) == OUTSIDE
+    // A little to the side. It goes as far as the pointer does.
+    s.hold(11)
+    s.carry(Spot.new(1.0, 1.0))
+    s.carry(Spot.new(1.5, 1.0))
+    assert s.drop() == FITS
+    assert s.things[i].want.x == -1.5 && s.things[i].want.z == 4.5
+    assert s.turn(11) && s.things[i].want.yaw > 0.7
+    for t in s.things { assert stands_as_put(t) }
+}
+
+test "every thing finds room, however the desks stand" {
+    for layout in 0..7u32 {
+        let s = Stage.new()
+        s.arrange(layout)
+        s.furnish(first_things())
+        for t in s.things { assert !t.away }
+        for kind in 0..KINDS { assert s.find_room(kind) is .Some(_) }
+    }
+}

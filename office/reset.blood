@@ -6,7 +6,7 @@
 namespace office
 
 /// What can be reset, in the order the page shows it.
-pub const PARTS: [str; 4] = ["chats", "team", "company", "settings"]
+pub const PARTS: [str; 5] = ["chats", "team", "company", "decor", "settings"]
 
 /// The last reset, for as long as it can be undone.
 @derive(std.Json)
@@ -27,6 +27,7 @@ priv fn paths(part: str) -> Vec<str> {
         "team" => ["team", "bench", "skills"],
         // Nothing is written in it on the first day.
         "company" => ["company"],
+        "decor" => [".office/decor.json"],
         "settings" => [".office/settings.json"],
         _ => [],
     }
@@ -34,7 +35,7 @@ priv fn paths(part: str) -> Vec<str> {
 
 pub fn part_words(parts: Vec<str>) -> str {
     let out: Vec<str> = []
-    for p in parts { out.push(match p { "chats" => "chats", "team" => "team and skills", "company" => "handbook", _ => "settings and notice" }) }
+    for p in parts { out.push(match p { "chats" => "chats", "team" => "team and skills", "company" => "handbook", "decor" => "decoration and pets", _ => "settings and notice" }) }
     std.text.join(out, ", ")
 }
 
@@ -147,5 +148,6 @@ test "only real parts can be reset, once each" {
     assert known_parts(["company", "team", "shared", "chats", "team", "../.."]) == ["chats", "team", "company"]
     assert paths("shared").len() == 0
     assert part_words(["chats", "team", "company"]) == "chats, team and skills, handbook"
+    assert part_words(known_parts(["settings", "decor"])) == "decoration and pets, settings and notice"
     assert leaf(".office/sessions.json") == "sessions.json"
 }

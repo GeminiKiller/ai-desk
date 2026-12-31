@@ -69,6 +69,7 @@ export function resetDialog(app) {
       part('chats', 'Chats, meetings and the to-do list', `Everyone forgets what was said, and the list is empty. There ${said === 1 ? 'is 1 message' : `are ${said} messages`} now, and ${s.plan.length === 1 ? '1 job' : `${s.plan.length} jobs`}.`),
       part('team', 'Team and skills', 'The first team comes back. People and skills you added, changed or fired go back too.'),
       part('company', 'Company handbook', 'What the company does, and every SOP you wrote.'),
+      part('decor', 'Decoration and pets', 'The first look, the first things and Kopi the cat come back.'),
       part('settings', 'Settings and notice board', 'Your name, the choice of AI, the limit and the notice.')),
     el('p', { class: 'careful' }, el('b', {}, 'Before you do this'), ` Anyone who is answering now is stopped. A copy is kept, so you can undo the reset on the notice board, until you reset again. ${s.preview ? 'The office log is' : 'Your shared folder and the office log are'} never touched.`),
     el('label', { class: 'field' }, el('span', {}, 'Type the word reset to go on'), word),

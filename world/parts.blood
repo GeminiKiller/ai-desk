@@ -49,7 +49,19 @@ pub const PART_RIG: u64 = 52
 /// What stands on the trading floor and in the content studio besides desks.
 pub const PART_PIT: u64 = 53
 pub const PART_STUDIO: u64 = 54
-pub const PART_COUNT: u64 = 55
+/// Small signs of how things are going: a heart and a note, one metre tall before they are scaled.
+pub const PART_HEART: u64 = 55
+pub const PART_NOTE: u64 = 56
+/// The ring round the thing you are moving, one metre in radius.
+pub const PART_RING: u64 = 57
+/// A ball that gives light.
+pub const PART_SPARK: u64 = 58
+/// The page draws this one last, with the other glass.
+pub const PART_TANK_GLASS: u64 = 59
+pub const PART_GONG: u64 = 60
+/// The things people can put in the office run from here, in the order of `world/things.blood`.
+pub const PART_THING: u64 = 61
+pub const PART_COUNT: u64 = 79
 
 /// Where one part sits in the shared index buffer.
 @derive(Copy, Eq)
@@ -62,9 +74,12 @@ priv fn Kit.cut(mut k: Kit, first: u64) {
     k.mesh.at(0.0, 0.0, 0.0, 0.0)
 }
 
-pub fn build_parts() -> Kit {
+/// Everything, in the colours of `look`. People and what they brought along keep their own.
+pub fn build_parts(look: u32) -> Kit {
     let k = Kit { mesh: Mesh.new(), spans: [] }
     for part in 0..PART_COUNT {
+        let own = (part >= PART_TORSO && part < PART_CHAIR) || (part >= PART_KEEPSAKE && part <= PART_BOX)
+        k.mesh.look = if own { TROPICAL } else { look }
         let first = k.mesh.index.len()
         draw_part(mut k.mesh, part)
         k.cut(first)
@@ -114,8 +129,33 @@ priv fn draw_part(mut m: Mesh, part: u64) {
         52 => rig(mut m)
         53 => pit(mut m)
         54 => studio(mut m)
+        55 => heart(mut m)
+        56 => note(mut m)
+        57 => { m.raw(WHITE, MAT_GLOW); m.lathe(0.0, 0.0, 0.0, [(0.94, 0.006), (1.0, 0.006), (1.0, 0.0)], 56); m.lathe(0.0, 0.0, 0.0, [(0.94, 0.0), (0.94, 0.006)], 56) }
+        58 => { m.raw(WHITE, MAT_GLOW); m.ball(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 10) }
+        59 => tank_glass(mut m)
+        60 => gong_disc(mut m)
+        61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 => thing_part(mut m, (part - PART_THING).to_u32())
         _ => keepsake(mut m, part - PART_KEEPSAKE)
     }
+}
+
+priv fn heart(mut m: Mesh) {
+    m.paint(WHITE, MAT_GLOSS)
+    m.blob(0.0, 0.0, 0.0, 0.5, 0.5, 0.2, 40) { d =>
+        // Two round tops and a point, from the angle in the plane it faces.
+        let a = std.f32.atan2(d.y, std.f32.abs(d.x))
+        let flat = std.f32.hypot(d.x, d.y)
+        let r = 0.62 + 0.50 * std.f32.smoothstep(-0.2, 0.9, a) - 0.55 * std.f32.smoothstep(0.95, 1.5708, a) + 0.50 * std.f32.smoothstep(-0.7, -1.5708, a)
+        std.f32.lerp(0.8, r, flat)
+    }
+}
+
+priv fn note(mut m: Mesh) {
+    m.paint(WHITE, MAT_GLOSS)
+    m.ball(-0.14, -0.36, 0.0, 0.19, 0.14, 0.10, 14)
+    m.strut(v3(0.02, -0.34, 0.0), v3(0.02, 0.50, 0.0), 0.040, 8)
+    m.strut(v3(0.02, 0.48, 0.0), v3(0.30, 0.20, 0.0), 0.055, 8)
 }
 
 /// Swells a sphere towards a box, so heads and bodies read as moulded toys and not as balls.
@@ -336,6 +376,7 @@ priv fn lamp(mut m: Mesh) {
 }
 
 priv fn fan(mut m: Mesh) {
+    if m.look != TROPICAL { hanging(mut m); return }
     m.paint(0xe7c25a, MAT_GLOSS)
     m.rod(0.0, -0.05, 0.0, 0.05, 0.085, 0.09, 18)
     for i in 0..3u32 {
@@ -489,12 +530,14 @@ priv fn keepsake(mut m: Mesh, item: u64) {
 }
 
 test "every numbered part exists and has something to draw" {
-    let k = build_parts()
-    assert k.spans.len() == PART_COUNT
-    for i in 0..PART_COUNT {
-        // Hair style 7 is bald, the one part that is meant to be empty.
-        assert (k.spans[i].count > 0) == (i != PART_HAIR + 7)
+    for look in 0..LOOKS {
+        let k = build_parts(look)
+        assert k.spans.len() == PART_COUNT
+        for i in 0..PART_COUNT {
+            // Hair style 7 is bald, the one part that is meant to be empty.
+            assert (k.spans[i].count > 0) == (i != PART_HAIR + 7)
+        }
+        let last = k.spans[PART_COUNT - 1]
+        assert (last.first + last.count).to_u64() == k.mesh.index.len()
     }
-    let last = k.spans[PART_COUNT - 1]
-    assert (last.first + last.count).to_u64() == k.mesh.index.len()
 }

@@ -5,7 +5,7 @@ const team = [
   ['marlo', 'Marlo', 'Office manager'], ['bex', 'Bex', 'Builder'], ['otto', 'Otto', 'Checker'], ['saga', 'Saga', 'Researcher'], ['pim', 'Pim', 'Designer'],
   ['dot', 'Dot', 'Writer'], ['iqbal', 'Iqbal', 'Numbers person'], ['wen', 'Wen', 'Customer care'], ['mary-ann', 'Mary Ann', 'Planner'], ['zoe', 'Zoë', 'Teacher'],
 ].map(([id, name, role]) => ({ id, name, role }));
-const short = (o) => [o.do, o.what, o.to?.id, o.text].filter((x) => x !== undefined).join(' | ');
+const short = (o) => [o.do, o.what, o.on, o.to?.id, o.text].filter((x) => x !== undefined).join(' | ');
 
 const cases = {
   // Talking to someone
@@ -27,6 +27,10 @@ const cases = {
   // Opening things
   'open the handbook': 'open | book', 'Show me the SOPs, please.': 'open | book', 'notice board': 'open | board', 'can you open settings': 'open | settings',
   'go to the meeting room': 'open | meet', 'hire someone new': 'open | hire', 'add a co-worker': 'open | hire', 'voice settings': 'open | voice', 'open the to-do list': 'open | plan', 'show me the action plan': 'open | plan', 'to do list': 'open | plan', 'write an SOP': 'open | sop', 'close the chat': 'close',
+  // How the office looks
+  'decorate the office': 'open | decorate', 'open decorate': 'open | decorate', 'make the office modern': 'look | modern', 'change the look to neon, please': 'look | neon', 'switch to the brick loft': 'look | loft',
+  'can you make our office look Japanese': 'look | paper', 'play some music': 'music | true', 'turn off the jukebox': 'music | false', 'stop the music': 'music | false',
+  'make the landing page modern': 'unsure | make the landing page modern', 'Pim, make the page look modern': 'talk | pim | Make the page look modern',
   // Screens
   'show me Dot\'s screen': 'watch | dot', 'look at marlow\u2019s laptop': 'watch | marlo', 'open the screens': 'open | screens', 'show me all screens': 'open | screens', 'show me everyone\'s screens': 'open | screens',
   // Meetings

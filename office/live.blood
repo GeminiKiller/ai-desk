@@ -42,6 +42,8 @@ pub shareable service Room {
     fn write_sop(sop: Sop, replacing: bool) -> str;
     fn drop_sop(id: str) -> str;
     fn settle_in(settings: Settings) -> str;
+    /// Changes the look of the office, the things in it and the pets.
+    fn decorate(d: Decor) -> str;
     fn look_again();
     /// Starts the checks of the set-up. The result comes as news.
     fn try_out(t: Trial) -> str;
@@ -366,6 +368,21 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         ""
     }
 
+    fn decorate(d: Decor) -> str {
+        let wrong = d.trouble()
+        if !wrong.is_empty() { return wrong }
+        let next = d.clone()
+        next.set = true
+        let text = std.json.encode<Decor>(next)
+        if !save(std.path.join(dir, ".office/decor.json"), text) { return "Could not save how the office looks. Check that the folder can be written to." }
+        state.with { mut s =>
+            s.decor = next.clone()
+            s.tell("\"kind\":\"decor\",\"decor\":$text")
+        }
+        publish(state)
+        ""
+    }
+
     fn reset(parts: Vec<str>, word: str) -> str {
         let want = known_parts(parts)
         if want.len() == 0 { return "Choose what to reset first." }
@@ -617,6 +634,7 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
     let now = open_office(dir)
     state.with { mut s =>
         s.settings = now.settings.clone()
+        s.decor = now.decor.clone()
         s.team = now.team.clone()
         s.bench = now.bench.clone()
         s.skills = now.skills.clone()
@@ -662,6 +680,7 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
     s.kind = kind_of(dir)
     let saved: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/settings.json"))
     if saved is .Some(text) { s.settings = std.json.decode<Settings>(text) ?? Settings {} }
+    s.decor = load_decor(dir)
     let talks: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/sessions.json"))
     if talks is .Some(text) { s.sessions = std.json.decode<Vec<Session>>(text) ?? [] }
     let times: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/spent.json"))
