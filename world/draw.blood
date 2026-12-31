@@ -58,6 +58,7 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
     s.clock(hour)
     s.meeting_room(stage)
     s.shelf(stage.binders)
+    s.set(stage)
     for i in 0..DESK_COUNT { s.workplace(stage, stage.people[i]) }
     for p in stage.people { if p.here { s.person(p) } }
     s.cat(stage.cat, stage.time)
@@ -152,30 +153,77 @@ priv fn lamp_for(doing: u32, t: f32) -> (u32, f32) {
     }
 }
 
-/// A desk and what belongs to it. A free desk keeps its chair tucked in and its top bare.
+/// How bright someone's screen is.
+priv fn Person.screen_on(p: Person) -> f32 {
+    if !p.here { return 0.25 }
+    if !p.at_desk() { return 0.35 }
+    match p.doing { 0 => 0.50, 1 => 0.65, 4 | 6 => 0.90, _ => 1.0 }
+}
+
+/// A flat picture. `tile` says which one, as `web/screens.js` numbers them.
+priv fn Sheet.panel(mut s: Sheet, place: math.Mat4, t: Tile, tile: u32, on: f32, rgb: u32) {
+    s.add(PART_PANEL, mul(place, mul(t.frame(), grow(t.w, t.h, 1.0))), rgb, on + tile.to_f32() * 2.0)
+}
+
+/// The furniture that belongs to a layout and to nobody in particular. It comes up out of the floor.
+priv fn Sheet.set(mut s: Sheet, stage: Stage) {
+    if stage.set != TRADING && stage.set != STUDIO { return }
+    let up = grow(1.0, std.f32.max(stage.rise, 0.01), 1.0)
+    if stage.set == TRADING {
+        s.add(PART_PIT, up, 0xffffff, 0.0)
+        for i in 0..DESKS { s.panel(up, wall_tile(i), i, stage.people[i.to_u64()].screen_on(), 0xffffff) }
+        s.panel(up, wall_tile(DESKS), 12, 0.9, 0xffffff)
+        for k in 0..3u32 {
+            let (t, start, wide) = wall_tape(k)
+            s.panel(up, t, 14, 1.0, (start << 16) | (wide << 8))
+        }
+        return
+    }
+    s.add(PART_STUDIO, up, 0xffffff, 0.45)
+    let filming = false
+    for p in stage.people { if p.here && p.post == POST_MARK && p.at_desk() { filming = true } }
+    s.panel(up, air_sign(), 13, if filming { 1.0 } else { 0.12 }, 0xffffff)
+}
+
+/// A place to work and what belongs to it. A free desk keeps its chair tucked in and its top bare.
 priv fn Sheet.workplace(mut s: Sheet, stage: Stage, p: Person) {
     let d = p.desk_at
-    let base = standing(d.x, d.z, d.yaw)
-    s.add(PART_DESK, base, 0xffffff, 0.0)
-    let seat = seat_spot(d)
-    let fabric: [u32; 4] = [0xdb5a42, 0xe7c25a, 0x2f7d6b, 0x274b6d]
-    let seated = p.here && p.at_desk()
-    let back: f32 = if seated { 0.0 } else if p.here { -0.30 } else { 0.24 }
-    let yaw = if seated { p.yaw } else { d.yaw }
-    let cx = seat.x + std.f32.sin(d.yaw) * back
-    let cz = seat.z + std.f32.cos(d.yaw) * back
-    s.add(PART_CHAIR, standing(cx, cz, yaw), fabric[(p.desk % 4).to_u64()], 0.0)
-    if !p.here { return }
-    s.add(PART_LAPTOP, mul(base, move_to(v3(-0.02, DESK_H + 0.003, 0.02))), 0xffffff, 0.0)
-    let busy: f32 = if !p.at_desk() { 0.15 } else { match p.doing { 0 => 0.0, 1 => 0.45, 4 | 6 => 0.3, _ => 1.0 } }
-    s.add(PART_SCREEN, mul(base, move_to(v3(-0.02, DESK_H + 0.003, 0.02))), 0x9fe6d0, busy + p.desk.to_f32() * 2.0)
-    let (rgb, glow) = lamp_for(p.doing, p.clock)
-    s.add(PART_LAMP, mul(base, move_to(v3(0.60, DESK_H + 0.003, 0.20))), rgb, glow)
-    if p.look.keepsake.to_u64() < KEEPSAKES {
-        let k = mul(base, mul(move_to(v3(-0.50, DESK_H + 0.003, 0.14)), spin(0.35)))
-        s.add(PART_KEEPSAKE + p.look.keepsake.to_u64(), k, 0xffffff, 0.0)
+    let base = mul(move_to(v3(d.x, stage.ground(Spot.new(d.x, d.z)), d.z)), spin(d.yaw))
+    match p.post {
+        1 => s.add(PART_TALL_DESK, base, 0xffffff, 0.0)
+        2 | 3 => ()
+        4 => s.add(PART_LECTERN, base, 0xffffff, 0.0)
+        5 => s.add(PART_RIG, base, 0xffffff, 0.0)
+        _ => {
+            s.add(PART_DESK, base, 0xffffff, 0.0)
+            let seat = seat_spot(d)
+            let fabric: [u32; 4] = [0xdb5a42, 0xe7c25a, 0x2f7d6b, 0x274b6d]
+            let seated = p.here && p.at_desk()
+            let back: f32 = if seated { 0.0 } else if p.here { -0.30 } else { 0.24 }
+            let yaw = if seated { p.yaw } else { d.yaw }
+            let cx = seat.x + std.f32.sin(d.yaw) * back
+            let cz = seat.z + std.f32.cos(d.yaw) * back
+            s.add(PART_CHAIR, standing(cx, cz, yaw), fabric[(p.desk % 4).to_u64()], 0.0)
+        }
     }
-    s.add(PART_CUP, mul(base, mul(move_to(v3(0.36, DESK_H + 0.003, -0.08)), spin(p.desk.to_f32()))), 0xffffff, 0.0)
+    if !p.here { return }
+    let kit = things_at(p.post)
+    let on = p.screen_on()
+    let (rgb, glow) = lamp_for(p.doing, p.clock)
+    if p.post == POST_CAMERA {
+        s.panel(mul(base, spin(std.f32.PI)), Tile { at: v3(0.0, 1.005, 0.229), yaw: 0.0, w: 0.27, h: 0.169 }, p.desk, on, 0xffffff)
+        s.add(PART_LAMP, mul(base, mul(move_to(kit.lamp), grow(0.8, 0.8, 0.8))), rgb, glow)
+        return
+    }
+    let laptop = mul(base, move_to(kit.laptop))
+    s.add(PART_LAPTOP, laptop, 0xffffff, 0.0)
+    s.add(PART_SCREEN, laptop, 0x9fe6d0, on + p.desk.to_f32() * 2.0)
+    if p.post == POST_MARK { return }
+    s.add(PART_LAMP, mul(base, move_to(kit.lamp)), rgb, glow)
+    if p.look.keepsake.to_u64() < KEEPSAKES {
+        s.add(PART_KEEPSAKE + p.look.keepsake.to_u64(), mul(base, mul(move_to(kit.keepsake), spin(0.35))), 0xffffff, 0.0)
+    }
+    s.add(PART_CUP, mul(base, mul(move_to(kit.cup), spin(p.desk.to_f32()))), 0xffffff, 0.0)
 }
 
 /// Where the middle joint of a two-bone limb goes, and where its end really reaches.
@@ -198,7 +246,7 @@ priv fn Sheet.dot(mut s: Sheet, root: math.Mat4, at: math.Vec3, x: f32, y: f32, 
     s.add(PART_BALL, mul(root, mul(move_to(at), grow(x, y, z))), rgb, 0.0)
 }
 
-pub fn Person.root(p: Person) -> math.Mat4 { standing(p.at.x, p.at.z, p.yaw) }
+pub fn Person.root(p: Person) -> math.Mat4 { mul(move_to(v3(p.at.x, p.up, p.at.z)), spin(p.yaw)) }
 
 priv fn Pose.spine_turn(q: Pose) -> math.Mat4 {
     mul(math.Mat4.from_rotation_y(q.spine.y), mul(math.Mat4.from_rotation_x(q.spine.x), math.Mat4.from_rotation_z(q.spine.z)))
@@ -276,6 +324,7 @@ priv fn Sheet.person(mut s: Sheet, p: Person) {
         let held = math.Vec3.scale(math.Vec3.add(q.hand_l, q.hand_r), 0.5)
         s.add(PART_BOX, mul(root, move_to(math.Vec3.add(held, v3(0.0, 0.05, 0.03)))), 0xffffff, 0.0)
     }
+    if p.on_call() { s.dot(root, math.Vec3.add(q.hand_r, v3(0.022, 0.012, 0.0)), 0.014, 0.058, 0.026, EYE_INK) }
     if p.cup {
         s.add(PART_CUP, mul(root, move_to(math.Vec3.add(q.hand_r, v3(0.0, 0.0, 0.045)))), 0xffffff, 0.0)
     }
@@ -312,7 +361,7 @@ priv fn Sheet.cat(mut s: Sheet, c: Cat, t: f32) {
     let fur: u32 = 0xdf8f3f
     let pale: u32 = 0xf7ead6
     let n = c.nap
-    let root = mul(move_to(v3(0.0, std.f32.sin(c.hop * std.f32.PI) * 0.28, 0.0)), standing(c.at.x, c.at.z, c.yaw))
+    let root = mul(move_to(v3(0.0, c.up + std.f32.sin(c.hop * std.f32.PI) * 0.28, 0.0)), standing(c.at.x, c.at.z, c.yaw))
     let breath = 1.0 + 0.03 * std.f32.sin(t * 1.9) * n
     let y = std.f32.lerp(0.185, 0.075, n)
     s.dot(root, v3(0.0, y, 0.0), 0.085 + 0.03 * n, 0.082 * breath, 0.165 - 0.02 * n, fur)

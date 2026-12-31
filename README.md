@@ -34,7 +34,7 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 
 - **Start with a whole company.** Pick a trading desk, a social media studio, a training company, an online shop, an app studio, or the small office. Each brings its own people, skills and SOPs, and a short text about the company where you fill in the blanks. Change company in Settings, and undo it on the notice board.
 - **Talk to one person.** Click them, or pick them from the list.
-- **Speak instead of typing.** Press "Talk" and say "Marlo, what should we do first?", "Call a meeting about our prices" or "Open the handbook". Each chat has a microphone too. You see your words before they go out, and people read their answer aloud when you asked by voice. Your voice can't fire anyone, or reset or clear anything, because computers mishear.
+- **Speak instead of typing.** Press "Talk" and say "Marlo, what should we do first?", "Call a meeting about our prices", "Show me Dot's screen" or "Open the handbook". Each chat has a microphone too. You see your words before they go out, and people read their answer aloud when you asked by voice. Your voice can't fire anyone, or reset or clear anything, because computers mishear.
 - **Give the team a job.** Ask Marlo, the office manager. Marlo passes the parts to the right people and brings the results back.
 - **Call a meeting.** Pick who comes in and say what it is about. They walk into the meeting room, sit down and talk it through: they react to each other, and whoever is asked something goes next. You can speak up while they talk. At the end one of them writes down what was decided and who does what, and the whole team remembers it. For something small, choose "One answer each".
 - **Follow the work.** What a meeting decided lands on the to-do list by itself, with a name on each job. Start one, start all of them, or write your own. You see what is being done and what waits for you, and only you tick a job off. If you want, the work starts as soon as a meeting ends.
@@ -43,7 +43,8 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Tell them how your company works.** The handbook says what the company does and holds your SOPs (standard operating procedures: one job, step by step). The team reads it before each answer, follows the steps, and tells you when a request goes against them. An SOP can be for everyone or for the people you pick. Paste it, bring in a Word file, or let Marlo ask you questions and write it. On the wall, every SOP is a binder on the shelf.
 - **Share files.** Put them in the shared folder. You choose, for each person, whether they may read or change what is in it.
 - **Add co-workers.** Five are ready to start, any one person from another company can join, or make your own, looks included. You can also write new skills.
-- **Move the desks.** In groups, in a horseshoe, at one long table, scattered, or in rows. Settings shows a small floor plan of each.
+- **Watch their screens.** Click a laptop to see someone's work appear while they write it, with the steps they took. "All screens" shows everyone at once, and on the trading floor that is a whole wall. It is their real work and nothing else: the wall has no live prices.
+- **Choose your kind of office.** A trading floor with standing desks before a wall of screens. A content studio with a film set, a sofa, beanbags and a high table. Or an ordinary office with the desks in groups, in a horseshoe, at one long table, scattered, or in rows. Settings shows a small floor plan of each, and the trading and social media companies bring their own room.
 - **Fire them, too.** Open the "..." menu in someone's chat. They pack a box and walk out, the office log keeps the date and your reason, and you can hire them back.
 - **Pin up a notice.** Everyone reads the notice board before each answer, so it is the place for what matters this week. The office log hangs there as well.
 - **Keep what is useful.** Copy a reply, or save a whole chat as a file.
@@ -54,6 +55,10 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 ## Ready-made companies
 
 ![Six companies to choose from, with the faces of the people in each](docs/pictures/companies.jpg)
+
+| Trading floor | Content studio |
+| --- | --- |
+| ![Traders at standing desks in front of a wall of screens that shows what each of them wrote](docs/pictures/trading.jpg) | ![A presenter and a camera operator on a yellow film set, and others on a sofa, a beanbag and at a high table](docs/pictures/studio.jpg) |
 
 | Company | Who moves in | SOPs they bring |
 | --- | --- | --- |

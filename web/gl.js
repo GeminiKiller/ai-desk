@@ -6,6 +6,8 @@ import { INSTANCE_FLOATS } from './world.js';
 // Parts from world/parts.blood: the roof only casts shadows, and glass is drawn over the rest.
 const PART_ROOF = 1;
 const GLASS = new Set([42, 44, 46]);
+// The pictures on the screens, which web/screens.js paints: four across and four down.
+export const SHOT = { w: 512, h: 320, across: 4 };
 
 const VERT = `#version 300 es
 precision highp float;
@@ -139,6 +141,7 @@ flat in int vMat;
 flat in float vExtra;
 uniform sampler2DShadow uShadow;
 uniform sampler2D uAo;
+uniform sampler2D uScreens;
 uniform mat4 uLight;
 uniform vec3 uEye, uSunDir, uSun, uSky, uGround;
 uniform float uLamps, uTime;
@@ -198,16 +201,34 @@ float sunlight(vec3 p, vec3 n, float ndl) {
 
 vec3 tone(vec3 x) { x *= 0.86; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 
-// Lines of work scrolling up a laptop screen.
-vec3 screen(vec3 l, float extra) {
+// One of the painted pictures. uv runs from its lower left corner, and dx and dy say how fast.
+vec3 shot(float id, vec2 uv, vec2 dx, vec2 dy) {
+  vec2 cell = vec2(mod(id, 4.0), floor(id / 4.0)), q = clamp(uv, 0.004, 0.996), k = vec2(0.25, -0.25);
+  return pow(textureGrad(uScreens, (cell + vec2(q.x, 1.0 - q.y)) * 0.25, dx * k, dy * k).rgb, vec3(2.2));
+}
+
+// A laptop's screen, with a lit badge on the back of its lid.
+vec3 screen(vec3 l, vec2 dx, vec2 dy, float extra) {
   float id = floor(extra / 2.0), on = extra - id * 2.0;
-  if (l.z > 0.0) return vec3(0.75, 0.88, 0.84) * (0.12 + 0.75 * on);
-  vec2 uv = vec2((0.158 - l.x) / 0.316, (l.y - 0.012) / 0.201);
-  float row = uv.y * 15.0 - uTime * 1.4 * step(0.6, on);
-  float line = floor(row), h = hash(vec2(line, id + 1.0));
-  float ink = step(0.28, fract(row)) * step(fract(row), 0.74) * step(0.08 + 0.18 * floor(h * 3.0) * 0.5, uv.x) * step(uv.x, 0.25 + 0.65 * hash(vec2(line, id + 4.0)));
-  vec3 c = h < 0.35 ? vec3(0.95, 0.62, 0.22) : h < 0.7 ? vec3(0.45, 0.95, 0.78) : vec3(0.85, 0.92, 0.95);
-  return mix(vec3(0.02, 0.06, 0.07), c, ink * smoothstep(0.02, 0.12, uv.y) * step(uv.y, 0.94)) * on + vec3(0.004, 0.012, 0.012);
+  // The lid leans back by 0.3 and its hinge is 0.014 up, as laptop_lid in world/parts.blood has it.
+  const float s = 0.29552, c = 0.95534;
+  l.y -= 0.014;
+  if (l.z * c - l.y * s > 0.0) return vec3(0.75, 0.88, 0.84) * (0.12 + 0.75 * on);
+  vec2 size = vec2(-0.316, 0.201 * c);
+  return shot(id, vec2((l.x - 0.158) / size.x, (l.y * c + l.z * s - 0.012) / 0.201), dx / size, dy / size) * (0.35 + 0.65 * on);
+}
+
+// A flat picture on the wall. Number 14 is the band of moving words: four strips of the last two
+// pictures, one after the other.
+vec3 panel(vec2 l, vec2 dx, vec2 dy, float extra) {
+  float id = floor(extra / 2.0), on = extra - id * 2.0;
+  vec2 uv = l + 0.5;
+  if (id < 13.5) return shot(id, uv, dx, dy) * (0.35 + 0.65 * on);
+  vec2 part = pow(vInk.rg, vec2(1.0 / 2.2));
+  float x = fract(part.x + uv.x * part.y + uTime * 0.012) * 4.0, strip = floor(x);
+  vec2 q = vec2(0.5 + fract(x) * 0.5, 0.75 + (strip + 1.0 - clamp(uv.y, 0.04, 0.96)) * 0.0625);
+  vec3 c = pow(textureGrad(uScreens, q, vec2(dx.x * part.y * 2.0, dx.y * 0.0625), vec2(dy.x * part.y * 2.0, dy.y * 0.0625)).rgb, vec3(2.2));
+  return c * 1.5 + vec3(0.004, 0.012, 0.012);
 }
 
 void main() {
@@ -215,6 +236,7 @@ void main() {
   vec3 v = normalize(uEye - vPos);
   float dist = length(uEye - vPos);
   vec3 base = vInk;
+  vec2 dx = dFdx(vLocal.xy), dy = dFdy(vLocal.xy);
   float gloss = 0.04, shine = 30.0, wrap = 0.0;
   vec3 glow = vec3(0.0);
 
@@ -247,7 +269,8 @@ void main() {
     wrap = 0.1; gloss = 0.03;
   }
   else if (vMat == 4) glow = vInk * (vExtra > 0.0 ? 0.35 + vExtra * 1.9 : 0.25 + uLamps * 3.4);
-  else if (vMat == 7) { glow = screen(vLocal, vExtra) * 1.35; base = vec3(0.01); gloss = 0.3; }
+  else if (vMat == 7) { glow = screen(vLocal, dx, dy, vExtra) * 1.35; base = vec3(0.01); gloss = 0.3; }
+  else if (vMat == 11) { glow = panel(vLocal.xy, dx, dy, vExtra) * 1.35; base = vec3(0.01); gloss = 0.12; }
 
   float ao = texture(uAo, gl_FragCoord.xy / uSize).r;
   float ndl = dot(n, uSunDir);
@@ -354,6 +377,26 @@ export class Renderer {
     this.shadowTex = this.#depthTexture(this.shadowSize, this.shadowSize, true);
     this.shadowFbo = this.#target(null, this.shadowTex);
     this.w = this.h = 0;
+
+    // Dark until something is painted.
+    this.shots = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.shots);
+    const side = this.size ? [1, 1] : [SHOT.w * SHOT.across, SHOT.h * SHOT.across];
+    gl.texStorage2D(gl.TEXTURE_2D, this.size ? 1 : 1 + Math.floor(Math.log2(side[0])), gl.RGBA8, ...side);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, this.size ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR);
+    const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (sharp && !this.size) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(sharp.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    this.painted?.();
+  }
+
+  // Puts new pictures on the screens: a list of [number, canvas].
+  show(pictures) {
+    if (this.lost || !pictures.length) return;
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.shots);
+    for (const [n, c] of pictures) gl.texSubImage2D(gl.TEXTURE_2D, 0, n % SHOT.across * SHOT.w, Math.floor(n / SHOT.across) * SHOT.h, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.generateMipmap(gl.TEXTURE_2D);
   }
 
   #program(vs, fs) {
@@ -523,6 +566,7 @@ export class Renderer {
     gl.uniform3fv(m.uGlowPos, glows.at);
     this.#bind(0, this.shadowTex, m.uShadow);
     this.#bind(1, this.screenTex[2], m.uAo);
+    this.#bind(4, this.shots, m.uScreens);
     this.#scene('solid');
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);

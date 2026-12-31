@@ -76,7 +76,7 @@ post move '{"who":"trading"}'
 [ -e skills/size-the-risk/SKILL.md ]
 grep -q 'percent' company/about.md
 state | grep -q '"company":"trading"'
-state | grep -q '"desks":"table"'
+state | grep -q '"desks":"trading"'
 state | grep -q '"chats":{}'
 if (post move '{"who":"../team"}') > /dev/null 2>&1; then echo "Moved in a company that is not there"; exit 1; fi
 post undo '{}'

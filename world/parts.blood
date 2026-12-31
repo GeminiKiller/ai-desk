@@ -41,7 +41,15 @@ pub const PART_DOOR_GLASS: u64 = 46
 pub const PART_MARK: u64 = 47
 /// A binder of the company handbook, standing with its spine to the room.
 pub const PART_BINDER: u64 = 48
-pub const PART_COUNT: u64 = 49
+/// A picture one metre square, facing `+z`, for the screens on the wall.
+pub const PART_PANEL: u64 = 49
+pub const PART_TALL_DESK: u64 = 50
+pub const PART_LECTERN: u64 = 51
+pub const PART_RIG: u64 = 52
+/// What stands on the trading floor and in the content studio besides desks.
+pub const PART_PIT: u64 = 53
+pub const PART_STUDIO: u64 = 54
+pub const PART_COUNT: u64 = 55
 
 /// Where one part sits in the shared index buffer.
 @derive(Copy, Eq)
@@ -97,6 +105,15 @@ priv fn draw_part(mut m: Mesh, part: u64) {
         46 => door_glass(mut m)
         47 => m.brick(0.0, 0.0, 0.0, 1.0, 1.0, 0.01)
         48 => binder(mut m)
+        49 => {
+            m.paint(WHITE, MAT_PANEL)
+            m.quad(v3(-0.5, -0.5, 0.0), v3(0.5, -0.5, 0.0), v3(0.5, 0.5, 0.0), v3(-0.5, 0.5, 0.0), v3(0.0, 0.0, 1.0))
+        }
+        50 => tall_desk(mut m)
+        51 => lectern(mut m)
+        52 => rig(mut m)
+        53 => pit(mut m)
+        54 => studio(mut m)
         _ => keepsake(mut m, part - PART_KEEPSAKE)
     }
 }

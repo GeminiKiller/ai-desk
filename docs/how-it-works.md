@@ -13,7 +13,7 @@ flowchart LR
 | Folder | What is in it |
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the cat. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
-| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, the rest is chat and forms. |
+| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, the rest is chat and forms. |
 | `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |

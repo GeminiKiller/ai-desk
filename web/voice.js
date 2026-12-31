@@ -2,6 +2,7 @@
 // ever gets text. It listens after a press of a button and stops when you are quiet.
 import { el, icon, plain, withoutHandoffs } from './kit.js';
 import { best } from './orders.js';
+import { screenDialog } from './screens.js';
 
 const Hearing = window.SpeechRecognition ?? window.webkitSpeechRecognition;
 export const canHear = !!Hearing;
@@ -131,6 +132,7 @@ const tell = (on) => document.dispatchEvent(new CustomEvent('speaking', { detail
 export function obey(app, readings, chat = null) {
   const o = best(readings, app.state.team, { strict: !!chat });
   if (o.do === 'open') app.go(o.what);
+  else if (o.do === 'watch') screenDialog(app, o.to.id);
   else if (o.do === 'close') app.chat.close();
   else if (o.do === 'talk') { app.chat.show(o.to.id); if (o.text) app.chat.spoken(o.text); else app.chat.hear(); }
   else if (o.do === 'meet') { app.chat.show('all'); if (!o.text) app.chat.hear(); else if (app.state.meeting) app.chat.spoken(o.text); else app.chat.offer('all', o.text); }

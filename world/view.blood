@@ -19,6 +19,8 @@ pub struct View {
     pub room: f32,
     /// Sitting at the meeting table.
     pub at_table: bool,
+    /// Up close to a screen.
+    pub at_screen: bool,
     pub aspect: f32,
     pub clip: math.Mat4,
     pub eye: math.Vec3,
@@ -28,7 +30,7 @@ pub fn View.new() -> View {
     let v = View {
         yaw: 1.05, pitch: 0.95, dist: 46.0, aim: v3(0.0, 0.4, 0.0),
         to_yaw: 0.0, to_pitch: 0.0, to_dist: 0.0, to_aim: v3(0.0, 0.0, 0.0),
-        shift: math.Vec2 {}, to_shift: math.Vec2 {}, room: 1.0, at_table: false,
+        shift: math.Vec2 {}, to_shift: math.Vec2 {}, room: 1.0, at_table: false, at_screen: false,
         aspect: 1.6, clip: math.Mat4 {}, eye: v3(0.0, 0.0, 0.0),
     }
     v.home()
@@ -38,6 +40,7 @@ pub fn View.new() -> View {
 /// The whole floor, from the corner that has no walls.
 pub fn View.home(mut v: View) {
     v.at_table = false
+    v.at_screen = false
     v.to_yaw = 0.42
     v.to_pitch = 0.66
     // A tall window needs more distance to fit the same width.
@@ -48,6 +51,7 @@ pub fn View.home(mut v: View) {
 /// From your chair at the near end of the meeting table, a little above it.
 pub fn View.gather(mut v: View) {
     v.at_table = true
+    v.at_screen = false
     v.to_yaw = 0.10
     v.to_pitch = 0.60
     v.to_dist = std.f32.clamp(11.5 / std.f32.max(v.aspect * v.room, 0.4), 11.0, 22.0)
@@ -80,18 +84,34 @@ pub fn View.inset(mut v: View, x: f32, y: f32, room: f32) {
 /// Pulls up a chair in front of `p`.
 pub fn View.sit_with(mut v: View, p: Person) {
     v.at_table = false
+    v.at_screen = false
     v.to_pitch = 0.36
     v.to_dist = std.f32.clamp(5.2 / std.f32.max(v.aspect * v.room, 0.4), 4.6, 8.5)
     let side: f32 = if p.desk % 2 == 0 { 1.0 } else { -1.0 }
-    let straight = if p.at_desk() { p.home.yaw } else { p.yaw }
+    // Someone on the way back to their desk is met there, whichever way they are walking now.
+    let back = p.errand is .Desk
+    let straight = if back { p.home.yaw } else { p.yaw }
+    let at = if back { seat_spot(p.home) } else { p.at }
     v.to_yaw = straight + side * 0.38
     // Two walls would be in the way of a chair behind them, so it moves round until it is in the room.
     for off in [0.38f32, -0.38, 0.75, -0.75, 1.1, -1.1, 1.45, -1.45, 1.8, -1.8] {
         let yaw = straight + side * off
         let out = v.to_dist * std.f32.cos(v.to_pitch)
-        if p.at.x + std.f32.sin(yaw) * out > 0.7 - ROOM_X && p.at.z + std.f32.cos(yaw) * out > 0.5 - ROOM_Z { v.to_yaw = yaw; break }
+        if at.x + std.f32.sin(yaw) * out > 0.7 - ROOM_X && at.z + std.f32.cos(yaw) * out > 0.5 - ROOM_Z { v.to_yaw = yaw; break }
     }
     v.to_yaw = v.yaw + turn_between(v.yaw, v.to_yaw)
+}
+
+/// Looks over someone's shoulder at their screen, which is at `at` and shows its picture to `yaw`.
+pub fn View.look_at(mut v: View, at: math.Vec3, yaw: f32, tall: f32) {
+    v.at_table = false
+    v.at_screen = true
+    let own = tall < 0.4
+    v.to_pitch = if own { 0.62 } else { 0.10 }
+    // From the side that the room is on, and past the shoulder.
+    v.to_yaw = v.yaw + turn_between(v.yaw, yaw + (if own { if at.x < -1.0 { 0.85 } else { -0.85 } } else { 0.0 }))
+    v.to_dist = std.f32.clamp(tall * 3.6 / std.f32.min(1.0, std.f32.max(v.aspect * v.room, 0.4)), 1.6, 9.0)
+    v.to_aim = at
 }
 
 /// Stands in front of someone at the origin who faces the breeze blocks, with `tall` metres in view.
@@ -138,12 +158,28 @@ pub const HIT_CAT: u32 = 200
 pub const HIT_TABLE: u32 = 201
 pub const HIT_BOARD: u32 = 202
 pub const HIT_SHELF: u32 = 203
+/// The wall of screens, between the pictures, and the to-do list in its middle.
+pub const HIT_WALL: u32 = 204
+pub const HIT_PLAN: u32 = 205
+/// Someone's own screen. After the twelve of those come their pictures on the wall.
+pub const HIT_SCREEN: u32 = 120
 
 priv fn hit_ball(from: math.Vec3, dir: math.Vec3, center: math.Vec3, r: f32) -> f32 {
     let to = math.Vec3.sub(center, from)
     let along = math.Vec3.dot(to, dir)
     let off = math.Vec3.length_sq(to) - along * along
     if along < 0.0 || off > r * r { std.f32.MAX } else { along - std.f32.sqrt(r * r - off) }
+}
+
+/// How far away a flat picture is, if the pointer is on it. `more` widens it on every side.
+priv fn hit_tile(from: math.Vec3, dir: math.Vec3, t: Tile, more: f32) -> f32 {
+    let n = v3(std.f32.sin(t.yaw), 0.0, std.f32.cos(t.yaw))
+    let down = math.Vec3.dot(dir, n)
+    if down > -0.001 { return std.f32.MAX }
+    let far = math.Vec3.dot(math.Vec3.sub(t.at, from), n) / down
+    let p = math.Vec3.sub(math.Vec3.add(from, math.Vec3.scale(dir, far)), t.at)
+    let across = p.x * n.z - p.z * n.x
+    if far > 0.0 && std.f32.abs(across) < t.w * 0.5 + more && std.f32.abs(p.y) < t.h * 0.5 + more { far } else { std.f32.MAX }
 }
 
 /// What is under the clip-space point `(x, y)`: a person's desk number or one of the `HIT_*` codes.
@@ -160,6 +196,23 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
         let body = v3(head.x * 0.4 + p.at.x * 0.6, head.y - 0.42, head.z * 0.4 + p.at.z * 0.6)
         let t = std.f32.min(hit_ball(v.eye, dir, head, 0.30), hit_ball(v.eye, dir, body, 0.32))
         if t < best { best = t; hit = p.desk }
+        // Their laptop stands out a little, so that it can be hit from far away.
+        let size: f32 = if p.post == POST_CAMERA { 0.30 } else if v.dist > 20.0 { 0.20 } else { 0.16 }
+        let l = hit_ball(v.eye, dir, s.screen_at(p.desk), size)
+        if l < best { best = l; hit = HIT_SCREEN + p.desk }
+    }
+    if s.set == TRADING && s.rise > 0.9 {
+        for i in 0..DESKS {
+            let t = hit_tile(v.eye, dir, wall_tile(i), 0.02)
+            if t < best { best = t; hit = HIT_SCREEN + DESKS + i }
+        }
+        let t = hit_tile(v.eye, dir, wall_tile(DESKS), 0.02)
+        if t < best { best = t; hit = HIT_PLAN }
+        for k in 0..3u32 {
+            let (t, _, _) = wall_tape(k)
+            let far = hit_tile(v.eye, dir, t, 0.03)
+            if far < best { best = far; hit = HIT_WALL }
+        }
     }
     let c = hit_ball(v.eye, dir, v3(s.cat.at.x, 0.15, s.cat.at.z), 0.30)
     if c < best { best = c; hit = HIT_CAT }
@@ -183,16 +236,30 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
             let px = v.eye.x + dir.x * t
             let pz = v.eye.z + dir.z * t
             if px > GLASS_X && px < ROOM_X && pz > GLASS_BACK && pz < GLASS_FRONT { best = t; hit = HIT_TABLE }
-            for i in 0..DESKS {
-                let d = s.people[i.to_u64()].desk_at
-                let lx = (px - d.x) * std.f32.cos(d.yaw) - (pz - d.z) * std.f32.sin(d.yaw)
-                let lz = (px - d.x) * std.f32.sin(d.yaw) + (pz - d.z) * std.f32.cos(d.yaw)
-                if std.f32.abs(lx) < 0.78 && std.f32.abs(lz) < 0.42 {
-                    best = t
-                    hit = if s.people[i.to_u64()].here { i } else { HIT_FREE_DESK + i }
-                }
-            }
         }
+    }
+    for i in 0..DESKS {
+        let p = s.people[i.to_u64()]
+        let d = p.desk_at
+        let up = s.ground(Spot.new(d.x, d.z))
+        let mine = if p.here { i } else { HIT_FREE_DESK + i }
+        if p.post == POST_SOFA || p.post == POST_BEAN || p.post == POST_CAMERA {
+            // No desk top to point at, so it is the seat, or the camera.
+            let q = if p.post == POST_CAMERA { v3(d.x, 0.90, d.z) } else { let at = seat_spot(d); v3(at.x, 0.45, at.z) }
+            let t = hit_ball(v.eye, dir, q, 0.40)
+            if t < best { best = t; hit = mine }
+            continue
+        }
+        if dir.y > -0.001 { continue }
+        let t = (DESK_H + up - v.eye.y) / dir.y
+        if t <= 0.0 || t >= best { continue }
+        let px = v.eye.x + dir.x * t
+        let pz = v.eye.z + dir.z * t
+        let lx = (px - d.x) * std.f32.cos(d.yaw) - (pz - d.z) * std.f32.sin(d.yaw)
+        let lz = (px - d.x) * std.f32.sin(d.yaw) + (pz - d.z) * std.f32.cos(d.yaw)
+        let wide: f32 = match p.post { 1 => 0.60, 4 => 0.30, _ => 0.78 }
+        let deep: f32 = match p.post { 1 => 0.34, 4 => 0.26, _ => 0.42 }
+        if std.f32.abs(lx) < wide && std.f32.abs(lz) < deep { best = t; hit = mine }
     }
     hit
 }
@@ -276,11 +343,60 @@ test "the pointer finds the person it is over" {
     assert v.pick(s, h.x, h.y) == HIT_SHELF
 }
 
+test "every screen on the wall can be hit, and so can someone's own" {
+    let s = Stage.new()
+    s.arrange(TRADING)
+    s.add(3, Look.plain(), false)
+    let v = View.new()
+    v.step(5.0, .None)
+    for i in 0..DESKS {
+        let p = v.project(wall_tile(i).at)
+        assert v.pick(s, p.x, p.y) == HIT_SCREEN + DESKS + i
+    }
+    let p = v.project(wall_tile(DESKS).at)
+    assert v.pick(s, p.x, p.y) == HIT_PLAN
+    let q = v.project(s.screen_at(3))
+    assert v.pick(s, q.x, q.y) == HIT_SCREEN + 3
+}
+
+test "a free place can be clicked in every office" {
+    for layout in 0..LAYOUTS {
+        let s = Stage.new()
+        s.arrange(layout)
+        let v = View.new()
+        v.step(5.0, .None)
+        for i in 0..DESKS {
+            let d = desk_place(layout, i)
+            let post = post_of(layout, i)
+            let seat = seat_spot(d)
+            let at = match post { 2 | 3 => v3(seat.x, 0.45, seat.z), 5 => v3(d.x, 0.90, d.z), _ => v3(d.x, DESK_H + s.ground(Spot.new(d.x, d.z)), d.z) }
+            let p = v.project(at)
+            assert v.pick(s, p.x, p.y) == HIT_FREE_DESK + i
+        }
+    }
+}
+
 test "the sun is always above the horizon and behind the breeze blocks" {
     for i in 0..48u32 {
         let l = light_at(i.to_f32() * 0.5)
         assert l.dir.y > 0.2
         assert l.dir.z < -0.4
         assert l.lamps >= 0.13 && l.lamps <= 1.0
+    }
+}
+
+test "someone who strolled off is seen from the front, not over their shoulder" {
+    for layout in 0..LAYOUTS {
+        let s = Stage.new()
+        s.arrange(layout)
+        for i in 0..DESKS { s.add(i, Look.plain(), false) }
+        for _ in 0..600 { s.step(1.0 / 30.0, Spot.new(0.0, 9.0)) }
+        for i in 0..DESKS {
+            s.attend(i)
+            let v = View.new()
+            v.sit_with(s.people[i.to_u64()])
+            let home = s.people[i.to_u64()].home
+            assert std.f32.abs(turn_between(v.to_yaw, home.yaw)) < 1.9
+        }
     }
 }

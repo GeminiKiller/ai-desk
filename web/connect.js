@@ -4,7 +4,7 @@ import { companies, companyLine, companyStep, moveIn } from './companies.js';
 import { el, icon, copyText } from './kit.js';
 import { resetDialog } from './board.js';
 import { canHear, voiceDialog } from './voice.js';
-import { LAYOUTS, layoutOf } from './world.js';
+import { LAYOUTS, layoutOf, PLACE, POST } from './world.js';
 
 export const brainName = (b) => ({ claude: 'Claude', chatgpt: 'ChatGPT', command: 'your own program', practice: 'practice mode' }[b] ?? b);
 
@@ -143,22 +143,37 @@ function nameStep(app, want, all) {
 
 // The ways the desks can stand, each with a small floor plan. Without the 3D view there is nothing
 // to choose.
+// How each kind of place looks from above, by its number in the 3D office, and what else is in a room.
+const SHAPES = {
+  [POST.chair]: '<rect x="-.76" y="-.42" width="1.52" height=".84" rx=".12"/><circle cy="-.8" r=".34"/>',
+  [POST.stand]: '<rect x="-.6" y="-.34" width="1.2" height=".68" rx=".08"/><circle cy="-.74" r=".32"/>',
+  [POST.sofa]: '<rect x="-.47" y="-1.3" width=".94" height=".3" rx=".1"/><rect x="-.47" y="-.94" width=".94" height=".72" rx=".14"/>',
+  [POST.bean]: '<circle cy="-.76" r=".56"/>',
+  [POST.mark]: '<rect x="-.26" y="-.2" width=".52" height=".4" rx=".06"/><circle cy="-.74" r=".34"/>',
+  [POST.camera]: '<path d="M-.3-.3h.6v.6h-.6zM-.16.36h.32l.16.36h-.64z"/><circle cy="-.8" r=".34"/>',
+};
+const ROOMS = {
+  trading: '<path d="M-6.9-2.5l3.45-1.1h2.5l3.45 1.1" fill="none" stroke="currentColor" stroke-width=".34" stroke-linejoin="round"/>',
+  studio: '<path d="M-8.3-1.9A2.3 2.3 0 0 1-5.9-4.5" fill="none" stroke="currentColor" stroke-width=".34" stroke-linecap="round"/>',
+};
+
 function seating(app, want) {
   if (!app.plan(0)) return null;
   const draw = (i) => {
-    const p = app.plan(i), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '-8.6 -4.7 13.4 8.2');
+    const p = app.plan(i), room = LAYOUTS[i].id, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '-8.8 -4.9 13.8 8.6');
     svg.setAttribute('aria-hidden', 'true');
-    for (let d = 0; d < p.length; d += 3) {
+    svg.innerHTML = ROOMS[room] ?? '';
+    for (let d = 0; d < p.length; d += PLACE) {
       const g = document.createElementNS(svg.namespaceURI, 'g');
       g.setAttribute('transform', `translate(${p[d]} ${p[d + 1]}) rotate(${-p[d + 2] * 180 / Math.PI})`);
-      g.innerHTML = '<rect x="-.76" y="-.42" width="1.52" height=".84" rx=".12"/><circle cy="-.8" r=".34"/>';
+      g.innerHTML = SHAPES[p[d + 3]];
       svg.append(g);
     }
     return svg;
   };
   const about = el('small', {}, LAYOUTS[layoutOf(want.desks)].about);
-  return el('fieldset', { class: 'plans' }, el('legend', {}, 'How do the desks stand?'),
+  return el('fieldset', { class: 'plans' }, el('legend', {}, 'What does the office look like?'),
     LAYOUTS.map((l, i) => el('label', {}, el('input', { type: 'radio', name: 'desks', value: l.id, checked: i === layoutOf(want.desks), on: { change: () => { want.desks = l.id; about.textContent = l.about; } } }), draw(i), el('span', {}, l.name))), about);
 }
 

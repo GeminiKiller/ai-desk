@@ -20,9 +20,8 @@ pub fn Spot.distance(a: Spot, b: Spot) -> f32 { std.f32.hypot(a.x - b.x, a.z - b
 
 pub fn Floor.new(layout: u32) -> Floor {
     let f = Floor { blocked: Vec.filled(CELLS, false) }
-    for i in 0..DESKS {
-        f.block_desk(desk_place(layout, i))
-    }
+    for i in 0..DESKS { f.block_post(post_of(layout, i), desk_place(layout, i)) }
+    f.block_set(layout)
     // The meeting table with its chairs, then the walls round it with a gap for the door.
     f.block_box(MEET_X, MEET_Z + 0.20, 1.20, 2.10)
     f.block_box((GLASS_X + ROOM_X) * 0.5, GLASS_BACK, (ROOM_X - GLASS_X) * 0.5, 0.20)
@@ -43,12 +42,13 @@ pub fn Floor.new(layout: u32) -> Floor {
     f
 }
 
-priv fn Floor.block_desk(mut f: Floor, d: Place) {
+/// Blocks a box round `d` that is turned with it.
+pub fn Floor.block_turned(mut f: Floor, d: Place, half_w: f32, half_d: f32) {
     for i in 0..CELLS {
         let c = center(i.to_u32())
         let lx = (c.x - d.x) * std.f32.cos(d.yaw) - (c.z - d.z) * std.f32.sin(d.yaw)
         let lz = (c.x - d.x) * std.f32.sin(d.yaw) + (c.z - d.z) * std.f32.cos(d.yaw)
-        if std.f32.abs(lx) < 0.80 && std.f32.abs(lz) < 0.46 { f.blocked[i] = true }
+        if std.f32.abs(lx) < half_w && std.f32.abs(lz) < half_d { f.blocked[i] = true }
     }
 }
 

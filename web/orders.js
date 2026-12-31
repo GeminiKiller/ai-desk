@@ -44,7 +44,7 @@ const THINGS = [
   [/^(?:new|add) (?:sop|s o p|procedure)$/, 'sop'],
   [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'],
   [/^(?:to[ -]?dos?(?:[ -]?list)?|action plan|job list|list of jobs|tasks?(?: list)?)$/, 'plan'],
-  [/^(?:shared )?(?:folder|files)$/, 'folder'], [/^(?:meeting ?room|meeting)$/, 'meet'],
+  [/^(?:all )?(?:the )?(?:screens?|monitors?)(?: wall)?$|^wall of screens$|^every(?:one|body)s screens?$/, 'screens'], [/^(?:shared )?(?:folder|files)$/, 'folder'], [/^(?:meeting ?room|meeting)$/, 'meet'],
 ];
 
 // `strict` is for speaking to someone in particular: there only plain requests to open something
@@ -58,6 +58,9 @@ export function order(said, team, { strict = false } = {}) {
   const asks = core.match(/^(open(?: up)?|show(?: me)?|go to|take me to|bring up|switch to|look at)\s+(.+)$/);
   const thing = (asks ? asks[2] : strict ? '' : core).replace(/^(?:the|our|my|a|an)\s+/, '');
   for (const [about, what] of THINGS) if (about.test(thing)) return { do: 'open', what };
+  // "Show me Lola's screen".
+  const whose = asks && thing.match(/^(.+?) ?(?:screen|laptop|monitor)$/), seen = whose && named(tokens(whose[1].replace(/s$/, '')), 0, team, true) || whose && named(tokens(whose[1]), 0, team, true);
+  if (seen) return { do: 'watch', to: seen.p };
   if (/^(?:close|leave|go back|back)(?: (?:the|this))?(?: (?:chat|window|panel|to the office))?$/.test(core)) return { do: 'close' };
   if (!strict && /^(?:add|hire|get|find) (?:(?:a|an|another|someone|somebody)\s?)?(?:new\s?)?(?:co ?-?workers?|colleagues?|person|people|staff|team member|employee)?$/.test(core) && !/^(?:get|find|add)$/.test(core)) return { do: 'open', what: 'hire' };
   if (!strict && /^(?:write|make|add|create) (?:a|an|another) (?:new )?(?:sop|s o p)$/.test(core)) return { do: 'open', what: 'sop' };

@@ -45,7 +45,7 @@
   const withSkills = (has, team) => { const ids = new Set(has.map((k) => k.id)); return [...has, ...pool.filter((k) => !ids.has(k.id) && team.some((p) => p.skills.includes(k.id)))]; };
   const using = () => (sample && s.settings.brain !== 'practice' ? 'claude' : 'practice');
   const brain = (p) => (p.brain === 'practice' ? 'practice' : using());
-  const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '', room: false });
+  const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '', steps: [], room: false });
 
   const view = () => ({
     ...s, shelf: undefined, notes: undefined, past: s.shelf.map(({ lines, ...p }) => ({ ...p, lines: lines.length })), meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, system, folder: '', office: '', using: using(), signing_in: false,

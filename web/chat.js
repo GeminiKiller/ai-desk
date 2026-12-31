@@ -7,6 +7,7 @@ import { brainName } from './connect.js';
 import { fireDialog } from './board.js';
 import { sopDialog, sopIn } from './handbook.js';
 import { answerBox, jobStrip } from './plan.js';
+import { screenDialog } from './screens.js';
 
 const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -275,6 +276,7 @@ export class Chat {
       if (this.aloud) speak(p, `Hi, it's ${p.name}. I'll read my replies to you.`); else hush();
     });
     return this.#more(p.name, (item) => [
+      item('screen', `Watch ${p.name}’s screen`, () => screenDialog(app, p.id)),
       item('edit', `Change ${p.name}`, () => hireDialog(app, { edit: p })),
       voice(item),
       item('chat', 'Start a new chat', () => this.#anew()),

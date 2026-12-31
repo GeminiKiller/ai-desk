@@ -3,7 +3,7 @@ name: Trading desk
 order: 1
 description: "Follows the markets, writes trade ideas with the risk first, and keeps an honest journal."
 careful: "This team never places a trade, and it only knows the prices you give it or that it finds on the web. It can be wrong, and trading can lose you money. It is not financial advice."
-desks: table
+desks: trading
 ---
 
 We are [name], a small trading desk. We trade [shares, funds, currencies or crypto] with our own money, through [broker].

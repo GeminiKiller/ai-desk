@@ -70,11 +70,18 @@ pub fn office_arrange(h: u64, layout: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.arrange(layout) }
 }
 
-/// Where the desks stand in `layout`, three floats each: `x`, `z` and the way they face.
+/// Where people work in `layout`, five floats each: `x`, `z`, the way they face, the kind of place,
+/// and how high their screen is.
 @export("office_plan")
 pub fn office_plan(layout: u32, mut out: [f32]) -> bool {
     let v: Vec<f32> = []
-    for i in 0..DESKS { let d = desk_place(layout, i); v.push(d.x); v.push(d.z); v.push(d.yaw) }
+    for i in 0..DESKS {
+        let d = desk_place(layout, i)
+        let post = post_of(layout, i)
+        let l = things_at(post).laptop
+        v.push(d.x); v.push(d.z); v.push(d.yaw); v.push(post.to_f32())
+        v.push(l.y + 0.12 + lift(layout, Spot.new(d.x, d.z)))
+    }
     copy_out(v, mut out)
 }
 
@@ -94,6 +101,22 @@ pub fn office_focus(h: u64, desk: u32) {
             o.view.sit_with(o.stage.people[desk.to_u64()])
         } else {
             o.view.home()
+        }
+    }
+}
+
+/// Takes the camera to someone's screen: their picture on the wall if `wall`, or else their own.
+@export("office_watch")
+pub fn office_watch(h: u64, desk: u32, wall: bool) {
+    if desk >= DESKS { return }
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        o.stage.picked = DESKS
+        if wall && o.stage.set == TRADING {
+            let t = wall_tile(desk)
+            o.view.look_at(t.at, t.yaw, t.h)
+        } else {
+            let p = o.stage.people[desk.to_u64()]
+            o.view.look_at(o.stage.screen_at(desk), p.desk_at.yaw + std.f32.PI, 0.2)
         }
     }
 }
@@ -123,7 +146,7 @@ pub fn office_pan(h: u64, dx: f32, dy: f32) {
 pub fn office_inset(h: u64, x: f32, y: f32, room: f32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
         o.view.inset(x, y, room)
-        if o.stage.picked == DESKS { if o.view.at_table { o.view.gather() } else { o.view.home() } }
+        if o.stage.picked == DESKS && !o.view.at_screen { if o.view.at_table { o.view.gather() } else { o.view.home() } }
     }
 }
 
@@ -138,7 +161,7 @@ pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut
     let batch = std.hot.try_with_box_mut<Office, Batch>(h) { mut o =>
         let step = std.f32.clamp(dt, 0.0, 0.1)
         o.hour = hour
-        if std.f32.abs(o.view.aspect - aspect) > 0.05 && o.stage.picked == DESKS {
+        if std.f32.abs(o.view.aspect - aspect) > 0.05 && o.stage.picked == DESKS && !o.view.at_screen {
             o.view.aspect = aspect
             if o.view.at_table { o.view.gather() } else { o.view.home() }
         }
@@ -245,7 +268,7 @@ pub fn office_anchors(h: u64, mut out: [f32]) -> bool {
             let p = o.stage.people[i]
             let d = p.desk_at
             let head = p.head_at()
-            let at = if p.here { v3(head.x, head.y + 0.34, head.z) } else { v3(d.x, DESK_H + 0.12, d.z) }
+            let at = if p.here { v3(head.x, head.y + 0.34, head.z) } else { v3(d.x, DESK_H + 0.12 + o.stage.ground(Spot.new(d.x, d.z)), d.z) }
             put(mut v, o.view.project(at))
             v.push(if p.here { 1.0 } else { 0.0 })
         }

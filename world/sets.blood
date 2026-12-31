@@ -1,0 +1,451 @@
+/// The two offices that are more than desks: a trading floor and a content studio. Here is where
+/// everyone's place is, what stands round it, and the screens on the wall.
+namespace world
+
+// The kinds of place someone can work at.
+pub const POST_CHAIR: u32 = 0
+/// At a tall desk, on their feet.
+pub const POST_STAND: u32 = 1
+pub const POST_SOFA: u32 = 2
+pub const POST_BEAN: u32 = 3
+/// On the mark in front of the backdrop, being filmed.
+pub const POST_MARK: u32 = 4
+/// Behind the camera.
+pub const POST_CAMERA: u32 = 5
+
+pub fn post_of(layout: u32, i: u32) -> u32 {
+    if layout == TRADING { return POST_STAND }
+    if layout != STUDIO { return POST_CHAIR }
+    match i {
+        0 | 1 | 2 => POST_SOFA
+        3 | 4 | 5 | 6 => POST_STAND
+        8 => POST_CAMERA
+        9 => POST_MARK
+        _ => POST_BEAN
+    }
+}
+
+/// A place `along` metres ahead of the spot `(x, z)`, and `right` of it, for someone who faces `yaw`.
+priv fn ahead(x: f32, z: f32, yaw: f32, along: f32, right: f32) -> Place {
+    let c = std.f32.cos(yaw)
+    let s = std.f32.sin(yaw)
+    Place { x: x + s * along + c * right, z: z + c * along - s * right, yaw }
+}
+
+// The trading floor: two arcs that look at the same middle, the back one on a platform, and a wall
+// of screens behind them.
+
+/// The middle of both arcs.
+pub const PIT_X: f32 = -2.2
+pub const PIT_Z: f32 = 4.7
+priv const PIT_FRONT: f32 = 3.85
+priv const PIT_BACK: f32 = 6.0
+priv const STEP_IN: f32 = 5.22
+priv const STEP_OUT: f32 = 7.30
+priv const STEP_SIDE: f32 = 0.80
+priv const STEP_H: f32 = 0.20
+
+pub fn pit_place(i: u32) -> Place {
+    // The five in front and the seven behind are counted from the left.
+    let slots: [u32; 12] = [2, 1, 2, 3, 4, 1, 5, 0, 4, 3, 0, 6]
+    let back = i == 0 || (i >= 4 && i <= 6) || i >= 9
+    let k = slots[i.to_u64()].to_f32()
+    let turn = if back { (k - 3.0) * 0.205 } else { (k - 2.0) * 0.345 }
+    let r = if back { PIT_BACK } else { PIT_FRONT }
+    Place { x: PIT_X + r * std.f32.sin(turn), z: PIT_Z - r * std.f32.cos(turn), yaw: -turn }
+}
+
+/// How high the floor is at a point. Only the trading floor has a step.
+pub fn lift(layout: u32, p: Spot) -> f32 {
+    if layout != TRADING { return 0.0 }
+    let dx = p.x - PIT_X
+    let dz = PIT_Z - p.z
+    let r = std.f32.hypot(dx, dz)
+    let side = std.f32.abs(std.f32.atan2(dx, dz)) * r
+    let edge = STEP_SIDE * r
+    STEP_H * std.f32.smoothstep(STEP_IN - 0.14, STEP_IN + 0.06, r) * (1.0 - std.f32.smoothstep(STEP_OUT - 0.06, STEP_OUT + 0.14, r)) * (1.0 - std.f32.smoothstep(edge - 0.06, edge + 0.14, side))
+}
+
+// The wall of screens is three walls that fold round the platform.
+priv const WALL_Z: f32 = -3.60
+priv const WALL_FOLD: f32 = 0.28
+priv const WALL_MID: f32 = 2.50
+priv const WALL_WING: f32 = 3.68
+priv const WALL_LOW: f32 = 0.80
+priv const WALL_HIGH: f32 = 2.655
+priv const TAPE_Y: f32 = 0.955
+priv const TAPE_H: f32 = 0.24
+priv const TILE_W: f32 = 1.17
+priv const TILE_H: f32 = 0.7312
+
+/// The middle of a part of the wall, 0 to 2 from the left.
+priv fn wall_part(k: u32) -> Place {
+    if k == 1 { return Place { x: PIT_X, z: WALL_Z, yaw: 0.0 } }
+    let side: f32 = if k == 0 { -1.0 } else { 1.0 }
+    let half = WALL_WING * 0.5 + 0.02
+    Place {
+        x: PIT_X + side * (WALL_MID * 0.5 + half * std.f32.cos(WALL_FOLD)),
+        z: WALL_Z + half * std.f32.sin(WALL_FOLD),
+        yaw: -side * WALL_FOLD,
+    }
+}
+
+/// One picture on the wall: where its middle is, the way it faces, and its size.
+@derive(Copy)
+pub struct Tile { pub at: math.Vec3, pub yaw: f32, pub w: f32, pub h: f32 }
+
+/// The picture for desk `i`, or for the to-do list when `i` is `DESKS`.
+pub fn wall_tile(i: u32) -> Tile {
+    if i >= DESKS {
+        let h = TILE_H * 2.0 + 0.045
+        return Tile { at: v3(PIT_X, 1.105 + h * 0.5, WALL_Z + 0.062), yaw: 0.0, w: h * 1.6, h }
+    }
+    // Desks that fill up first are nearest the middle. Six on the left wing, then six on the right.
+    let slots: [u32; 12] = [4, 2, 5, 6, 10, 8, 11, 1, 9, 7, 0, 3]
+    let slot = slots[i.to_u64()]
+    let wing = slot / 6
+    let col = (slot % 3).to_f32() - 1.0
+    let row = (slot % 6 / 3).to_f32()
+    let p = wall_part(wing * 2)
+    let q = ahead(p.x, p.z, p.yaw, 0.062, col * (TILE_W + 0.035))
+    Tile { at: v3(q.x, 1.105 + TILE_H * 0.5 + (1.0 - row) * (TILE_H + 0.045), q.z), yaw: q.yaw, w: TILE_W, h: TILE_H }
+}
+
+/// The band of moving words under the pictures, in three parts: where each is, how wide, and where
+/// its words start and how much of them it shows, both out of 255.
+pub fn wall_tape(k: u32) -> (Tile, u32, u32) {
+    let p = wall_part(k)
+    let q = ahead(p.x, p.z, p.yaw, 0.062, 0.0)
+    let w = if k == 1 { WALL_MID - 0.03 } else { WALL_WING - 0.04 }
+    let starts: [u32; 3] = [0, 75, 126]
+    (Tile { at: v3(q.x, TAPE_Y, q.z), yaw: q.yaw, w, h: TAPE_H }, starts[k.to_u64()], if k == 1 { 51 } else { 75 })
+}
+
+pub fn Tile.frame(t: Tile) -> math.Mat4 { mul(move_to(t.at), spin(t.yaw)) }
+
+/// Whether the wall hangs in the way of `(x, z)`, for the walking routes.
+pub fn Floor.block_set(mut f: Floor, layout: u32) {
+    if layout == TRADING {
+        for k in 0..3u32 { f.block_turned(wall_part(k), (if k == 1 { WALL_MID } else { WALL_WING }) * 0.5 + 0.08, 0.20) }
+    }
+    if layout == STUDIO {
+        // The backdrop and the two lights beside it.
+        f.block_turned(ahead(MARK_X, MARK_Z, MARK_YAW, -1.15, 0.0), 1.55, 0.35)
+        for side in [-1.0f32, 1.0] { f.block_turned(ahead(MARK_X, MARK_Z, MARK_YAW, 1.05, side * 1.55), 0.25, 0.25) }
+        f.block_turned(ahead(SOFA_X, SOFA_Z, SOFA_YAW, -0.12, 0.0), 1.68, 0.50)
+        f.block_turned(ahead(SOFA_X, SOFA_Z, SOFA_YAW, 1.12, 0.0), 1.05, 0.20)
+        f.block_turned(Place { x: NEST_X, z: NEST_Z, yaw: 0.0 }, 0.40, 0.40)
+    }
+}
+
+/// What a place takes up on the floor.
+pub fn Floor.block_post(mut f: Floor, post: u32, d: Place) {
+    match post {
+        1 => f.block_turned(d, 0.62, 0.38)
+        2 => ()
+        3 => f.block_turned(ahead(d.x, d.z, d.yaw, -0.76, 0.0), 0.42, 0.42)
+        4 => f.block_turned(d, 0.28, 0.24)
+        5 => f.block_turned(d, 0.36, 0.36)
+        _ => f.block_turned(d, 0.80, 0.46)
+    }
+}
+
+priv fn arc_at(r: f32, a: f32, y: f32) -> math.Vec3 { v3(PIT_X + r * std.f32.sin(a), y, PIT_Z - r * std.f32.cos(a)) }
+
+/// Bent strips of floor round the middle of the trading floor, from `r0` to `r1`.
+priv fn arc(mut m: Mesh, r0: f32, r1: f32, side: f32, y0: f32, y1: f32, n: u32) {
+    for i in 0..n {
+        let a0 = -side + side * 2.0 * i.to_f32() / n.to_f32()
+        let a1 = -side + side * 2.0 * (i + 1).to_f32() / n.to_f32()
+        let a = (a0 + a1) * 0.5
+        let out = v3(std.f32.sin(a), 0.0, -std.f32.cos(a))
+        m.quad(arc_at(r0, a0, y1), arc_at(r0, a1, y1), arc_at(r1, a1, y1), arc_at(r1, a0, y1), v3(0.0, 1.0, 0.0))
+        m.quad(arc_at(r0, a0, y0), arc_at(r0, a1, y0), arc_at(r0, a1, y1), arc_at(r0, a0, y1), math.Vec3.scale(out, -1.0))
+        m.quad(arc_at(r1, a1, y0), arc_at(r1, a0, y0), arc_at(r1, a0, y1), arc_at(r1, a1, y1), out)
+    }
+    let l = v3(-std.f32.cos(side), 0.0, -std.f32.sin(side))
+    m.quad(arc_at(r1, -side, y0), arc_at(r0, -side, y0), arc_at(r0, -side, y1), arc_at(r1, -side, y1), l)
+    m.quad(arc_at(r0, side, y0), arc_at(r1, side, y0), arc_at(r1, side, y1), arc_at(r0, side, y1), v3(-l.x, 0.0, l.z))
+}
+
+/// What stands on the trading floor besides desks: the platform and the wall for the screens.
+priv fn pit(mut m: Mesh) {
+    m.paint(0x3f8f7c, MAT_WEAVE)
+    arc(mut m, 1.55, 5.12, 0.86, 0.0, 0.014, 26)
+    m.paint(CUSTARD, MAT_WEAVE)
+    arc(mut m, 1.68, 1.74, 0.80, 0.0, 0.018, 22)
+    arc(mut m, 4.93, 4.99, 0.835, 0.0, 0.018, 26)
+    m.paint(TEAK, MAT_WOOD)
+    arc(mut m, STEP_IN, STEP_OUT, STEP_SIDE, 0.0, STEP_H, 30)
+    m.paint(CUSTARD, MAT_GLOSS)
+    arc(mut m, STEP_IN - 0.012, STEP_IN + 0.05, STEP_SIDE + 0.002, STEP_H - 0.045, STEP_H + 0.006, 30)
+
+    for k in 0..3u32 {
+        let p = wall_part(k)
+        let w = if k == 1 { WALL_MID } else { WALL_WING }
+        let tall = WALL_HIGH - WALL_LOW
+        let mid = (WALL_HIGH + WALL_LOW) * 0.5
+        m.at(p.x, 0.0, p.z, p.yaw)
+        m.paint(0x16211f, MAT_GLOSS)
+        m.block(0.0, mid, 0.0, w, tall, 0.10, 0.012)
+        // Seen from the windows: plain jade with two rails.
+        m.paint(JADE_DARK, MAT_GLOSS)
+        m.brick(0.0, mid, -0.07, w - 0.10, tall - 0.10, 0.04)
+        m.paint(CUSTARD, MAT_GLOSS)
+        m.block(0.0, WALL_HIGH + 0.02, 0.0, w + 0.02, 0.045, 0.13, 0.012)
+        m.paint(JADE, MAT_GLOSS)
+        for side in [-1.0f32, 1.0] {
+            let x = side * (w * 0.5 - 0.22)
+            m.block(x, WALL_LOW * 0.5, 0.0, 0.07, WALL_LOW, 0.07, 0.010)
+            m.block(x, 0.03, 0.0, 0.12, 0.05, 0.62, 0.015)
+            m.strut(v3(x, 0.06, 0.26), v3(x, 0.52, 0.0), 0.016, 8)
+            m.strut(v3(x, 0.06, -0.26), v3(x, 0.52, 0.0), 0.016, 8)
+        }
+    }
+    m.at(0.0, 0.0, 0.0, 0.0)
+}
+
+// The content studio: a film set in the corner, a sofa, beanbags round a low table, and a tall
+// table for four.
+
+priv const MARK_X: f32 = -6.70
+priv const MARK_Z: f32 = -2.70
+priv const MARK_YAW: f32 = 0.95
+priv const SOFA_X: f32 = 1.55
+priv const SOFA_Z: f32 = -3.10
+priv const SOFA_YAW: f32 = -0.20
+/// How wide one of its three seats is.
+priv const SOFA_SEAT: f32 = 0.98
+/// The low table between the beanbags.
+priv const NEST_X: f32 = 2.00
+priv const NEST_Z: f32 = 1.90
+priv const NEST_R: f32 = 1.34
+priv const HIGH_X: f32 = -2.55
+priv const HIGH_Z: f32 = 1.75
+priv const LOW_TOP: f32 = 0.355
+
+pub fn studio_place(i: u32) -> Place {
+    match post_of(STUDIO, i) {
+        2 => {
+            let q = ahead(SOFA_X, SOFA_Z, SOFA_YAW, 0.66, (i.to_f32() - 1.0) * SOFA_SEAT)
+            Place { x: q.x, z: q.z, yaw: q.yaw }
+        }
+        3 => { let yaw = nest_yaw(i); ahead(NEST_X, NEST_Z, yaw, 0.66 - NEST_R, 0.0) }
+        4 => ahead(MARK_X, MARK_Z, MARK_YAW, 0.66, 0.0)
+        5 => { let q = ahead(MARK_X, MARK_Z, MARK_YAW, 2.35, 0.0); Place { x: q.x, z: q.z, yaw: MARK_YAW - std.f32.PI } }
+        _ => {
+            // Two who stand opposite two, filled so that the first ones see each other.
+            let near = i % 2 == 0
+            let along: f32 = if i < 5 { -0.56 } else { 0.56 }
+            let yaw = 0.42 + (if near { -std.f32.HALF_PI } else { std.f32.HALF_PI })
+            ahead(HIGH_X, HIGH_Z, yaw, -0.285, if near { -along } else { along })
+        }
+    }
+}
+
+priv fn nest_yaw(i: u32) -> f32 { 0.12 + (match i { 7 => 0.0, 10 => 1.85, _ => -1.85 }) }
+
+/// A roll of paper that hangs down and sweeps out over the floor, `w` wide, under the brush.
+priv fn sweep(mut m: Mesh, w: f32) {
+    let r: f32 = 0.55
+    let path: Vec<(f32, f32)> = [(2.30, 0.0), (r, 0.0)]
+    for i in 1..=7u32 {
+        let a = i.to_f32() / 7.0 * std.f32.HALF_PI
+        path.push((r - r * std.f32.sin(a) + 0.006, r - r * std.f32.cos(a)))
+    }
+    path.push((0.006, 1.85))
+    for i in 0..path.len() - 1 {
+        let (y0, z0) = path[i]
+        let (y1, z1) = path[i + 1]
+        let n = math.Vec3.normalize_or_zero(v3(0.0, z1 - z0, y0 - y1))
+        let l = -w * 0.5
+        let h = w * 0.5
+        m.quad(v3(l, y1, z1), v3(h, y1, z1), v3(h, y0, z0), v3(l, y0, z0), n)
+        m.quad(v3(h, y1, z1 - 0.004), v3(l, y1, z1 - 0.004), v3(l, y0, z0 - 0.004), v3(h, y0, z0 - 0.004), math.Vec3.scale(n, -1.0))
+    }
+}
+
+priv fn studio(mut m: Mesh) {
+    // The backdrop on its stand, with a cross where to stand.
+    let b = ahead(MARK_X, MARK_Z, MARK_YAW, -1.25, 0.0)
+    m.at(b.x, 0.0, b.z, b.yaw)
+    m.paint(0xf0b93c, MAT_PAINT)
+    sweep(mut m, 2.60)
+    m.paint(TEAK_DARK, MAT_WOOD)
+    m.strut(v3(-1.45, 2.32, -0.05), v3(1.45, 2.32, -0.05), 0.045, 12)
+    m.paint(0x3a4744, MAT_GLOSS)
+    for side in [-1.0f32, 1.0] {
+        m.strut(v3(side * 1.45, 0.0, -0.05), v3(side * 1.45, 2.42, -0.05), 0.020, 8)
+        m.strut(v3(side * 1.45, 0.45, -0.05), v3(side * 1.45, 0.0, 0.30), 0.012, 6)
+        m.strut(v3(side * 1.45, 0.45, -0.05), v3(side * 1.45, 0.0, -0.34), 0.012, 6)
+    }
+    // A box for the sign over the set.
+    m.paint(0x23302d, MAT_GLOSS)
+    m.block(0.0, 2.50, -0.05, 0.86, 0.24, 0.10, 0.02)
+    m.at(MARK_X, 0.0, MARK_Z, MARK_YAW + 0.78)
+    m.paint(CORAL, MAT_PAINT)
+    m.brick(0.0, 0.010, 0.0, 0.34, 0.006, 0.05)
+    m.brick(0.0, 0.010, 0.0, 0.05, 0.007, 0.34)
+
+    // Two soft lights, turned to whoever stands on the cross.
+    for side in [-1.0f32, 1.0] {
+        let p = ahead(MARK_X, MARK_Z, MARK_YAW, 1.05, side * 1.55)
+        m.at(p.x, 0.0, p.z, p.yaw)
+        m.paint(0x3a4744, MAT_GLOSS)
+        m.strut(v3(0.0, 0.40, 0.0), v3(0.0, 1.85, 0.0), 0.018, 8)
+        for k in 0..3u32 {
+            let a = k.to_f32() / 3.0 * std.f32.TAU
+            m.strut(v3(0.0, 0.62, 0.0), v3(std.f32.sin(a) * 0.30, 0.0, std.f32.cos(a) * 0.30), 0.013, 6)
+        }
+        let turn = std.f32.atan2(MARK_X - p.x, MARK_Z - p.z)
+        let place = mul(mul(move_to(v3(p.x, 1.92, p.z)), spin(turn)), math.Mat4.from_rotation_x(0.42))
+        m.with(place)
+        m.paint(0x23302d, MAT_CLOTH)
+        m.block(0.0, 0.0, 0.0, 0.72, 0.72, 0.10, 0.03)
+        m.block(0.0, 0.0, -0.10, 0.36, 0.36, 0.16, 0.05)
+        m.paint(0xfff0cf, MAT_GLOW)
+        m.brick(0.0, 0.0, 0.05, 0.64, 0.64, 0.012)
+    }
+
+    // The sofa.
+    m.at(SOFA_X, 0.0, SOFA_Z, SOFA_YAW)
+    m.paint(0x274b6d, MAT_WEAVE)
+    m.brick(0.0, 0.008, 0.72, 4.00, 0.016, 2.30)
+    m.paint(CUSTARD, MAT_WEAVE)
+    for side in [-1.0f32, 1.0] {
+        m.brick(0.0, 0.012, 0.72 + side * 1.02, 3.74, 0.016, 0.05)
+        m.brick(side * 1.87, 0.012, 0.72, 0.05, 0.016, 2.09)
+    }
+    m.paint(TEAK_DARK, MAT_WOOD)
+    for sx in [-1.48f32, 1.48] { for sz in [-0.30f32, 0.30] { m.rod(sx, 0.0, sz, 0.022, 0.030, 0.16, 10) } }
+    m.paint(0xd9573f, MAT_CLOTH)
+    m.block(0.0, 0.225, -0.02, 3.26, 0.16, 0.82, 0.05)
+    m.block(0.0, 0.52, -0.36, 3.26, 0.62, 0.20, 0.09)
+    for side in [-1.0f32, 1.0] { m.block(side * 1.58, 0.38, 0.0, 0.18, 0.40, 0.84, 0.08) }
+    m.paint(0xe4664d, MAT_CLOTH)
+    for i in 0..3u32 {
+        let x = (i.to_f32() - 1.0) * SOFA_SEAT
+        m.block(x, 0.345, 0.03, 0.955, 0.13, 0.70, 0.055)
+        m.block(x, 0.62, -0.245, 0.92, 0.42, 0.15, 0.07)
+    }
+    m.paint(CUSTARD, MAT_CLOTH)
+    m.at(SOFA_X, 0.0, SOFA_Z, SOFA_YAW)
+    m.block(1.33, 0.55, -0.10, 0.28, 0.28, 0.11, 0.05)
+    // A long low table in front of it.
+    m.paint(TEAK, MAT_WOOD)
+    m.block(0.0, LOW_TOP - 0.022, 1.12, 2.30, 0.044, 0.52, 0.02)
+    m.paint(CUSTARD, MAT_GLOSS)
+    for sx in [-0.98f32, 0.98] { for sz in [-0.18f32, 0.18] { m.strut(v3(sx, LOW_TOP - 0.04, 1.12 + sz), v3(sx * 1.06, 0.0, 1.12 + sz * 1.25), 0.017, 8) } }
+
+    // Beanbags round a low table, on a rug.
+    m.at(0.0, 0.0, 0.0, 0.0)
+    m.paint(0xe9a48e, MAT_WEAVE)
+    m.lathe(NEST_X, 0.0, NEST_Z, [(0.0, 0.014), (1.86, 0.014), (1.89, 0.0)], 56)
+    m.paint(0xf6e6c4, MAT_WEAVE)
+    m.lathe(NEST_X, 0.0, NEST_Z, [(0.0, 0.017), (1.58, 0.017), (1.59, 0.014)], 56)
+    m.paint(0xe9a48e, MAT_WEAVE)
+    m.lathe(NEST_X, 0.0, NEST_Z, [(0.0, 0.020), (1.40, 0.020), (1.41, 0.017)], 56)
+    m.paint(TEAK, MAT_WOOD)
+    m.lathe(NEST_X, 0.0, NEST_Z, [(0.0, LOW_TOP), (0.44, LOW_TOP), (0.45, LOW_TOP - 0.035), (0.0, LOW_TOP - 0.045)], 36)
+    m.paint(JADE, MAT_GLOSS)
+    m.lathe(NEST_X, 0.0, NEST_Z, [(0.05, LOW_TOP - 0.04), (0.05, 0.05), (0.24, 0.03), (0.25, 0.0)], 28)
+    let cloth: [u32; 3] = [0x3a9a83, 0xf0c64f, 0x3f6d99]
+    for k in 0..3u64 {
+        let who: u32 = [7u32, 10, 11][k]
+        let p = ahead(NEST_X, NEST_Z, nest_yaw(who), -NEST_R, 0.0)
+        m.at(p.x, 0.0, p.z, p.yaw)
+        m.paint(cloth[k], MAT_CLOTH)
+        // Pressed flat where someone sits, and heaped up behind their back.
+        m.blob(0.0, 0.17, -0.04, 0.47, 0.17, 0.46, 26) { d => boxy(d, 2.5) }
+        m.blob(0.0, 0.38, -0.33, 0.36, 0.33, 0.20, 24) { d => boxy(d, 2.3) * (1.0 - 0.14 * d.y) }
+    }
+
+    // A reflector that leans on the wall by the set, and a tall lamp beside the sofa.
+    m.at(0.0, 0.0, 0.0, 0.0)
+    m.paint(0x3a4744, MAT_GLOSS)
+    m.rod(SOFA_X + 2.20, 0.0, SOFA_Z - 0.30, 0.17, 0.15, 0.03, 20)
+    m.strut(v3(SOFA_X + 2.20, 0.03, SOFA_Z - 0.30), v3(SOFA_X + 2.20, 1.62, SOFA_Z - 0.30), 0.014, 8)
+    m.paint(CUSTARD, MAT_WEAVE)
+    m.lathe(SOFA_X + 2.20, 1.42, SOFA_Z - 0.30, [(0.13, 0.30), (0.24, 0.0), (0.22, 0.0), (0.12, 0.29)], 26)
+    m.paint(0xffe2a8, MAT_GLOW)
+    m.ball(SOFA_X + 2.20, 1.52, SOFA_Z - 0.30, 0.07, 0.07, 0.07, 14)
+}
+
+/// Where the "on air" sign hangs.
+pub fn air_sign() -> Tile {
+    let b = ahead(MARK_X, MARK_Z, MARK_YAW, -1.243, 0.0)
+    Tile { at: v3(b.x, 2.50, b.z), yaw: MARK_YAW, w: 0.78, h: 0.17 }
+}
+
+/// A slim desk for people on their feet: a top on two steel columns, with a rail to put a foot on.
+priv fn tall_desk(mut m: Mesh) {
+    m.paint(0xa8683a, MAT_WOOD)
+    m.block(0.0, DESK_H - 0.02, 0.0, 1.10, 0.045, 0.54, 0.018)
+    m.paint(0xe7c25a, MAT_GLOSS)
+    for side in [-1.0f32, 1.0] {
+        m.block(side * 0.40, 0.36, 0.02, 0.055, 0.64, 0.085, 0.012)
+        m.block(side * 0.40, 0.022, 0.0, 0.07, 0.040, 0.50, 0.016)
+    }
+    m.paint(0x2f7d6b, MAT_GLOSS)
+    m.block(0.0, DESK_H - 0.075, 0.02, 0.86, 0.06, 0.06, 0.012)
+    m.strut(v3(-0.40, 0.17, 0.02), v3(0.40, 0.17, 0.02), 0.018, 8)
+}
+
+/// The small stand in front of whoever is being filmed.
+priv fn lectern(mut m: Mesh) {
+    m.paint(0xa8683a, MAT_WOOD)
+    m.block(0.0, DESK_H - 0.015, -0.03, 0.46, 0.030, 0.34, 0.012)
+    m.paint(0x3a4744, MAT_GLOSS)
+    m.strut(v3(0.0, 0.03, 0.0), v3(0.0, DESK_H - 0.03, -0.02), 0.020, 10)
+    m.rod(0.0, 0.0, 0.0, 0.17, 0.15, 0.030, 22)
+}
+
+/// A camera on three legs. The lens points to `+z` and the handles to whoever stands behind it.
+priv fn rig(mut m: Mesh) {
+    m.paint(0x3a4744, MAT_GLOSS)
+    for i in 0..3u32 {
+        let a = i.to_f32() / 3.0 * std.f32.TAU
+        m.strut(v3(0.0, 0.80, 0.0), v3(std.f32.sin(a) * 0.34, 0.0, std.f32.cos(a) * 0.34), 0.018, 8)
+    }
+    m.rod(0.0, 0.76, 0.0, 0.06, 0.07, 0.09, 16)
+    m.strut(v3(0.05, 0.86, -0.06), v3(0.115, 0.83, -0.32), 0.011, 6)
+    m.strut(v3(-0.05, 0.86, -0.06), v3(-0.115, 0.83, -0.32), 0.011, 6)
+    m.paint(0xdb5a42, MAT_GLOSS)
+    m.strut(v3(0.103, 0.834, -0.27), v3(0.117, 0.829, -0.33), 0.019, 8)
+    m.strut(v3(-0.103, 0.834, -0.27), v3(-0.117, 0.829, -0.33), 0.019, 8)
+    m.paint(0x202a28, MAT_GLOSS)
+    m.block(0.0, 0.955, 0.0, 0.15, 0.19, 0.30, 0.025)
+    m.strut(v3(0.0, 0.955, 0.14), v3(0.0, 0.955, 0.27), 0.062, 18)
+    m.strut(v3(0.0, 0.955, 0.26), v3(0.0, 0.955, 0.31), 0.082, 18)
+    m.paint(0x7fb8c8, MAT_GLOSS)
+    m.strut(v3(0.0, 0.955, 0.305), v3(0.0, 0.955, 0.314), 0.060, 18)
+    m.paint(0x202a28, MAT_GLOSS)
+    // The little screen on the back of it.
+    m.block(0.0, 1.005, -0.215, 0.30, 0.20, 0.025, 0.010)
+    m.strut(v3(0.0, 1.0, -0.13), v3(0.0, 1.0, -0.21), 0.018, 8)
+}
+
+/// Where someone keeps their things at each kind of place: the laptop, the lamp, the keepsake and
+/// the cup, seen from the place.
+pub struct Things { pub laptop: math.Vec3, pub lamp: math.Vec3, pub keepsake: math.Vec3, pub cup: math.Vec3 }
+
+pub fn things_at(post: u32) -> Things {
+    let top = DESK_H + 0.003
+    match post {
+        1 => Things { laptop: v3(-0.02, top, -0.04), lamp: v3(0.45, top, 0.15), keepsake: v3(-0.40, top, 0.11), cup: v3(0.32, top, -0.10) }
+        2 => Things { laptop: v3(0.0, 0.565, -0.24), lamp: v3(0.24, LOW_TOP, 0.42), keepsake: v3(-0.22, LOW_TOP, 0.50), cup: v3(0.03, LOW_TOP, 0.36) }
+        3 => Things { laptop: v3(0.0, 0.515, -0.24), lamp: v3(0.17, LOW_TOP, 0.42), keepsake: v3(-0.15, LOW_TOP, 0.45), cup: v3(0.02, LOW_TOP, 0.33) }
+        4 => Things { laptop: v3(0.0, DESK_H + 0.002, 0.03), lamp: v3(0.0, 0.0, 0.0), keepsake: v3(0.0, 0.0, 0.0), cup: v3(0.0, 0.0, 0.0) }
+        5 => Things { laptop: v3(0.0, 0.905, -0.229), lamp: v3(0.0, 1.045, 0.05), keepsake: v3(0.0, 0.0, 0.0), cup: v3(0.0, 0.0, 0.0) }
+        _ => Things { laptop: v3(-0.02, top, 0.02), lamp: v3(0.60, top, 0.20), keepsake: v3(-0.50, top, 0.14), cup: v3(0.36, top, -0.08) }
+    }
+}
+
+/// The middle of someone's own screen, in the room.
+pub fn Stage.screen_at(s: Stage, i: u32) -> math.Vec3 {
+    let p = s.people[i.to_u64()]
+    let d = p.desk_at
+    let l = things_at(p.post).laptop
+    let q = ahead(d.x, d.z, d.yaw, l.z + 0.04, l.x)
+    v3(q.x, l.y + 0.115 + s.ground(Spot.new(d.x, d.z)), q.z)
+}

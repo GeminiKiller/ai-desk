@@ -30,7 +30,7 @@ pub struct Settings {
     pub notice: str = "",
     /// The most answers from Claude or ChatGPT in 24 hours, or 0 for no limit.
     pub limit: u64 = 0,
-    /// How the desks stand: `groups`, `horseshoe`, `table`, `scattered` or `rows`.
+    /// How the office is furnished: `groups`, `horseshoe`, `table`, `scattered`, `rows`, `trading` or `studio`.
     pub desks: str = "groups",
     /// Start what a meeting decided without waiting for you.
     pub auto: bool = false,
@@ -109,9 +109,9 @@ pub struct Session { who: str, brain: str, id: str }
 
 pub struct Chat { who: str, lines: Vec<Line> }
 
-/// Where someone stands: the number the 3D world uses, the reply so far, the latest step, and
-/// whether that reply is for the meeting room.
-pub struct Status { who: str, doing: u32 = 0, draft: str = "", step: str = "", room: bool = false, job: u64 = 0, stop: bool = false }
+/// Where someone stands: the number the 3D world uses, the reply so far, the latest step and those
+/// before it, and whether that reply is for the meeting room.
+pub struct Status { who: str, doing: u32 = 0, draft: str = "", step: str = "", steps: Vec<str> = [], room: bool = false, job: u64 = 0, stop: bool = false }
 
 pub const IDLE: u32 = 0
 pub const THINKING: u32 = 1
@@ -196,6 +196,8 @@ pub fn State.set_doing(mut s: State, who: str, doing: u32, step: str) {
     if s.status[i].doing == doing && s.status[i].step == step { return }
     s.status[i].doing = doing
     s.status[i].step = step.clone()
+    if doing <= THINKING { s.status[i].steps.clear() }
+    if doing == WORKING && !step.is_empty() && s.status[i].steps.len() < 60 { s.status[i].steps.push(step.clone()) }
     s.tell("\"kind\":\"doing\",\"who\":${js(who)},\"doing\":$doing,\"step\":${js(step)},\"room\":${s.status[i].room}")
 }
 
@@ -632,7 +634,7 @@ pub fn State.remember(mut s: State, who: str, brain: str, id: str) {
 /// The whole office as JSON, for a page that has just opened.
 pub fn State.view(s: State) -> str {
     let status: Vec<str> = []
-    for x in s.status { status.push("${js(x.who)}:{\"doing\":${x.doing},\"draft\":${js(x.draft)},\"step\":${js(x.step)},\"room\":${x.room}}") }
+    for x in s.status { status.push("${js(x.who)}:{\"doing\":${x.doing},\"draft\":${js(x.draft)},\"step\":${js(x.step)},\"steps\":${std.json.encode<Vec<str>>(x.steps)},\"room\":${x.room}}") }
     let chats: Vec<str> = []
     for c in s.chats { chats.push("${js(c.who)}:${std.json.encode<Vec<Line>>(c.lines)}") }
     let brains: Vec<str> = []

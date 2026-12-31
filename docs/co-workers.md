@@ -111,7 +111,7 @@ We are [name], a bakery in [town]. We open at [time].
 | --- | --- |
 | `order` | Where it stands in the list. The small office is always first. |
 | `careful` | What people should know before they choose it. Leave it out if there is nothing. |
-| `desks` | How the desks stand: `groups`, `horseshoe`, `table`, `scattered` or `rows` |
+| `desks` | What the office looks like: desks in `groups`, a `horseshoe`, one long `table`, `scattered` or in `rows`, or a room with its own furniture: `trading` (trading floor) or `studio` (content studio) |
 
 The text below the second `---` goes in the handbook. Words in `[square brackets]` become fields to fill in, and the words are the hint. What stays empty stays in brackets, and the team is told to ask instead of guessing. A company has at most twelve people, one for each desk.
 

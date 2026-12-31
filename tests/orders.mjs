@@ -27,6 +27,8 @@ const cases = {
   // Opening things
   'open the handbook': 'open | book', 'Show me the SOPs, please.': 'open | book', 'notice board': 'open | board', 'can you open settings': 'open | settings',
   'go to the meeting room': 'open | meet', 'hire someone new': 'open | hire', 'add a co-worker': 'open | hire', 'voice settings': 'open | voice', 'open the to-do list': 'open | plan', 'show me the action plan': 'open | plan', 'to do list': 'open | plan', 'write an SOP': 'open | sop', 'close the chat': 'close',
+  // Screens
+  'show me Dot\'s screen': 'watch | dot', 'look at marlow\u2019s laptop': 'watch | marlo', 'open the screens': 'open | screens', 'show me all screens': 'open | screens', 'show me everyone\'s screens': 'open | screens',
   // Meetings
   'call a meeting about raising our prices': 'meet | Raising our prices', 'Start a team meeting to discuss the open day': 'meet | The open day', 'everyone, what went wrong this week?': 'meet | What went wrong this week?', 'call a meeting': 'meet | ',
   // Never by voice

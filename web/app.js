@@ -1,5 +1,5 @@
 // The page: keeps a copy of the office's state, draws it, and turns clicks into calls.
-import { loadWorld, layoutOf, DESKS, HIT, DOING } from './world.js';
+import { loadWorld, layoutOf, DESKS, HIT, DOING, PLACE, POST } from './world.js';
 import { Renderer } from './gl.js';
 import { el, icon, call, questionIn, withoutHandoffs } from './kit.js';
 import { Chat } from './chat.js';
@@ -9,6 +9,7 @@ import { boardDialog } from './board.js';
 import { handbookDialog, sopDialog } from './handbook.js';
 import { talk, closeCard, voiceDialog } from './voice.js';
 import { planDialog, planCard } from './plan.js';
+import { Screens, screenDialog, screensDialog } from './screens.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
@@ -24,12 +25,14 @@ export const app = {
   person: (id) => app.state.team.find((p) => p.id === id),
   // Also people who no longer work here, for what they said when they did.
   known: (id) => app.person(id) ?? app.state.bench.find((p) => p.id === id),
-  status: (id) => (app.state.status[id] ??= { doing: 0, draft: '', step: '', room: false }),
+  status: (id) => (app.state.status[id] ??= { doing: 0, draft: '', step: '', room: false, steps: [] }),
   preview: null,
   plan: (layout) => world?.plan(layout),
+  // Takes the camera to someone's screen, or back to where it was.
+  watch: (id, wall) => { if (id) world?.watch(app.person(id).desk, wall); else look(); },
 };
 
-let world = null, renderer = null, studio, chat = null;
+let world = null, renderer = null, studio, chat = null, screens = null;
 const seated = new Map();   // desk -> what is drawn there
 const faces = new Map();    // look -> portrait canvas
 const cards = new Map();    // id -> roster parts
@@ -42,6 +45,7 @@ async function start() {
   try {
     world = await loadWorld('office.wasm');
     renderer = new Renderer($('view'), world);
+    screens = new Screens(app, renderer);
   } catch (e) {
     // The team still works without the 3D view.
     world = renderer = null;
@@ -76,6 +80,12 @@ function listen() {
   });
 }
 
+// Whoever shows people's work has to look again.
+function work(id) {
+  screens?.touch(id);
+  document.dispatchEvent(new CustomEvent('work', { detail: id }));
+}
+
 function hear(e) {
   const s = app.state;
   if (e.seq <= s.seq) return;
@@ -83,15 +93,19 @@ function hear(e) {
   if (e.kind === 'text') {
     app.status(e.who).draft += e.text;
     chat.draft(e.who);
+    work(e.who);
   } else if (e.kind === 'fresh') {
     app.status(e.who).draft = '';
     chat.draft(e.who);
+    work(e.who);
   } else if (e.kind === 'doing') {
     const st = app.status(e.who), before = st.doing;
     st.doing = e.doing; st.step = e.step; st.room = !!e.room;
-    if (e.doing <= DOING.thinking) st.draft = '';
+    if (e.doing <= DOING.thinking) { st.draft = ''; st.steps = []; }
+    if (e.doing === DOING.working && e.step && st.steps.at(-1) !== e.step) st.steps.push(e.step);
     show(e.who);
     chat.busy(e.who);
+    work(e.who);
     if (e.doing >= DOING.ready && before < DOING.ready) knock(e.who);
   } else if (e.kind === 'line') {
     (s.chats[e.chat] ??= []).push(e.line);
@@ -101,13 +115,16 @@ function hear(e) {
     }
     if (e.chat === 'all') mark(e.line);
     chat.line(e.chat, e.line);
+    work(e.line.who);
   } else if (e.kind === 'cleared') {
     delete s.chats[e.who];
     chat.cleared(e.who);
+    screens?.all();
   } else if (e.kind === 'plan') {
     s.plan = e.plan;
     card();
     chat.planned();
+    screens?.touch();
     document.dispatchEvent(new CustomEvent('plan'));
   } else if (e.kind === 'past') {
     s.past = e.past;
@@ -155,6 +172,7 @@ function take(s) {
   plate();
   if (app.open && app.open !== 'all' && !app.person(app.open)) chat.close();
   chat.refresh();
+  screens?.all();
   document.dispatchEvent(new CustomEvent('office', { detail: s }));
 }
 
@@ -221,7 +239,7 @@ function show(id) {
   const c = cards.get(id), st = app.status(id);
   if (!c) return;
   const p = app.person(id), mine = app.open === id && !document.hidden;
-  if (mine && (st.doing === DOING.ready || st.doing === DOING.stuck)) { st.doing = 0; app.quiet('seen', { who: id }); }
+  if (mine && (st.doing === DOING.ready || st.doing === DOING.stuck)) { st.doing = 0; screens?.touch(id); app.quiet('seen', { who: id }); }
   c.stamp.textContent = WORDS[st.doing] || (app.state.meeting?.who.includes(id) ? 'In a meeting' : '');
   c.root.dataset.doing = st.doing;
   c.button.setAttribute('aria-current', app.open === id);
@@ -274,8 +292,8 @@ const glows = { level: new Float32Array(DESKS), at: new Float32Array(DESKS * 3) 
 // The laptop screens light the desk they stand on.
 function lights(plan) {
   for (let i = 0; i < DESKS; i++) {
-    const [x, z, yaw] = plan.subarray(i * 3);
-    glows.at.set([x + Math.sin(yaw) * 0.02, 0.86, z + Math.cos(yaw) * 0.02], i * 3);
+    const [x, z, yaw, post, y] = plan.subarray(i * PLACE), along = post === POST.sofa || post === POST.bean ? -0.24 : 0.02;
+    glows.at.set([x + Math.sin(yaw) * along, y + 0.02, z + Math.cos(yaw) * along], i * 3);
   }
 }
 
@@ -303,6 +321,7 @@ function frame(now) {
   last = now;
   if (calm.matches) for (let i = 0; i < 24; i++) world.frame(0.1, hour(), renderer.aspect);
   if (app.preview && photographer()) app.preview(studio, now / 1000);
+  screens.tick(now, cost > 90);
   draw(Math.min(ms / 1000, 0.1));
   if (still > 20) renderer.pace(cost); else still++;
   drawn = true;
@@ -411,8 +430,15 @@ function lost(yes) {
   if (!yes) look();
 }
 
+// Whose desk or screen the pointer is on.
+const atDesk = (hit) => { const desk = hit >= HIT.screen && hit < HIT.screen + DESKS * 2 ? (hit - HIT.screen) % DESKS : hit; return app.state.team.find((q) => q.desk === desk); };
+
 function press(hit) {
-  if (hit < DESKS) { const p = app.state.team.find((q) => q.desk === hit); if (p) chat.show(p.id); }
+  const p = atDesk(hit);
+  if (hit < DESKS) { if (p) chat.show(p.id); }
+  else if (hit >= HIT.screen && hit < HIT.screen + DESKS * 2) { if (p) screenDialog(app, p.id, { wall: hit >= HIT.screen + DESKS }); else hire(hit - HIT.screen - DESKS); }
+  else if (hit === HIT.wall) screensDialog(app);
+  else if (hit === HIT.plan) planDialog(app);
   else if (hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS) hire(hit - HIT.freeDesk);
   else if (hit === HIT.table) chat.show('all');
   else if (hit === HIT.board) boardDialog(app);
@@ -427,8 +453,9 @@ function hover() {
   const hit = pointer ? world.pick(...pointer) : HIT.none;
   if (hit !== over) {
     over = hit;
-    const p = app.state.team.find((q) => q.desk === hit);
-    const text = p ? `Talk to ${p.name}` : hit === HIT.table ? 'Meeting room' : hit === HIT.board ? 'Notice board' : hit === HIT.shelf ? 'Company handbook' : hit === HIT.cat ? 'Kopi' : hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS ? 'Free desk: add a co-worker' : '';
+    const p = atDesk(hit), free = hit >= HIT.screen + DESKS && hit < HIT.screen + DESKS * 2 || hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS;
+    const text = p ? (hit < DESKS ? `Talk to ${p.name}` : `Watch ${p.name}’s screen`) : free ? 'Free desk: add a co-worker'
+      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.cat]: 'Kopi', [HIT.wall]: 'All screens', [HIT.plan]: 'To do' }[hit] ?? '';
     hint.textContent = text;
     hint.hidden = !text;
     $('view').style.cursor = text ? 'pointer' : '';
@@ -499,6 +526,7 @@ function go(what) {
   if (what === 'sop') sopDialog(app);
   if (what === 'board') boardDialog(app);
   if (what === 'plan') planDialog(app);
+  if (what === 'screens') screensDialog(app);
   if (what === 'settings') settings();
   if (what === 'voice') voiceDialog(app);
   if (what === 'folder') {
