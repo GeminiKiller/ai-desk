@@ -106,6 +106,7 @@ priv fn work() needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
                 Room.finish(job, a)
             }
             .Some(.Check) => Room.found(look_for_tools())
+            .Some(.Try { trial, dir, folder }) => Room.tried(try_out(trial, dir, folder))
             .Some(.SignIn) => {
                 let codex = find_program("codex")
                 if !codex.is_empty() { sign_in_to_chatgpt(codex) }

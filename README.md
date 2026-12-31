@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.ps1 | ie
 
 The office opens in your browser. Nothing else to install, and no account to make. Run the same line again to update; your team and files stay as they are.
 
-You can look around straight away in practice mode, where everyone follows a script. For real answers, the office asks which AI the team should think with. The first time it also asks which company should move in.
+The first time, the office takes you through three steps: which company moves in, your name and your AI, and a check that it all works. The check saves a file in the office and in the shared folder, and asks your AI a test question. If something fails, it says what and how to put it right, and it does not go on as if all is well. No AI yet? Choose practice mode to look around. Everyone follows a script there, so nobody can do real work.
 
 | Choose | You need |
 | --- | --- |
@@ -132,7 +132,7 @@ So do not put AI Desk on a server for other people, or sell access to it, with e
 
 If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
 
-**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, and a meeting left its jobs and questions on the list), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, and people answer in practice mode, meet, finish a job from the list, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
+**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, and a meeting left its jobs and questions on the list), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, the check of the set-up notices an AI program that is not there, and people answer in practice mode, meet, finish a job from the list, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
 
 ## For developers
 

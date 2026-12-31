@@ -32,6 +32,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #brain::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--custard); flex: none; }
 #brain[data-on="true"]::before { background: #7fd6a5; }
 #brain:hover { color: #fff; text-decoration-color: currentColor; }
+/* The set-up was closed half way */
+#brain[data-on="no"] { margin-top: 3px; padding: 5px 10px; border-radius: 6px; background: var(--custard); color: var(--ink); font: 600 18px/1 var(--sign); text-decoration: none; } #brain[data-on="no"]::before { display: none; } #brain[data-on="no"]:hover { background: #f2d27a; }
 
 /* Time cards */
 #rack { position: fixed; left: var(--gap); top: 98px; bottom: var(--gap); width: 232px; overflow-y: auto; scrollbar-width: none; pointer-events: none; }
@@ -196,6 +198,15 @@ dialog::backdrop { background: #14332c8c; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; } .end { justify-content: flex-end; } .sheet .row button:not(.main) { background: var(--wash); color: var(--ink); } .sheet .row button:not(.main):hover { background: var(--line); }
 .sheet .main { background: var(--jade); color: #fff; } .sheet .main:hover { background: var(--deep); } .sheet .main:disabled { background: var(--soft); cursor: default; }
 .stick { position: sticky; bottom: 0; margin: 0 -28px -18px; padding: 12px 28px 16px; background: var(--sheet); border-top: 1px solid var(--line); z-index: 2; }
+.stick .wrong { flex: 1 0 100%; } [aria-invalid="true"] { border-color: var(--danger) !important; }
+/* The set-up, and what came of its checks */
+.stage { margin-bottom: -14px; font: 600 17px/1 var(--sign); color: var(--jade); }
+.checks { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; } .checks li { display: grid; grid-template-columns: 34px 1fr; gap: 14px; padding: 13px 15px; border-radius: 8px; background: var(--card); border: 1.5px solid var(--line); }
+.checks b { display: block; font: 600 21px/1.1 var(--sign); margin-bottom: 3px; } .checks p { line-height: 1.4; overflow-wrap: anywhere; }
+.mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #1f6a4c; color: #fff; } .mark svg { width: 20px; height: 20px; stroke-width: 3; }
+.checks [data-state="bad"] { background: var(--blush); border-color: var(--danger); } .checks [data-state="bad"] .mark { background: var(--danger); }
+.checks [data-state="warn"] { background: #f6e9bf; border-color: #cfa42f; } .checks [data-state="warn"] .mark { background: var(--custard); color: var(--ink); }
+.checks [data-state="wait"] .mark { background: none; border: 3.5px solid var(--line); border-top-color: var(--jade); animation: turn .9s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } }
 .own { display: flex; align-items: center; gap: 16px; padding: 16px 18px; border: 0; border-radius: 8px; background: var(--custard); text-align: left; } .own:hover { background: #f2d27a; } .own svg { width: 30px; height: 30px; }
 .own b { display: block; font: 700 24px/1.1 var(--sign); } .own i { font-style: normal; }
 .bench { padding: 0; list-style: none; display: grid; gap: 8px; } .bench li { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 14px; padding: 10px 12px 10px 10px; border-radius: 8px; background: var(--card); } .bench canvas { width: 64px; height: 64px; border-radius: 5px; }
@@ -268,7 +279,7 @@ dialog.monitor { overflow: hidden; background: var(--ink); color: #d8ece4; box-s
 .screen .state { margin-top: 4px; color: #8fb5a9; } .screen[data-busy="true"] .state { color: var(--custard); } .turn { display: flex; margin-left: auto; } .screen .turn .round { width: 44px; border-radius: 6px; padding: 0; justify-content: center; } .screen .turn .round + .round { margin-left: 8px; }
 .glass { display: flex; flex-direction: column; min-height: 0; border-radius: 6px; background: #0a1a19; }
 .glass .asked { padding: 14px 20px; border-bottom: 1px solid #ffffff17; color: #a9c8bd; } .glass .asked b { color: #d8ece4; }
-.steps { list-style: none; max-height: 34%; overflow-y: auto; padding: 14px 20px; border-bottom: 1px solid #ffffff17; color: #8fb5a9; } .steps li { position: relative; padding-left: 22px; } .steps li::before { content: ""; position: absolute; left: 2px; top: 8px; width: 8px; height: 8px; border-radius: 2px; background: #3c7f6d; } .steps .now { color: var(--custard); } .steps .now::before { background: var(--custard); animation: blink 1s steps(2, jump-none) infinite; }
+.glass .steps { list-style: none; max-height: 34%; overflow-y: auto; padding: 14px 20px; border-bottom: 1px solid #ffffff17; color: #8fb5a9; } .glass .steps li { position: relative; padding-left: 22px; } .glass .steps li::before { content: ""; position: absolute; left: 2px; top: 8px; width: 8px; height: 8px; border-radius: 2px; background: #3c7f6d; } .glass .steps .now { color: var(--custard); } .glass .steps .now::before { background: var(--custard); animation: blink 1s steps(2, jump-none) infinite; }
 .page { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px 24px; font-size: 17px; line-height: 1.55; } .page a { color: #7ff0c4; } .page .code { background: #ffffff12; } .page code { background: #ffffff1c; } .page hr, .page th, .page td, .page blockquote { border-color: #ffffff2b; } .page blockquote, .page .empty { color: #8fb5a9; } .page .hand { margin-top: 10px; padding: 9px 12px; border-radius: 5px; background: #e7c25a21; } .page .hand b { color: var(--custard); }
 .page.writing > :last-child::after { content: ""; display: inline-block; width: 9px; height: 1.05em; margin-left: 4px; vertical-align: -.16em; background: #7ff0c4; animation: blink 1s steps(2, jump-none) infinite; }
 @keyframes blink { to { opacity: 0; } }

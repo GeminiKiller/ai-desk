@@ -71,12 +71,16 @@ pub struct Job {
     pub kind: JobKind,
     /// The handoff round, the meeting or the job on the to-do list this belongs to, or 0.
     pub round: u64,
+    /// The longest the answer may take, in nanoseconds.
+    pub patience: u64 = 900_000_000_000,
 }
 
 pub enum Work {
     Reply { job: Job, person: Coworker, plan: Plan },
     Check,
     SignIn,
+    /// The checks of the set-up, for the office in `dir` with this shared `folder`.
+    Try { trial: Trial, dir: str, folder: str },
 }
 
 /// Everything a worker needs to get one reply, copied out so that nothing is locked meanwhile.
@@ -151,6 +155,9 @@ pub struct State {
     signin: bool,
     /// The sign-in window is open right now.
     signing: bool,
+    /// The last test of the set-up, and whether it still has to be picked up.
+    trial: Trial,
+    trying: bool,
     meet: Option<Meeting>,
     /// The to-do list, and whether it has changed since it was last saved.
     plan: Vec<Todo>,
@@ -342,6 +349,8 @@ pub fn State.recent(s: State, who: str) -> str {
 }
 
 pub fn State.beat(mut s: State, job: Job, b: Beat) {
+    // The test question of the set-up belongs to nobody.
+    if job.who.is_empty() { return }
     let i = s.slot(job.who)
     if s.status[i].job != job.id { return }
     match b {
@@ -478,7 +487,7 @@ priv fn test_state() -> State {
 pub fn State.new(dir: str) -> State {
     State {
         dir: dir.clone(), settings: Settings {}, team: [], bench: [], skills: [], about: "", sops: [], kind: "", tools: Tools {}, chats: [], status: [], sessions: [],
-        waiting: [], rounds: [], checks: true, signin: false, signing: false, meet: .None, plan: [], plan_new: false, past: [], moves: [], notes: "", standing: [], log: [], spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
+        waiting: [], rounds: [], checks: true, signin: false, signing: false, trial: Trial {}, trying: false, meet: .None, plan: [], plan_new: false, past: [], moves: [], notes: "", standing: [], log: [], spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
     }
 }
 
@@ -642,5 +651,5 @@ pub fn State.view(s: State) -> str {
     let system = system_name()
     let nobody = Coworker.parse("nobody", "")
     let undo = if s.undo is .Some(u) { std.json.encode<Undo>(u) } else { "null" }
-    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
+    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"trial\":${std.json.encode<Trial>(s.trial)},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
 }

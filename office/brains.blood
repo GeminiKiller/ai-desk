@@ -21,9 +21,6 @@ struct ClaudeStatus {
     @std.Json(rename: "authMethod") method: str = "",
 }
 
-/// Longest a single reply may take.
-priv const PATIENCE_NS: u64 = 900_000_000_000
-
 priv const SECOND: i64 = 1_000_000_000
 
 /// Where `name` is installed. A program started by a double click often gets a shorter `PATH` than a
@@ -151,9 +148,15 @@ priv fn Pipe.lines(mut p: Pipe) -> Vec<str> {
     // `.None` is only "nothing yet", unless the program has gone.
     if got is .Some(n) { if n == 0 { p.over = true } }
     else if (p.io.try_wait() ?? .None) is .Some(_) { p.over = true }
-    let noise = std.bytes.Bytes.new()
-    let _: Option<u64> = try p.io.read_stderr_within(mut noise, 0)
-    if noise.len() > 0 && p.errors.len() < 4000 { p.errors = "${p.errors}${std.text.from_utf8_lossy(noise.view_of())}" }
+    // Errors often come in pieces, and the last ones after the program has gone. So then it reads on
+    // until there is nothing left, for two seconds at most.
+    let turns: u32 = if p.over { 20 } else { 1 }
+    for _ in 0..turns {
+        let noise = std.bytes.Bytes.new()
+        let more: Option<u64> = try p.io.read_stderr_within(mut noise, if p.over { 100_000_000 } else { 0 })
+        if noise.len() > 0 && p.errors.len() < 4000 { p.errors = "${p.errors}${std.text.from_utf8_lossy(noise.view_of())}" }
+        if more is .Some(n) { if n == 0 { break } }
+    }
     let out: Vec<str> = []
     let start: u64 = 0
     for i in 0..p.buf.len() {
@@ -191,7 +194,7 @@ priv fn claude_once(job: Job, c: Coworker, tools: Tools, folder: str, briefing: 
     let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Claude Code did not start. The computer said: $e", done: true } }
     let _: Option<()> = try p.io.write_all(std.bytes.of_str(job.text))
     p.io.close_stdin()
-    let until = std.sys.Clock.now() + PATIENCE_NS
+    let until = std.sys.Clock.now() + job.patience
     while !p.over && !a.done {
         if Room.stopped(job.id) || std.sys.Clock.now() > until { break }
         for line in p.lines() { for beat in a.claude_line(line) { Room.beat(job, beat) } }
@@ -220,7 +223,7 @@ pub fn ask_codex(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str
     let talk = Codex.new(c, codex_home(tools.codex), folder, briefing, job.text, retell, session)
     let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Codex did not start. The computer said: $e", done: true } }
     let _: Option<()> = try p.io.write_all(std.bytes.of_str(talk.hello()))
-    let until = std.sys.Clock.now() + PATIENCE_NS
+    let until = std.sys.Clock.now() + job.patience
     while !p.over && !talk.answer.done {
         if Room.stopped(job.id) || std.sys.Clock.now() > until { break }
         for line in p.lines() {
@@ -250,7 +253,7 @@ pub fn ask_command(job: Job, line: str, folder: str, briefing: str, recent: str)
     let past = if recent.is_empty() { "" } else { "# The chat so far\n\n$recent\n\n" }
     let _: Option<()> = try p.io.write_all(std.bytes.of_str("$briefing\n\n$past# The message to answer now\n\n${job.text}\n"))
     p.io.close_stdin()
-    let until = std.sys.Clock.now() + PATIENCE_NS
+    let until = std.sys.Clock.now() + job.patience
     while !p.over {
         if Room.stopped(job.id) || std.sys.Clock.now() > until { break }
         for raw in p.lines() {

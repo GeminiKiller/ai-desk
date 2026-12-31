@@ -112,6 +112,7 @@ priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Pr
         "drop" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.drop_sop(m.who) }
         "settings" => { let m = std.json.decode_bytes<Settings>(body) ?? return bad; Room.settle_in(m) }
         "check" => { Room.look_again(); "" }
+        "try" => { let m = std.json.decode_bytes<Trial>(body) ?? return bad; Room.try_out(m) }
         "signin" => { Room.sign_in(); "" }
         "folder" => { open_for_user(Room.folder()); "" }
         _ => "The office does not know how to do that.",

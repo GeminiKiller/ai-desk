@@ -28,6 +28,16 @@ wait_for() {
 wait_for '"name":"Marlo"'
 curl -fsS "$at/" | grep -q '<title>'
 curl -fsS "$at/office.wasm" -o office.wasm && cmp office.wasm web/office.wasm
+
+# The checks of the set-up: a missing command and one that does not exist fail, one that answers passes.
+post try '{"id":1,"brain":"command","command":" "}'
+wait_for '"trial":{"id":1,[^}]*"done":true,"saved":true,"disk":"","shared":"","trouble":"There is no command'
+post try '{"id":2,"brain":"command","command":"no-such-program-here"}'
+wait_for '"trial":{"id":2,[^}]*"trouble":"This computer does not know that command'
+post try '{"id":3,"brain":"command","command":"echo ready"}'
+wait_for '"trial":{"id":3,[^}]*"trouble":"","said":"ready"'
+if (post settings '{"brain":"command","command":" ","boss":"Kim","welcomed":true}') > /dev/null 2>&1; then echo "Took an empty command"; exit 1; fi
+[ ! -e shared/.ai-desk-test ] && [ ! -e .office/.ai-desk-test ]
 post settings '{"brain":"practice","boss":"Kim","welcomed":true}'
 post say '{"to":"dot","text":"Hello","spoken":true}'
 wait_for 'practice mode'

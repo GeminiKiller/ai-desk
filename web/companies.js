@@ -1,5 +1,5 @@
 // Ready-made companies: choosing one, letting it move in, and filling in the blanks in its handbook.
-import { el, icon } from './kit.js';
+import { complain, el, icon } from './kit.js';
 
 let list = null;
 export async function companies() {
@@ -39,20 +39,26 @@ function cards(app, all, want, changed) {
 const word = (c) => c.careful && el('p', { class: 'careful' }, el('b', {}, 'Good to know'), ` ${c.careful}`);
 
 // The first question when the office opens for the first time.
-export function companyStep(app, all, want, next, closed) {
-  const about = el('div', {});
-  const paint = () => about.replaceChildren(...[word(picked(all, want.company))].filter(Boolean));
-  app.dialog(() => el('form', { class: 'sheet', on: { submit: (e) => { e.preventDefault(); next(); } } },
+export function companyStep(app, all, want, next) {
+  const about = el('div', {}), wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
+  const paint = () => { complain(wrong, ''); about.replaceChildren(...[want.company && word(picked(all, want.company))].filter(Boolean)); };
+  paint();
+  return el('form', { class: 'sheet', on: { submit: (e) => {
+    e.preventDefault();
+    if (want.company) next(); else complain(wrong, `Pick a team first. Not sure? Take "${all[0].name}". They do a bit of everything.`);
+  } } },
+    el('p', { class: 'stage' }, 'Step 1 of 3'),
     el('h2', {}, 'Welcome to your office'),
     el('p', { class: 'lead' }, 'Who should work here? Pick the team that is closest. You can add and fire people later, or change the whole company.'),
     cards(app, all, want, paint), about,
-    el('div', { class: 'row end stick' }, el('button', { type: 'submit', class: 'main' }, 'Next'))), { wide: true, closed });
-  paint();
+    el('div', { class: 'row end stick' }, wrong, el('button', { type: 'submit', class: 'main' }, 'Next')));
 }
 
-export async function moveIn(app, c) {
+// `then` runs between moving in and the first questions.
+export async function moveIn(app, c, then) {
   await app.call('move', { who: c.id });
   await app.reload();
+  await then?.();
   if (blanks(app.state.about)) fillIn(app, `${c.name} has moved in`);
   else app.note(`${c.name} has moved in.`);
 }
@@ -109,9 +115,12 @@ export function fillIn(app, title = 'Tell them about your company') {
     return [...out, t.slice(at)];
   };
   const text = app.state.about, left = el('small', { role: 'status' }), wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
-  const count = () => { const n = fields.filter((x) => !x.f.value.trim()).length; left.textContent = n ? `${n} still empty. That is fine: they ask you when it matters.` : 'All filled in.'; };
+  const save = el('button', { type: 'submit', class: 'main' });
+  const empty = () => fields.filter((x) => !x.f.value.trim()).length;
+  const count = () => { const n = empty(); left.textContent = n ? `${n} of ${fields.length} still empty. The team does not know these things yet, so they have to ask you.` : 'All filled in.'; save.textContent = n && n < fields.length ? `Save, and leave ${n} empty` : 'Save'; complain(wrong, ''); };
   app.dialog((shut) => el('form', { class: 'sheet', on: { submit: async (e) => {
     e.preventDefault();
+    if (empty() === fields.length) { complain(wrong, 'Nothing is filled in yet. Fill in what you know, or press Later.', fields[0].f); return; }
     let i = 0;
     const full = text.replace(BLANK, () => { const { f, was } = fields[i++]; return f.value.trim().replace(/[[\]]/g, '') || was; });
     try { await app.call('about', { text: full }); } catch (err) { wrong.textContent = err.message; wrong.hidden = false; return; }
@@ -121,8 +130,8 @@ export function fillIn(app, title = 'Tell them about your company') {
     el('h2', {}, title),
     el('p', { class: 'lead' }, 'Fill in what you know, so that they work for your company and not for just any company. The text goes in the handbook, and you can change it there.'),
     el('div', { class: 'blanks' }, text.split(/\n{2,}/).map((p) => el('p', {}, line(p)))),
-    left, wrong,
-    el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Later'), el('button', { type: 'submit', class: 'main' }, 'Save'))));
+    left,
+    el('div', { class: 'row end stick' }, wrong, el('button', { type: 'button', on: { click: () => { shut(); app.note(`${fields.length} things about your company are still empty. You find them under Handbook.`, true); } } }, 'Later'), save)));
   count();
 }
 

@@ -40,6 +40,23 @@
     }).catch(() => {}).finally(async () => { looked = true; await opened; tell({ kind: 'team' }); });
   } else looked = true;
 
+  // The checks of the set-up: does this browser remember things, and does Claude answer?
+  async function tryOut({ id, brain }) {
+    const t = { id, brain, saved: true, disk: '', trouble: '', said: '', asked: false, done: true };
+    try { localStorage.setItem(`${KEY}-test`, 'x'); localStorage.removeItem(`${KEY}-test`); } catch { t.disk = 'This browser does not keep anything, for example because the window is private. The office is empty again on your next visit.'; }
+    if (brain !== 'practice') {
+      if (!sample) t.trouble = 'Claude is not available on this page.';
+      else {
+        t.asked = true;
+        try { t.said = (await sample('Are you there? Answer with the one word: ready', { cache: false })).text.trim().slice(0, 240); if (!t.said) t.trouble = 'Claude ended without saying anything.'; }
+        catch (e) { t.trouble = { not_granted: 'You said no to using Claude here. Reload the page to be asked again.', rate_limited: 'Claude says this is too many messages for now. Wait a few minutes and try again.' }[e?.code] ?? `Claude did not answer. ${e?.message ?? ''}`; }
+      }
+    }
+    if (s.trial?.id !== id) return;
+    s.trial = t;
+    tell({ kind: 'trial', trial: t });
+  }
+
   const tell = (news) => { seq += 1; const data = JSON.stringify({ seq, ...news }); for (const f of feeds) f.onmessage?.({ data }); };
   const person = (id) => s.team.find((p) => p.id === id);
   const withSkills = (has, team) => { const ids = new Set(has.map((k) => k.id)); return [...has, ...pool.filter((k) => !ids.has(k.id) && team.some((p) => p.skills.includes(k.id)))]; };
@@ -668,6 +685,7 @@
       return changed();
     },
     check: () => { tell({ kind: 'team' }); return ''; },
+    try: (t) => { s.trial = t; if (t.brain) tryOut(t); return ''; },
   };
 
   window.fetch = async (url, options) => {

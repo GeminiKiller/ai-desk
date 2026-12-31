@@ -4,7 +4,8 @@ import { Renderer } from './gl.js';
 import { el, icon, call, questionIn, withoutHandoffs } from './kit.js';
 import { Chat } from './chat.js';
 import { hireDialog } from './hire.js';
-import { welcomeDialog, settingsDialog, brainName } from './connect.js';
+import { settingsDialog, brainName } from './connect.js';
+import { welcomeDialog } from './setup.js';
 import { boardDialog } from './board.js';
 import { handbookDialog, sopDialog } from './handbook.js';
 import { talk, closeCard, voiceDialog } from './voice.js';
@@ -138,6 +139,9 @@ function hear(e) {
     callIn();
     chat.meeting();
     for (const id of cards.keys()) show(id);
+  } else if (e.kind === 'trial') {
+    s.trial = e.trial;
+    document.dispatchEvent(new CustomEvent('trial'));
   } else if (e.kind === 'spent') s.spent = e.spent;
   else if (e.kind === 'team') app.reload();
 }
@@ -174,6 +178,7 @@ function take(s) {
   chat.refresh();
   screens?.all();
   document.dispatchEvent(new CustomEvent('office', { detail: s }));
+  document.dispatchEvent(new CustomEvent('trial'));
 }
 
 // Sends people to the meeting room, or back to their desks.
@@ -252,6 +257,7 @@ function show(id) {
 function plate() {
   const s = app.state, b = $('brain');
   b.dataset.on = s.using !== 'practice';
+  if (!s.settings.welcomed) { b.dataset.on = 'no'; b.textContent = 'Finish the set-up'; return; }
   b.textContent = !s.tools.looked && s.using === 'practice' ? 'Looking for your AI' : s.using === 'practice' ? (s.preview ? 'Preview. Get the real office' : 'Practice mode. Connect an AI') : `Using ${brainName(s.using)}`;
 }
 
@@ -516,7 +522,7 @@ function note(text, bad = false) {
   hush = setTimeout(() => { n.className = ''; }, 3500 + text.length * 45);
 }
 
-$('brain').addEventListener('click', settings);
+$('brain').addEventListener('click', () => { if (app.state.settings.welcomed) settings(); else welcomeDialog(app); });
 // Opens a part of the office, for the buttons and for people who speak.
 function go(what) {
   if (what === 'talk') talk(app);

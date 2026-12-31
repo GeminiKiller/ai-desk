@@ -25,6 +25,17 @@ export function icon(name) {
   return svg;
 }
 
+// Says in the window itself what is still wrong, and points at the field it is about. No text takes
+// it away again.
+export function complain(box, text, field) {
+  box.textContent = text;
+  box.hidden = !text;
+  for (const f of box.closest('form')?.querySelectorAll('[aria-invalid]') ?? []) f.removeAttribute('aria-invalid');
+  if (!text || !field) return;
+  field.setAttribute('aria-invalid', 'true');
+  field.focus();
+}
+
 export async function call(name, body = {}) {
   const reply = await fetch(`/api/${name}`, {
     method: 'POST',

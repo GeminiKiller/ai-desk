@@ -43,6 +43,8 @@ pub shareable service Room {
     fn drop_sop(id: str) -> str;
     fn settle_in(settings: Settings) -> str;
     fn look_again();
+    /// Starts the checks of the set-up. The result comes as news.
+    fn try_out(t: Trial) -> str;
     fn sign_in();
     fn folder() -> str;
 
@@ -52,6 +54,7 @@ pub shareable service Room {
     fn beat(job: Job, b: Beat);
     fn finish(job: Job, a: Answer);
     fn found(tools: Tools);
+    fn tried(t: Trial);
     fn signed_in();
     fn close();
     fn closing() -> bool;
@@ -345,6 +348,7 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
             let there: Option<std.sys.Stat> = try std.sys.Fs.stat(want)
             if !(there is .Some(st) && st.kind is .Dir) { return "There is no folder at $want." }
         }
+        if settings.brain == "command" && settings.command.trim().is_empty() { return "Type the command first, or choose another AI." }
         if settings.notice.len() > MAX_NOTICE { return "That is too long for the notice board. Put it in a file in the shared folder instead." }
         let next = settings.clone()
         next.folder = want
@@ -414,6 +418,10 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
     }
 
     fn look_again() { state.with { mut s => s.checks = true } }
+    fn try_out(t: Trial) -> str {
+        let at = now_ms()
+        state.with { mut s => s.start_trial(t, at) }
+    }
     fn sign_in() {
         state.with { mut s => s.signin = true; s.tell("\"kind\":\"team\"") }
         publish(state)
@@ -426,6 +434,7 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         let work: Option<Work> = state.with { mut s =>
             if s.closing { return .None }
             if s.checks { s.checks = false; return .Some(Work.Check) }
+            if s.trying { s.trying = false; return .Some(Work.Try { trial: s.trial.clone(), dir: s.dir.clone(), folder: s.folder() }) }
             if s.signin && !s.signing { s.signing = true; return .Some(Work.SignIn) }
             if s.take() is .Some((job, person, plan)) {
                 if plan.brain == "claude" || plan.brain == "chatgpt" { s.spend(at); spent = .Some(s.spent.clone()) }
@@ -441,6 +450,7 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
     fn stopped(job: u64) -> bool {
         state.with { mut s =>
             if s.closing { return true }
+            if s.trial.id == job && job != 0 { return s.trial.done || s.trying }
             for x in s.status { if x.job == job { return x.stop } }
             true
         }
@@ -470,6 +480,18 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn found(tools: Tools) {
         state.with { mut s => s.tools = tools.clone(); s.tell("\"kind\":\"team\"") }
+        publish(state)
+    }
+
+    fn tried(t: Trial) {
+        let at = now_ms()
+        let spent: Option<Vec<u64>> = state.with { mut s =>
+            s.end_trial(t)
+            if !t.asked || !(t.brain is "claude" | "chatgpt") { return .None }
+            s.spend(at)
+            .Some(s.spent.clone())
+        }
+        if spent is .Some(times) { save(std.path.join(dir, ".office/spent.json"), std.json.encode<Vec<u64>>(times)) }
         publish(state)
     }
 

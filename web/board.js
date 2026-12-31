@@ -1,7 +1,7 @@
 // The notice board, the office log, and the two things that need a second thought: firing someone
 // and resetting the office.
 import { el } from './kit.js';
-import { welcomeDialog } from './connect.js';
+import { welcomeDialog } from './setup.js';
 
 const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 

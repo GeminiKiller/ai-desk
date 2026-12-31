@@ -107,6 +107,7 @@ pub fn plain_trouble(raw: str) -> str {
     if low.contains("not logged in") || low.contains("/login") || low.contains("invalid api key") || low.contains("401") || low.contains("unauthorized") {
         return "The AI isn't signed in. Open Settings, then Connect an AI, to see how to sign in."
     }
+    if low.contains("is not recognized") || (low.contains("sh: ") && low.contains("not found")) { return "This computer does not know that command. It said: ${short(raw)}" }
     if low.contains("usage limit") || low.contains("limit reached") || low.contains("rate limit") || low.contains("429") || low.contains("hit your limit") {
         return "Your AI plan has reached its limit for now. It said: ${short(raw)}"
     }

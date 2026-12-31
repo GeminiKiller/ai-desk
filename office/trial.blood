@@ -1,0 +1,126 @@
+/// The checks at the end of the set-up: can the office save files, and does the AI you chose really
+/// answer? Being signed in is not enough, because a plan can be used up or a program broken, so the
+/// AI gets one short question.
+namespace office
+
+/// How long an answer to the test question may take. A program on your own computer may have to
+/// load its model first.
+priv const TRIAL_NS: u64 = 90_000_000_000
+
+@derive(std.Json)
+pub struct Trial {
+    /// Made up by the page, so that it knows which test an answer is about.
+    pub id: u64 = 0,
+    /// `claude`, `chatgpt`, `command` or `practice`.
+    pub brain: str = "",
+    pub command: str = "",
+    pub done: bool = false,
+    /// Whether saving files has been tried yet.
+    pub saved: bool = false,
+    /// Why files can't be saved in the office folder and in the shared folder, or nothing.
+    pub disk: str = "",
+    pub shared: str = "",
+    /// Why the AI did not answer, or nothing.
+    pub trouble: str = "",
+    /// What it answered.
+    pub said: str = "",
+    /// The question went out, so it counts as an answer from your plan.
+    pub asked: bool = false,
+}
+
+/// What is missing before the AI can be asked anything, or nothing.
+pub fn not_ready(brain: str, command: str, t: Tools) -> str {
+    match brain {
+        "claude" => if t.claude.is_empty() { "Claude Code is not on this computer yet." } else if !t.claude_ready { "Claude Code is on this computer, but it is not signed in." } else { "" },
+        "chatgpt" => if t.codex.is_empty() { "Codex, the program for ChatGPT, is not on this computer yet." } else if !t.codex_ready { "Codex is on this computer, but it is not signed in to ChatGPT." } else { "" },
+        "command" => if command.trim().is_empty() { "There is no command to run yet." } else { "" },
+        "practice" => "",
+        _ => "Choose which AI the team thinks with.",
+    }
+}
+
+/// Runs all checks and writes down what came of them.
+pub fn try_out(t: Trial, dir: str, folder: str) -> Trial needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let out = t.clone()
+    if !can_write(std.path.join(dir, ".office")) { out.disk = "The office cannot save anything in its own folder, $dir. Move the office to a folder that belongs to you, such as Documents, and start it again." }
+    if !can_write(folder) { out.shared = "The team cannot save files in the shared folder, $folder. Choose another folder in Settings, or let this computer write to that one." }
+    out.saved = true
+    Room.tried(out)
+    // Looked up again, because people often sign in just before they press the button.
+    let tools = look_for_tools()
+    Room.found(tools)
+    out.trouble = not_ready(t.brain, t.command, tools)
+    if out.trouble.is_empty() && t.brain != "practice" {
+        out.asked = true
+        let c = Coworker.parse("test", "---\nname: Test\nrole: Test\naccess: talk\n---\n")
+        let job = Job { id: t.id, who: "", text: "Are you there? Answer with the one word: ready", kind: .Ask, round: 0, patience: TRIAL_NS }
+        let briefing = "This is a short test of the connection. Answer with one word."
+        let begun = std.sys.Clock.now()
+        let a = match t.brain {
+            "claude" => ask_claude(job, c, tools, folder, briefing, "", "", job.text),
+            "chatgpt" => ask_codex(job, c, tools, folder, briefing, "", job.text),
+            _ => ask_command(job, t.command, folder, briefing, ""),
+        }
+        out.said = short(a.text)
+        // The set-up has its own steps for signing in, so it doesn't send you to Settings.
+        let out_of_it = a.trouble.contains("isn't signed in")
+        out.asked = !out_of_it
+        out.trouble = if out_of_it { "The sign-in does not work any more. Sign in again." } else if a.text.trim().is_empty() && std.sys.Clock.now() - begun >= TRIAL_NS { "No answer came within 90 seconds." } else { a.trouble.clone() }
+    }
+    out.done = true
+    out
+}
+
+/// Whether a file can be made in `folder`. The file is taken away again.
+priv fn can_write(folder: str) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(folder, ".ai-desk-test")
+    let made: Option<()> = try std.sys.write_text(path, "This file only tests whether the office can save here. You can delete it.\n")
+    if made is .None { return false }
+    let _: Option<()> = try std.sys.Fs.remove(path)
+    true
+}
+
+/// Starts a test. An empty `brain` only ends the one that is running.
+pub fn State.start_trial(mut s: State, t: Trial, at: u64) -> str {
+    if t.brain.is_empty() { s.trial = Trial {}; s.trying = false; return "" }
+    if (t.brain == "claude" || t.brain == "chatgpt") && !s.fits(1, at) { return s.over_limit() }
+    s.trial = Trial { id: t.id, brain: t.brain.clone(), command: t.command.trim().clone() }
+    s.trying = true
+    ""
+}
+
+/// Takes in what came of a test, unless another has started since.
+pub fn State.end_trial(mut s: State, t: Trial) {
+    if s.trial.id != t.id { return }
+    s.trial = t.clone()
+    s.tell("\"kind\":\"trial\",\"trial\":${std.json.encode<Trial>(t)}")
+}
+
+test "the set-up says what is missing before it asks an AI" {
+    let t = Tools {}
+    assert not_ready("claude", "", t).contains("not on this computer")
+    t.claude = "/bin/claude"
+    assert not_ready("claude", "", t).contains("not signed in")
+    t.claude_ready = true
+    assert not_ready("claude", "", t).is_empty()
+    assert not_ready("chatgpt", "", t).contains("Codex")
+    assert !not_ready("command", "  ", t).is_empty() && not_ready("command", "ollama run llama3.2", t).is_empty()
+    assert not_ready("practice", "", t).is_empty() && !not_ready("", "", t).is_empty()
+}
+
+test "a command that this computer does not know is named as such" {
+    assert plain_trouble("sh: 1: ollama: not found").contains("does not know that command")
+    assert plain_trouble("'ollama' is not recognized as an internal or external command").contains("does not know that command")
+    assert !plain_trouble("Error: model not found").contains("does not know that command")
+}
+
+test "only the newest test counts, and closing the window ends it" {
+    let s = State.new("/office")
+    assert s.start_trial(Trial { id: 7, brain: "claude" }, 1).is_empty() && s.trying
+    assert s.start_trial(Trial { id: 8, brain: "practice" }, 1).is_empty()
+    s.end_trial(Trial { id: 7, done: true })
+    assert !s.trial.done
+    s.end_trial(Trial { id: 8, done: true, trouble: "No" })
+    assert s.trial.done && s.trial.trouble == "No"
+    assert s.start_trial(Trial {}, 1).is_empty() && s.trial.id == 0 && !s.trying
+}

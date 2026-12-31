@@ -1,7 +1,7 @@
 // Which AI answers for the team, and how to get one onto this computer. The office never asks for a
 // password or a key: signing in happens in the AI company's own window.
-import { companies, companyLine, companyStep, moveIn } from './companies.js';
-import { el, icon, copyText } from './kit.js';
+import { companyLine } from './companies.js';
+import { complain, copyText, el, icon } from './kit.js';
 import { resetDialog } from './board.js';
 import { canHear, voiceDialog } from './voice.js';
 import { LAYOUTS, layoutOf, PLACE, POST } from './world.js';
@@ -44,11 +44,11 @@ const steps = (app, line, last) => {
 };
 
 // The four choices, kept up to date while the window is open.
-function brains(app, want) {
+export function brains(app, want) {
   const root = el('div', { class: 'brains' });
   let checking = false;
   const paint = () => {
-    const s = app.state, t = s.tools, sys = s.system, using = want.brain === 'auto' ? s.using : want.brain;
+    const s = app.state, t = s.tools, sys = s.system, using = chosen(app, want);
     const pick = (id) => { want.brain = id; paint(); want.changed?.(); };
     const card = (id, title, state, good, body) => {
       const on = using === id;
@@ -82,13 +82,13 @@ function brains(app, want) {
       const real = (who) => [el('p', {}, `This page is only a preview, so it cannot use your ${who} plan. The office on your own computer can. The office is free, and you sign in on ${who === 'ChatGPT' ? "OpenAI's" : "Anthropic's"} own page.`),
         steps(app, GET[sys], 'The office opens in your browser. Choose your AI there, under Settings.')];
       const look = (id, title, state, body) => el('div', { class: `brain${want.looked === id ? ' on' : ''}` },
-        el('label', {}, el('input', { type: 'radio', name: 'brain', checked: want.looked === id, on: { change: () => { want.looked = id; paint(); } } }), el('span', {}, el('b', {}, title), el('i', {}, state))),
+        el('label', {}, el('input', { type: 'radio', name: 'brain', checked: want.looked === id, on: { change: () => { want.looked = id; paint(); want.changed?.(); } } }), el('span', {}, el('b', {}, title), el('i', {}, state))),
         want.looked === id && el('div', { class: 'body' }, body));
       const own = (id, ...rest) => { const c = card(id, ...rest); if (want.looked) { c.classList.remove('on'); c.querySelector('input').checked = false; } c.querySelector('input').addEventListener('change', () => { want.looked = ''; paint(); }); return c; };
       root.replaceChildren(
         t.claude_ready ? own('claude', 'Claude', `Ready. ${t.claude_note}`, true, null) : look('get-claude', 'Claude', 'Needs the office on your own computer', real('Claude')),
         look('get-chatgpt', 'ChatGPT', 'Needs the office on your own computer', real('ChatGPT')),
-        own('practice', 'Practice mode', 'No AI. Everyone follows a script, so you can look around.', false, null));
+        own('practice', 'Practice mode', 'No AI and no real work. Everyone follows a script, so you can look around.', false, null));
       return;
     }
     root.replaceChildren(
@@ -96,8 +96,8 @@ function brains(app, want) {
       card('chatgpt', 'ChatGPT', gpt[0], t.chatgpt_ready, gpt[1]),
       card('command', 'Another program on this computer', 'For an AI that runs offline, such as Ollama', false, [
         el('p', {}, 'The office sends the question to this command and shows whatever it prints. Only use a command you trust.'),
-        el('input', { type: 'text', value: want.command, placeholder: 'ollama run llama3.2', spellcheck: false, 'aria-label': 'Command', on: { input: (e) => { want.command = e.target.value; } } })]),
-      card('practice', 'Practice mode', 'No AI. Everyone follows a script, so you can look around.', false, null));
+        el('input', { type: 'text', value: want.command, placeholder: 'ollama run llama3.2', spellcheck: false, 'aria-label': 'Command', on: { input: (e) => { want.command = e.target.value; want.changed?.(); } } })]),
+      card('practice', 'Practice mode', 'No AI and no real work. Everyone follows a script, so you can look around.', false, null));
   };
   const heard = () => {
     if (!root.isConnected) { document.removeEventListener('office', heard); return; }
@@ -113,32 +113,25 @@ function brains(app, want) {
   return root;
 }
 
-// The first time: which company, then your name and the AI.
-export async function welcomeDialog(app) {
-  const want = { brain: 'auto', command: app.state.settings.command, company: 'office' };
-  const all = await companies();
-  if (all.length < 2) { nameStep(app, want, all); return; }
-  let on = false;
-  companyStep(app, all, want, () => { on = true; nameStep(app, want, all); }, () => { if (!on) app.quiet('settings', { ...app.state.settings, welcomed: true }); });
-}
+// The AI that is chosen, or nothing while nobody has chosen one that can think.
+export const chosen = (app, want) => (want.brain !== 'auto' ? want.brain : app.state.using === 'practice' && want.first ? '' : app.state.using);
 
-function nameStep(app, want, all) {
-  const name = el('input', { type: 'text', value: app.state.settings.boss, placeholder: 'Your name', maxLength: 40, autocomplete: 'given-name' });
-  const save = async () => {
-    const c = all.find((x) => x.id === want.company);
-    try {
-      await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command, boss: name.value.trim(), welcomed: true });
-      if (c && c.id !== (app.state.company || 'office')) await moveIn(app, c);
-    } catch { /* the page has said what went wrong */ }
+// Lets the office really ask the AI something. `heard` is called each time more is known, and at the
+// end with `done`. Returns a function that ends the test early.
+export function tryOut(app, brain, command, heard) {
+  const id = Date.now();
+  let over = false;
+  const tell = (t) => {
+    if (over) return;
+    if (t.done) end();
+    heard(t);
   };
-  app.dialog((shut) => el('form', { class: 'sheet', on: { submit: (e) => { e.preventDefault(); shut(); } } },
-    el('h2', {}, all.length < 2 ? 'Welcome to your office' : 'Two more questions'),
-    all.length < 2 && el('p', { class: 'lead' }, 'These are your co-workers. Click one to talk, and add more when you need them. Two questions first.'),
-    el('label', { class: 'field' }, el('span', {}, 'What should the team call you?'), name),
-    el('h3', {}, 'Which AI should they think with?'),
-    brains(app, want),
-    el('div', { class: 'row end stick' }, el('button', { type: 'submit', class: 'main' }, 'Meet the team'))),
-  { closed: save });
+  const news = () => { if (app.state.trial?.id === id) tell(app.state.trial); };
+  const late = setTimeout(() => tell({ done: true, saved: true, asked: true, trouble: 'The office did not finish this check. Look whether its window is still open, and try again.' }), 200000);
+  const end = () => { over = true; clearTimeout(late); document.removeEventListener('trial', news); };
+  document.addEventListener('trial', news);
+  app.call('try', { id, brain, command: command.trim() }).catch((e) => tell({ done: true, saved: true, asked: true, trouble: e.message }));
+  return () => { if (!over) { end(); app.quiet('try', { brain: '' }); } };
 }
 
 // The ways the desks can stand, each with a small floor plan. Without the 3D view there is nothing
@@ -196,12 +189,32 @@ export function settingsDialog(app) {
   const limit = el('input', { type: 'number', min: 0, max: 100000, step: 1, inputMode: 'numeric', value: s.limit || '', placeholder: 'No limit' });
   const used = app.state.spent.filter((t) => t > Date.now() - 864e5).length;
   const wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
+  const save = el('button', { type: 'submit', class: 'main' }, 'Save');
+  // A new choice of AI has to answer first. One that is only out of answers for now can be saved anyway.
+  let sure = false, stop = null, said = '';
+  want.changed = () => { sure = false; save.textContent = 'Save'; complain(wrong, ''); };
+  const works = async () => {
+    const same = want.brain === s.brain && (want.brain !== 'command' || want.command.trim() === s.command);
+    if (sure || same || want.brain === 'practice') return true;
+    if (want.brain === 'command' && !want.command.trim()) { complain(wrong, 'Type the command first, or choose another AI.'); return false; }
+    save.disabled = true;
+    save.textContent = 'Asking a test question';
+    const t = await new Promise((done) => { stop = tryOut(app, want.brain, want.command, (t) => { if (t.done) done(t); }); });
+    save.disabled = false;
+    said = t.said ?? '';
+    sure = !!t.trouble && !!t.asked;
+    save.textContent = sure ? 'Save anyway' : 'Save';
+    if (t.trouble) complain(wrong, `${t.trouble}${t.asked ? '' : ' Follow the steps above, or choose another AI.'}`);
+    return !t.trouble;
+  };
   app.dialog((shut) => el('form', { class: 'sheet', on: { submit: async (e) => {
     e.preventDefault();
+    complain(wrong, '');
+    if (!await works()) return;
     try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), desks: want.desks, limit: Math.max(0, Math.floor(Number(limit.value) || 0)), welcomed: true }); }
-    catch (err) { wrong.textContent = err.message; wrong.hidden = false; return; }
+    catch (err) { complain(wrong, err.message); return; }
     shut();
-    app.note('Saved.');
+    app.note(said ? `Saved. The AI answered the test question: "${said}"` : 'Saved.');
   } } },
     el('h2', {}, 'Settings'),
     el('h3', {}, 'Which AI does the team think with?'),
@@ -215,6 +228,6 @@ export function settingsDialog(app) {
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'risky', on: { click: () => resetDialog(app) } }, 'Reset the office'),
       canHear && el('button', { type: 'button', on: { click: () => voiceDialog(app) } }, icon('mic'), 'Voice settings')),
-    wrong,
-    el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main' }, 'Save'))));
+    el('div', { class: 'row end stick' }, wrong, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), save)),
+  { closed: () => stop?.() });
 }

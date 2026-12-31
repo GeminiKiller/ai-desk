@@ -91,6 +91,17 @@ A meeting is only talk. Whoever may change files or run programs at their desk c
 
 "One answer each" has no turns: everyone answers at the same time, without hearing the others, and nobody writes notes. If two people in a row cannot answer, for example because the AI is signed out, the meeting stops by itself.
 
+## The set-up and its checks
+
+The set-up (`web/setup.js`) has nothing chosen in advance, except an AI that is already signed in. Its last step asks the office for a test with `/api/try` (`office/trial.blood`):
+
+1. Can a file be made in `.office/`? If not, the set-up stops there, because nothing could be saved.
+2. Can a file be made in the shared folder? If not, you get a word of caution.
+3. Is the AI on this computer and signed in? This is looked up again, not remembered.
+4. Does it answer? It gets one short question and 90 seconds. With Claude or ChatGPT that counts as one answer from your plan, and it counts for the limit in Settings.
+
+An AI that says something other than "ready" passes with a word of caution that shows what it said, because the office cannot tell an odd answer from an error message. Until the last button is pressed `welcomed` stays off in `.office/settings.json`, so closing the window leaves "Finish the set-up" at the top and the questions come back next time. Settings asks the same test question when you choose another AI. It does not test the AI of one single co-worker: if that one fails, they say so in the chat.
+
 ## The log and the reset
 
 `.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, meeting, change to the handbook, company that moves in, reset and undo. Nothing in the office removes lines from it, a reset included.
