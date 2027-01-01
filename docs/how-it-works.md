@@ -48,7 +48,7 @@ It remembers the office in the browser. As a claude.ai artifact that may use `db
 
 - Every viewer has a place of their own under `data/users/<their id>/`. Nobody else can read it, and the page writes nowhere else. That is a rule of the artifact and not a lock: whoever can edit the page could change it. Settings say so, and have a switch that takes the office out of the account again.
 - The office is taken apart into small items, such as one line of a chat or one version of a file, each with the time of its last change. Two devices are put together item by item, and for the same item the later change counts. The list of co-workers, the skills, the SOPs and the decoration are one item each, so there the later device counts as a whole.
-- An office in which nothing was changed is never written, so a new device cannot overwrite what is there.
+- An office in which nothing was changed is never written, so a new device cannot overwrite what is there. On the very first visit the page writes one note with a date and nothing else, to find out whether it may write at all. Somebody who may only look at the page cannot, and then it says that only the browser keeps the office.
 - Only one of the devices that are open starts a job of the calendar.
 - It holds up to 8 MB for each person. What does not fit stays in the browser, and Settings say so. What you hand over, and the copy for undoing a reset, are never in the account.
 
