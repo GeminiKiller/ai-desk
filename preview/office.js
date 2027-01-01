@@ -39,6 +39,13 @@
       sample = it;
       search = !!(await it?.limits?.().catch(() => null))?.webSearch;
     }).catch(() => {}).finally(async () => { looked = true; await opened; tell({ kind: 'team' }); });
+    // A page in there cannot print or save by itself. Saving goes through the viewer, who may say no.
+    window.saving = { off: true, save: async () => 'Saving does not work on this page.' };
+    window.claude.use('downloads').then((it) => {
+      if (!it) return;
+      const why = { declined: '', rate_limited: 'Answer the question about the last file first, or wait a moment.', too_large: 'This file is too big to save from here.', rejected_extension: 'This kind of file cannot be saved from here.', extension_not_enabled: 'This kind of file cannot be saved from here.' };
+      window.saving = { off: false, save: (filename, data) => it.save({ filename, data }).then(() => '', (e) => why[e?.code] ?? 'Saving did not work on this page.') };
+    }).catch(() => {});
   } else looked = true;
 
   // The checks of the set-up: does this browser remember things, and does Claude answer?

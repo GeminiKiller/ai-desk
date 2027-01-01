@@ -25,6 +25,15 @@ export function icon(name) {
   return svg;
 }
 
+// Saves something the page itself holds. `window.saving` is there when the page stands inside
+// another one that does the saving (see preview/office.js).
+export async function save(app, name, blob) {
+  if (window.saving) { const wrong = await window.saving.save(name, blob); if (wrong) app.note(wrong, true); return; }
+  const link = el('a', { href: URL.createObjectURL(blob), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
 // Says in the window itself what is still wrong, and points at the field it is about. No text takes
 // it away again.
 export function complain(box, text, field) {

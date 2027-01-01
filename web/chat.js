@@ -1,5 +1,5 @@
 // The chat panel: one conversation at a time, with a co-worker or in the meeting room.
-import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, withoutHandoffs, withoutNotes } from './kit.js';
+import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, withoutHandoffs, withoutNotes, save } from './kit.js';
 import { canHear, voice, voiceDialog, listen, listening, doneTalking, stopListening, speak, hush, obey } from './voice.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
@@ -337,9 +337,7 @@ export class Chat {
     if (!lines.length) { app.note(p ? `You have not talked to ${p.name} yet.` : 'There has been no meeting yet.'); return; }
     const name = (l) => (l.who === 'you' ? app.state.settings.boss || 'You' : app.known(l.who)?.name ?? l.who);
     const text = lines.filter((l) => l.kind !== 'trouble' && l.kind !== 'end').map((l) => `${name(l)}${l.kind === 'notes' ? ' wrote the notes' : ''}, ${new Date(l.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}\n${p ? l.text : this.names(l.text)}`).join('\n\n');
-    const link = el('a', { href: URL.createObjectURL(new Blob([`${title}${p ? `, ${p.role}` : ''}\n\n${text}\n`], { type: 'text/plain;charset=utf-8' })), download: `${title}.txt` });
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    save(app, `${title}.txt`, new Blob([`${title}${p ? `, ${p.role}` : ''}\n\n${text}\n`], { type: 'text/plain;charset=utf-8' }));
   }
 
   #ask(title, text, yes, fn) {

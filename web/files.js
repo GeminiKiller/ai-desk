@@ -1,6 +1,6 @@
 // The files in the shared folder: what somebody made or you handed over, shown right here in the
 // office, with every earlier version.
-import { el, icon, prose } from './kit.js';
+import { el, icon, prose, save } from './kit.js';
 import { textOf, sheets, slides } from './word.js';
 
 const KINDS = {
@@ -154,12 +154,12 @@ export async function paperDialog(app, path, { set = [path], version = null } = 
     body,
     earlier,
     el('div', { class: 'row end stick' },
-      !(app.state.preview && kind === 'page') && !['pdf', 'other', 'sound', 'film'].includes(kind) && now.kept && act('print', 'Print', print),
-      now.kept && el('a', { class: 'button', href: url, download: nameOf(path) }, icon('save'), 'Save a copy'),
+      !(app.state.preview && (kind === 'page' || window.saving)) && !['pdf', 'other', 'sound', 'film'].includes(kind) && now.kept && act('print', 'Print', print),
+      now.kept && (!app.state.preview ? el('a', { class: 'button', href: url, download: nameOf(path) }, icon('save'), 'Save a copy')
+        : !window.saving?.off && act('save', 'Save a copy', async () => save(app, nameOf(path), await (await fetch(url)).blob()))),
       !old && !app.state.preview && opens(path) && act('screen', 'Open on this computer', () => app.quiet('open', { paths: [path] })),
       old ? now.kept && act('back', 'Put this version back', back, 'main')
         : maker && act('edit', `Ask ${maker.name} to change it`, () => { shut(); app.chat.offer(maker.id, `Please change ${path}: `); }, 'main'))), { wide: true });
-  if (app.state.preview) for (const a of document.querySelectorAll('a.button[download]')) fetch(url).then((r) => r.blob()).then((b) => { a.href = URL.createObjectURL(b); }).catch(() => a.remove());
   if (!now.kept && old) { body.replaceChildren(el('p', { class: 'aside' }, 'There is no copy of this moment.')); return; }
   try { body.replaceChildren(...(await face(app, path, old ? now.id : 'now')).filter(Boolean)); } catch (e) { body.replaceChildren(el('p', { class: 'aside' }, e.message)); }
 }
