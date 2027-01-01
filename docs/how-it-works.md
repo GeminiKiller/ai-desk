@@ -13,8 +13,8 @@ flowchart LR
 | Folder | What is in it |
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the looks, the things and the pets. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
-| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
-| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps it all on disk, `papers` watches the shared folder and keeps the versions, `notebook` holds what people remember about you, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `names.js` changes names, `open.js` opens and closes the office and tells about a new version, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps it all on disk, `papers` watches the shared folder and keeps the versions, `notebook` holds what people remember about you, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `names` holds the rules for names, `start` opens the office when you sign in, `news` asks if there is a newer version, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
@@ -34,9 +34,11 @@ blood build office.main -o ai-desk --release
 blood build world --emit cdylib --target wasm32-unknown-unknown -o web/office.wasm
 ```
 
-`install/smoke.sh ./ai-desk` starts the program on a copy of the files and checks that people answer. `web/office.wasm` is kept in the repository so that the page works without that last build.
+`install/smoke.sh ./ai-desk` starts the program on a copy of the files and checks that people answer. After `install/pack.sh`, `install/smoke-install.sh` (or `.ps1` on Windows) installs it in a folder made for the test, updates it while it is open, and opens it through the entry for signing in. `web/office.wasm` is kept in the repository so that the page works without that last build.
 
 To put out a new version, [make a release](https://github.com/GeminiKiller/ai-desk/releases/new) with a new tag such as `v1.0.0`. The [build](../.github/workflows/build.yml) then adds the downloads that `install.sh` and `install.ps1` fetch. Each system's download appears as soon as its own build has passed. Until then, the installers give people on that system the version before it. If GitHub cancels a build because no machine was free, open that build and choose "Re-run failed jobs".
+
+The tag is also the number of the version: `install/pack.sh` writes it in a file called `VERSION`. A program you build yourself has no such file, so it does not look for a newer one.
 
 ### A version to show people
 
@@ -145,6 +147,26 @@ The set-up (`web/setup.js`) has nothing chosen in advance, except an AI that is 
 
 An AI that says something other than "ready" passes with a word of caution that shows what it said, because the office cannot tell an odd answer from an error message. Until the last button is pressed `welcomed` stays off in `.office/settings.json`, so closing the window leaves "Finish the set-up" at the top and the questions come back next time. Settings asks the same test question when you choose another AI. It does not test the AI of one single co-worker: if that one fails, they say so in the chat.
 
+## Names
+
+A name can have up to 40 letters, and none of the signs that mean something in a reply, such as `@` and `:` (`office/names.blood`). Two people cannot have the same name, and nobody can have one that somebody else had before, because the team still knows that one. The name of the file in `team/` never changes, so chats, jobs and notebooks stay with the person. The last six names are kept in the file as `was`. They go into everybody's briefing, and the office still understands `@bex: ...` when Bex is called Nina now. All the names in the window change together, or none of them.
+
+## Opening, closing and new versions
+
+**Opening when you sign in** (`office/start.blood`). The office writes one small file, in the place that the system has for it. Nothing else is installed, and the switch in Settings shows what is in that file.
+
+| System | The file |
+| --- | --- |
+| Mac | `~/Library/LaunchAgents/com.github.geminikiller.ai-desk.plist`. "When a user logs in, a per-user launchd is started" and reads that folder ([Apple](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html), "The launchd Startup Process"). |
+| Windows | `AI Desk.lnk` in the Startup folder ([Microsoft](https://support.microsoft.com/en-us/windows/configure-startup-applications-in-windows-115a420a-0bff-4a6f-90e0-1934c844e473), "Configure startup applications from File Explorer"). It opens as a small window. |
+| Linux | `ai-desk.desktop` in `~/.config/autostart`, or in `$XDG_CONFIG_HOME/autostart` ([freedesktop.org](https://specifications.freedesktop.org/autostart/latest/), section 2.1). Without a desktop, the switch is not shown. |
+
+On Mac and Linux the file also holds your `PATH`, because a program that opens by itself gets a shorter one and would not find Claude Code or Codex in every place. No other settings of your terminal go in, as those can hold keys. If you move the AI Desk folder, switch it off and on again.
+
+**Closing** (`/api/close`). Everybody stops, and the programs they started end with them. A job that was under way goes back on the to-do list. The installers use the same call for an office that is open, and name the folder they want to update, so that they do not close another one.
+
+**New versions** (`office/news.blood`). Once a day the office asks GitHub for "the most recent non-prerelease, non-draft release" ([GitHub](https://docs.github.com/en/rest/releases/releases#get-the-latest-release), "Get the latest release"), and again after an hour if there was no answer. It does that with `curl`, from the office and not from the page, which still loads nothing from the internet. Only the number is used, and only if the download for this system is there.
+
 ## The log and the reset
 
 `.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, meeting, change to the handbook, company that moves in, reset and undo. Nothing in the office removes lines from it, a reset included.
@@ -167,7 +189,7 @@ To add one more, write a function like `ask_command` in `office/brains.blood` th
 
 ## Security
 
-- **Only this computer.** The server listens on 127.0.0.1 and nowhere else.
+- **Only this computer.** The server listens on 127.0.0.1 and nowhere else. The one thing it asks the internet for is the number of the newest version.
 - **Only its own page.** Any website you visit can try to reach a program on your computer. So each request has to name the office's own address, and each change has to carry a header that a foreign page can't send. Both are checked in `office/api.blood`.
 - **No secrets.** The office never reads, stores or passes on a password, key or token. Claude Code and Codex keep their own.
 - **Answers are treated as untrusted text.** The page never puts them in as HTML, and it loads nothing from the internet.

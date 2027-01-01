@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - name: Get what Blood needs
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q clang lld musl-dev
+        run: sudo apt-get update -q && sudo apt-get install -y -q clang lld musl-dev libglib2.0-bin
       - name: Get Blood
         run: |
           curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" | BLOOD_VERSION="$BLOOD_VERSION" sh
@@ -62,6 +62,8 @@ jobs:
         run: preview/build.sh ./ai-desk && rm -r dist/preview
       - name: Pack
         run: install/pack.sh "${{ matrix.kind }}" ./ai-desk
+      - name: Install it, update it while it is open, and let it open by itself
+        run: install/smoke-install.sh "${{ matrix.kind }}"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.kind }}
@@ -108,6 +110,10 @@ jobs:
       - name: Pack
         shell: bash
         run: install/pack.sh windows-x64 ./ai-desk.exe
+      # In the PowerShell that comes with Windows, as most people have it.
+      - name: Install it, update it while it is open, and let it open by itself
+        shell: powershell
+        run: install/smoke-install.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x64

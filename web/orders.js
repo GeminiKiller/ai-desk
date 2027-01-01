@@ -21,13 +21,14 @@ function named(words, i, team, sure) {
   let best = null;
   for (let n = 1; n <= 3 && i + n <= words.length; n++) {
     const said = words.slice(i, i + n).map((w) => w.word), whole = said.join(' '), joined = said.join('');
-    for (const p of team) {
-      const name = plain(p.name).trim(), id = plain(p.id);
+    for (const [p, called, past] of team.flatMap((p) => [[p, p.name, 0], ...(p.was ?? []).map((n) => [p, n, 0.1])])) {
+      const name = plain(called).trim(), id = plain(p.id);
       let score = whole === name || joined === name.replace(/[^\p{L}\p{N}]/gu, '') || whole === id ? 4 : whole === plain(p.role) && sure ? 3 : 0;
       if (!score && (sure || !COMMON.has(said[0]))) {
         const key = sound(name);
         if (key.length > 1 && key === sound(joined) && Math.abs(joined.length - name.length) < 4) score = 1 + (joined[0] === name[0] ? 0.5 : 0) - Math.abs(joined.length - name.length) / 10;
       }
+      if (score) score -= past;
       // Of two that fit equally well, neither is taken.
       if (score && (!best || score > best.score || (score === best.score && n > best.n))) best = { p, n, score, tie: false };
       else if (score && best.p !== p && score === best.score && n === best.n) best.tie = true;
@@ -46,7 +47,7 @@ const THINGS = [
   [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'], [/^(?:re)?decorat(?:e|ing|ions?)(?: (?:the|our|my) office)?$/, 'decorate'],
   [/^(?:to[ -]?dos?(?:[ -]?list)?|action plan|job list|list of jobs|tasks?(?: list)?)$/, 'plan'],
   [/^(?:all )?(?:the )?(?:screens?|monitors?)(?: wall)?$|^wall of screens$|^every(?:one|body)s screens?$/, 'screens'], [/^(?:shared )?folder$/, 'folder'], [/^(?:all )?(?:shared )?(?:files|papers|documents)$|^(?:filing ?|file )?cabinet$/, 'files'],
-  [/^(?:new )?job$/, 'job'], [/^(?:meeting ?room|meeting)$/, 'meet'],
+  [/^(?:new )?job$/, 'job'], [/^(?:all )?names$|^(?:change|edit) (?:(?:all|the|our|my) )*names$/, 'names'], [/^(?:meeting ?room|meeting)$/, 'meet'],
 ];
 
 // "Make the office modern", "switch to the neon look".
@@ -76,6 +77,10 @@ export function order(said, team, { strict = false } = {}) {
   if (!strict && /^(?:write|make|add|create) (?:a|an|another) (?:new )?(?:sop|s o p)$/.test(core)) return { do: 'open', what: 'sop' };
 
   const words = tokens(text);
+  // "Rename Bex to Nina", "change Bex's name to Nina", "change the name of Bex".
+  const other = !strict && text.replace(/[\s.!?]+$/, '').match(/\b(?:rename|change the name of) (.+?)(?: (?:to|into|as) (.+))?$|\bchange (.+?)(?:['\u2019]?s)? name(?: (?:to|into) (.+))?$/i);
+  const whom = other && named(tokens((other[1] ?? other[3]).replace(/^(?:the|our|my) /i, '')), 0, team, true);
+  if (whom) return { do: 'rename', to: whom.p, text: upper(other[2] ?? other[4] ?? '') };
   const rest = (n) => text.slice(words[n - 1]?.end ?? 0).replace(/^[\s,.:;!?-]+/, '');
   let i = 0;
   while (i < words.length && /^(um+|uh+|ok|okay|so|please)$/.test(words[i].word)) i++;

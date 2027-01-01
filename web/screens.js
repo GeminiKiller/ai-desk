@@ -1,7 +1,7 @@
 // What is on people's screens: the real words they are writing, and nothing made up. The same work
 // shows in three places: on the laptops and the wall in the 3D office, in a window that shows one
 // screen up close, and in one that shows them all.
-import { el, icon, prose, withoutHandoffs, handoff, forYou, forLater } from './kit.js';
+import { el, icon, prose, withoutHandoffs, handoff, forYou, forLater, goesBy } from './kit.js';
 import { DESKS, DOING, LAYOUTS, layoutOf } from './world.js';
 import { SHOT } from './gl.js';
 import { planCard } from './plan.js';
@@ -265,7 +265,7 @@ function page(app, text) {
     if (!h) { part.push(line); continue; }
     flush();
     const mine = forYou(h.names, boss);
-    out.append(el('p', { class: 'hand' }, el('b', {}, mine ? 'A question for you: ' : forLater(h.names) ? 'For the calendar: ' : `For ${h.names.map((n) => app.state.team.find((p) => p.id === n || p.name.toLowerCase() === n)?.name ?? n).join(' and ')}: `), app.chat.names(h.job)));
+    out.append(el('p', { class: 'hand' }, el('b', {}, mine ? 'A question for you: ' : forLater(h.names) ? 'For the calendar: ' : `For ${h.names.map((n) => app.state.team.find((p) => goesBy(p, n))?.name ?? n).join(' and ')}: `), app.chat.names(h.job)));
   }
   flush();
   return out;

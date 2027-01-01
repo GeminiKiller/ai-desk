@@ -14,6 +14,26 @@ $file = 'ai-desk-windows-x64.zip'
 $old = 'deskmates-windows-x64.zip'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("ai-desk-" + [guid]::NewGuid().ToString('N'))
 
+# An open office would go on with the old version, so it has to close first. It can do that itself.
+# One from before version 1.0.2 cannot.
+function Close-Office {
+    $note = Join-Path $place '.office\address'
+    if (-not (Test-Path $note)) { return $true }
+    $door = (Get-Content -Raw $note).Trim()
+    if ($door -notlike 'http://127.0.0.1:*') { return $true }
+    function Test-Open { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "$door/api/state").Content -like '*"seq":*' } catch { $false } }
+    if (-not (Test-Open)) { return $true }
+    $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json @{ office = $place } -Compress))
+    $said = try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Method Post -Headers @{ 'X-Office' = '1' } -ContentType 'application/json' -Body $body "$door/api/close").Content } catch {
+        # A "no" from the office arrives as an error, with the words inside.
+        if ($_.ErrorDetails) { $_.ErrorDetails.Message } else { try { (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() } catch { '' } }
+    }
+    if ("$said" -eq 'This is another office.') { return $true }
+    Write-Host 'Closing your office, to put the new version in.'
+    foreach ($i in 1..20) { if (-not (Test-Open)) { Start-Sleep 1; return $true }; Start-Sleep -Milliseconds 500 }
+    $false
+}
+
 # Wrapped in a function so that a problem ends the script and not the whole window.
 function Install-AiDesk {
     if (-not [Environment]::Is64BitOperatingSystem) { Write-Host 'AI Desk needs a 64-bit Windows.'; return }
@@ -55,6 +75,7 @@ function Install-AiDesk {
         $there = Test-Path (Join-Path $place 'web\index.html')
 
         if ($there) {
+            if (-not (Close-Office)) { Write-Host 'Your office is still open. Close the window it runs in, then run the same line again. Nothing was changed.'; return }
             Write-Host "Updating the office in $place. Your team, skills and files stay as they are."
             try {
                 Remove-Item (Join-Path $place 'deskmates.exe') -Force -ErrorAction Ignore

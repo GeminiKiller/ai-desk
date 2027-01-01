@@ -4,7 +4,7 @@ import { order, best } from '../web/orders.js';
 const team = [
   ['marlo', 'Marlo', 'Office manager'], ['bex', 'Bex', 'Builder'], ['otto', 'Otto', 'Checker'], ['saga', 'Saga', 'Researcher'], ['pim', 'Pim', 'Designer'],
   ['dot', 'Dot', 'Writer'], ['iqbal', 'Iqbal', 'Numbers person'], ['wen', 'Wen', 'Customer care'], ['mary-ann', 'Mary Ann', 'Planner'], ['zoe', 'Zoë', 'Teacher'],
-].map(([id, name, role]) => ({ id, name, role }));
+].map(([id, name, role]) => ({ id, name, role, was: id === 'saga' ? ['Nina'] : [] }));
 const short = (o) => [o.do, o.what, o.on, o.to?.id, o.text].filter((x) => x !== undefined).join(' | ');
 
 const cases = {
@@ -33,6 +33,8 @@ const cases = {
   'make the landing page modern': 'unsure | make the landing page modern', 'Pim, make the page look modern': 'talk | pim | Make the page look modern',
   // Screens
   'show me Dot\'s screen': 'watch | dot', 'look at marlow\u2019s laptop': 'watch | marlo', 'open the screens': 'open | screens', 'show me all screens': 'open | screens', 'show me everyone\'s screens': 'open | screens',
+  // Names
+  'change the names': 'open | names', 'names': 'open | names', 'rename Becks to Nina.': 'rename | bex | Nina', "change Otto's name to olive": 'rename | otto | Olive', 'change the name of the writer to Mia Wong': 'rename | dot | Mia Wong', 'rename Marlow': 'rename | marlo | ', 'rename the file to menu': 'unsure | rename the file to menu', 'Pim, change the name on the sign': 'talk | pim | Change the name on the sign', 'Nina, are you there?': 'talk | saga | Are you there?',
   // Meetings
   'call a meeting about raising our prices': 'meet | Raising our prices', 'Start a team meeting to discuss the open day': 'meet | The open day', 'everyone, what went wrong this week?': 'meet | What went wrong this week?', 'call a meeting': 'meet | ',
   // Never by voice
@@ -43,7 +45,7 @@ const cases = {
 // What you say in someone's chat is for them, unless you clearly ask to go somewhere else.
 const chat = {
   'ask Dot to write a poem': 'say | ask Dot to write a poem', 'Dot should write it': 'say | Dot should write it', 'fire Dot': 'say | fire Dot', 'call a meeting about prices': 'say | call a meeting about prices', 'write an SOP': 'say | write an SOP', 'find someone new': 'say | find someone new',
-  'settings': 'say | settings', 'handbook': 'say | handbook', 'open the handbook': 'open | book', 'what is on the to-do list': 'say | what is on the to-do list', 'talk to Dot': 'talk | dot | ', 'talk to Dot about the menu': 'say | talk to Dot about the menu', 'go to Pim': 'talk | pim | ', 'close the chat': 'close', 'stop': 'stop',
+  'settings': 'say | settings', 'handbook': 'say | handbook', 'open the handbook': 'open | book', 'what is on the to-do list': 'say | what is on the to-do list', 'talk to Dot': 'talk | dot | ', 'talk to Dot about the menu': 'say | talk to Dot about the menu', 'go to Pim': 'talk | pim | ', 'close the chat': 'close', 'stop': 'stop', 'rename Dot to Mia': 'say | rename Dot to Mia', 'open the calendar': 'open | calendar',
 };
 
 let bad = 0;

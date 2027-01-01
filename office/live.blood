@@ -31,6 +31,8 @@ pub shareable service Room {
     fn seen(who: str);
     /// Adds a co-worker, or replaces the one with the same id. Returns what went wrong, or nothing.
     fn hire(who: Coworker, replacing: bool) -> str;
+    /// Gives people, the office or you another name. Returns what went wrong, or nothing.
+    fn names(names: Vec<Named>) -> str;
     /// Fires a co-worker, and files why. They can be hired back.
     fn fire(who: str, why: str) -> str;
     /// Takes parts of the office back to the first day. `word` must be "reset".
@@ -81,14 +83,18 @@ pub shareable service Room {
     fn found(tools: Tools);
     fn tried(t: Trial);
     fn signed_in();
+    /// The newest version, or nothing if nobody answered.
+    fn heard(newest: Option<str>);
+    /// Whether the office opens when somebody signs in to the computer.
+    fn starts(how: str);
     fn close();
     fn closing() -> bool;
 }
 
 /// `dir` is the office folder, with `team`, `skills`, `bench` and `shared` in it. What the office
 /// remembers goes in `dir/.office`.
-pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.Fs, std.sys.Random } {
-    let state: std.sync.Mutex<State> = locked_office(dir)
+pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let state: std.sync.Mutex<State> = locked_office(dir, place)
     let cabinet: std.sync.Mutex<Cabinet> = std.sync.Mutex.new<Cabinet>(Cabinet.new())
 
     fn view() -> str { state.with { mut s => s.view() } }
@@ -254,8 +260,11 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn hire(who: Coworker, replacing: bool) -> str {
         let c = who.clone()
-        if c.name.trim().is_empty() { return "Give them a name." }
-        c.id = if replacing { slug(c.id) } else { slug(c.name) }
+        c.name = tidy_name(c.name)
+        if c.name.is_empty() { return "Give them a name." }
+        let odd = name_trouble(c.name)
+        if !odd.is_empty() { return odd }
+        c.id = if replacing { slug(c.id) } else { state.with { mut s => free_id(c, who.id, s.team, s.bench) } }
         // A name in another alphabet leaves nothing for a file name.
         if c.id.is_empty() { c.id = "mate-${now_ms() % 1_000_000}" }
         if c.id == "all" || c.id == "you" { return "That name is taken by the office itself. Pick another." }
@@ -282,6 +291,21 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         file_entry(dir, state.with { mut s => s.record(kind, c.id, text, "", at) })
         publish(state)
         ""
+    }
+
+    fn names(names: Vec<Named>) -> str {
+        let at = now_ms()
+        let (r, settings) = state.with { mut s =>
+            let r = s.change_names(names, at)
+            (r, std.json.encode<Settings>(s.settings))
+        }
+        if !r.wrong.is_empty() { return r.wrong }
+        let kept = true
+        for c in r.people { if !save(std.path.join(dir, "team/${c.id}.md"), c.to_file()) { kept = false } }
+        if r.settings && !save(std.path.join(dir, ".office/settings.json"), settings) { kept = false }
+        for e in r.log { file_entry(dir, e) }
+        publish(state)
+        if kept { "" } else { "The new names are here now, but they could not be saved. Check that the office folder can be written to." }
     }
 
     fn fire(who: str, why: str) -> str {
@@ -584,6 +608,7 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
             if s.checks { s.checks = false; return .Some(Work.Check) }
             if s.looks { s.looks = false; return .Some(Work.Look) }
             if s.trying { s.trying = false; return .Some(Work.Try { trial: s.trial.clone(), dir: s.dir.clone(), folder: s.folder() }) }
+            if s.wants_news(at) { return .Some(Work.News) }
             if s.signin && !s.signing { s.signing = true; return .Some(Work.SignIn) }
             if s.take() is .Some((job, person, plan)) {
                 if plan.brain == "claude" || plan.brain == "chatgpt" { s.spend(at); spent = .Some(s.spent.clone()) }
@@ -656,6 +681,21 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn signed_in() {
         state.with { mut s => s.signin = false; s.signing = false; s.checks = true; s.tell("\"kind\":\"team\"") }
+        publish(state)
+    }
+
+    fn heard(newest: Option<str>) {
+        let at = now_ms()
+        state.with { mut s => s.heard(newest, at) }
+        publish(state)
+    }
+
+    fn starts(how: str) {
+        state.with { mut s =>
+            if s.starts == how { return () }
+            s.starts = how.clone()
+            s.tell("\"kind\":\"team\"")
+        }
         publish(state)
     }
 
@@ -866,8 +906,9 @@ priv fn append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.I
     std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
 }
 
-priv fn locked_office(dir: str) -> std.sync.Mutex<State> needs { std.sys.Fs, std.sys.Random } {
+priv fn locked_office(dir: str, place: str) -> std.sync.Mutex<State> needs { std.sys.Fs, std.sys.Random } {
     let s = open_office(dir)
+    s.place = place.clone()
     // Without random numbers there is no address, and so no file to see.
     let bytes: Option<Vec<u8>> = try std.sys.Random.bytes(16)
     for b in bytes ?? [] { s.ticket = "${s.ticket}${b.to_u32() + 100}" }
@@ -891,6 +932,8 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
     let saved: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/settings.json"))
     if saved is .Some(text) { s.settings = std.json.decode<Settings>(text) ?? Settings {} }
     s.decor = load_decor(dir)
+    let mark: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, "VERSION"))
+    s.version = version_text(mark ?? "")
     let talks: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/sessions.json"))
     if talks is .Some(text) { s.sessions = std.json.decode<Vec<Session>>(text) ?? [] }
     let times: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/spent.json"))
@@ -991,6 +1034,15 @@ priv fn State.seat(mut s: State, mut c: Coworker, replacing: bool) -> str {
         if s.team[i].id == c.id { at = .Some(i) } else { taken.push(s.team[i].desk) }
     }
     if replacing != (at is .Some(_)) { return if replacing { "Nobody here by that name." } else { "Someone called ${c.name} already works here." } }
+    // The office knows best which names somebody had before.
+    if at is .Some(i) {
+        let name = c.name.clone()
+        c.name = s.team[i].name.clone()
+        c.was = s.team[i].was.clone()
+        c.rename(name)
+    } else { forget_was(s.team, mut c) }
+    let twice = if at is .Some(i) && s.team[i].name == c.name { "" } else { name_taken(s.team, c) }
+    if !twice.is_empty() { return twice }
     if c.desk >= DESKS || taken.contains(c.desk) {
         c.desk = DESKS
         for d in [3u32, 8, 2, 9, 1, 4, 7, 10, 0, 5, 6, 11] { if !taken.contains(d) { c.desk = d; break } }

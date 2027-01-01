@@ -1,0 +1,119 @@
+/// Whether there is a newer AI Desk. Once a day the office asks GitHub, where its versions are, and
+/// tells the page. It never fetches or changes anything by itself.
+namespace office
+
+/// Where the versions come from. `install.sh` and `install.ps1` name the same place.
+pub const REPO: str = "GeminiKiller/ai-desk"
+pub const HOUR_MS: u64 = 3_600_000
+
+@derive(std.Json)
+pub struct Asset { pub name: str = "" }
+@derive(std.Json)
+pub struct Release { pub tag_name: str = "", pub assets: Vec<Asset> = [] }
+
+/// `v1.0.2` as numbers. Anything else is not a version, and nothing of it reaches the page.
+pub fn version_parts(text: str) -> Option<Vec<u64>> {
+    let t = text.trim().clone()
+    if t.starts_with("v") { t = t[1..t.len()].clone() }
+    let out: Vec<u64> = []
+    for p in t.split(".") {
+        if p.is_empty() || p.len() > 6 || out.len() == 4 { return .None }
+        for b in std.bytes.of_str(p) { if b < 48 || b > 57 { return .None } }
+        let n: Option<u64> = try std.num.parse_u64(p)
+        out.push(n ?? return .None)
+    }
+    if out.len() < 2 { .None } else { .Some(out) }
+}
+
+/// The same version, written in one way: `1.0.2`. Empty if it is none.
+pub fn version_text(text: str) -> str {
+    let parts = version_parts(text) ?? return ""
+    let out: Vec<str> = []
+    for n in parts { out.push("$n") }
+    std.text.join(out, ".")
+}
+
+pub fn is_newer(one: str, than: str) -> bool {
+    let a = version_parts(one) ?? return false
+    let b = version_parts(than) ?? return false
+    for i in 0..4u64 {
+        let x = if i < a.len() { a[i] } else { 0 }
+        let y = if i < b.len() { b[i] } else { 0 }
+        if x != y { return x > y }
+    }
+    false
+}
+
+/// The download for this computer, without its ending.
+pub fn download_name(system: str, arm: bool) -> str {
+    match system { "mac" => "ai-desk-mac.", "windows" => "ai-desk-windows-x64.", _ => if arm { "ai-desk-linux-arm64." } else { "ai-desk-linux-x64." } }
+}
+
+/// The version in GitHub's answer, if the download for this computer is there already. A new
+/// version comes out some minutes before all of its files do.
+pub fn version_in(answer: str, file: str) -> Option<str> {
+    let r: Option<Release> = try std.json.decode<Release>(answer)
+    let got = r ?? return .None
+    let version = version_text(got.tag_name)
+    if version.is_empty() { return .None }
+    for a in got.assets { if a.name.starts_with(file) && !a.name.ends_with(".sha256") { return .Some(version) } }
+    .Some("")
+}
+
+/// Asks GitHub for the newest version. Nothing if there was no answer.
+pub fn ask_for_news() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let curl = find_program("curl")
+    if curl.is_empty() { return .None }
+    let arm = match std.os.host_arch_raw() { .Some(.Aarch64) => true, _ => false }
+    let cmd = std.sys.command(curl)
+    cmd.args = ["-fsSL", "--max-time", "15", "--max-filesize", "2000000", "--proto", "=https", "https://api.github.com/repos/$REPO/releases/latest"]
+    cmd.timeout_ns = 20_000_000_000
+    let out: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+    version_in((out ?? return .None).stdout, download_name(system_name(), arm))
+}
+
+/// Whether to ask now. Only a copy that was released knows which version it is.
+pub fn State.wants_news(mut s: State, at: u64) -> bool {
+    if s.version.is_empty() || !s.settings.news || at < s.news_at { return false }
+    s.news_at = at + DAY_MS
+    true
+}
+
+pub fn State.heard(mut s: State, newest: Option<str>, at: u64) {
+    let v = newest ?? { s.news_at = at + HOUR_MS; return () }
+    // Its download is not there yet.
+    if v.is_empty() { s.news_at = at + HOUR_MS; return () }
+    let next = if is_newer(v, s.version) { v.clone() } else { "" }
+    if next == s.newest { return () }
+    s.newest = next
+    s.tell("\"kind\":\"team\"")
+}
+
+test "only real versions count, and newer means newer" {
+    assert version_text("v1.0.2") == "1.0.2" && version_text("1.10") == "1.10"
+    for bad in ["", "v", "1", "1.0.x", "1..2", "1.0.2-beta", "1.2.3.4.5", "<b>1.0</b>", "1.99999999"] { assert version_text(bad).is_empty() }
+    assert is_newer("1.0.10", "1.0.9") && is_newer("1.1", "1.0.9") && is_newer("v2.0.0", "1.9.9")
+    assert !is_newer("1.0.2", "1.0.2") && !is_newer("1.0.1", "1.0.2") && !is_newer("1.0", "1.0.0") && !is_newer("junk", "1.0.0")
+}
+
+test "a version counts once its download is there" {
+    let answer = "{\"url\":\"x\",\"tag_name\":\"v1.0.3\",\"draft\":false,\"assets\":[{\"id\":1,\"name\":\"ai-desk-mac.tar.gz.sha256\"},{\"id\":2,\"name\":\"ai-desk-linux-x64.tar.gz\",\"size\":5}]}"
+    assert version_in(answer, download_name("linux", false)) is .Some(v) && v == "1.0.3"
+    assert version_in(answer, download_name("mac", true)) is .Some(w) && w.is_empty()
+    assert version_in("<html>", "x") is .None && version_in("{\"message\":\"rate limit\"}", "x") is .None
+}
+
+test "the office asks once a day, and sooner after no answer" {
+    let s = State.new("/office")
+    assert !s.wants_news(5)
+    s.version = "1.0.2"
+    assert s.wants_news(5) && !s.wants_news(6) && s.wants_news(5 + DAY_MS)
+    s.heard(.None, 10)
+    assert !s.wants_news(10 + HOUR_MS - 1) && s.wants_news(10 + HOUR_MS)
+    s.heard(.Some("1.0.3"), 20)
+    assert s.newest == "1.0.3"
+    s.heard(.Some("1.0.2"), 30)
+    assert s.newest.is_empty()
+    s.settings.news = false
+    assert !s.wants_news(9 * DAY_MS)
+}

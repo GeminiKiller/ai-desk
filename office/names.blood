@@ -1,0 +1,201 @@
+/// Names: of the co-workers, of the office, and what the team calls you. Pets have theirs in
+/// office/decor.blood.
+///
+/// A co-worker keeps their id, which is the name of their file, so chats, jobs and notebooks stay
+/// with them. The team also keeps the names they had before. Old messages, notes and SOPs still say
+/// those, and so may you.
+namespace office
+
+/// One new name. The id is a co-worker's, or `you`, or `office`.
+@derive(std.Json)
+pub struct Named { pub id: str, pub name: str }
+
+/// Former names that are kept.
+priv const MAX_WAS: u64 = 6
+/// In bytes: forty letters of any alphabet.
+priv const MAX_NAME: u64 = 160
+/// What the office itself listens to after an `@`, or what means everybody.
+priv const RESERVED: [str; 13] = ["all", "everyone", "everybody", "nobody", "you", "me", "boss", "the boss", "office", "team", "calendar", "notebook", "someone"]
+/// These have a meaning in a line such as `@bex: build the page`.
+priv const SIGNS: [str; 13] = ["@", ":", ",", "*", "#", "<", ">", "[", "]", "\"", "\\", "`", "|"]
+
+priv fn low(text: str) -> str { std.text.ascii_lower_str(text.trim().clone()) }
+
+/// A name on one line, with single spaces.
+pub fn tidy_name(text: str) -> str {
+    let out: Vec<str> = []
+    for w in text.replace("\n", " ").replace("\r", " ").replace("\t", " ").split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    std.text.join(out, " ")
+}
+
+/// What is wrong with how a name is written, or nothing.
+pub fn name_trouble(name: str) -> str {
+    if name.len() > MAX_NAME { return "\"${name[0..20]}...\" is too long for a name. Use 40 letters at most." }
+    for s in SIGNS { if name.contains(s) { return "A name cannot have a $s in it." } }
+    ""
+}
+
+/// Gives `c` another name and remembers the one before.
+pub fn Coworker.rename(mut c: Coworker, name: str) {
+    if name == c.name { return () }
+    let was: Vec<str> = []
+    for w in c.was { if low(w) != low(name) && low(w) != low(c.name) { was.push(w.clone()) } }
+    if low(c.name) != low(name) { was.push(c.name.clone()) }
+    while was.len() > MAX_WAS { let _: Option<str> = try was.remove(0) }
+    c.was = was
+    c.name = name.clone()
+}
+
+/// Whether someone means `c` with `word`, which is in small letters.
+pub fn Coworker.answers_to(c: Coworker, word: str) -> bool {
+    if c.id == word || low(c.name) == word { return true }
+    for w in c.was { if low(w) == word { return true } }
+    false
+}
+
+/// Why `c` cannot work here under that name, or nothing. Two people who listen to one name would
+/// get each other's work.
+pub fn name_taken(team: Vec<Coworker>, c: Coworker) -> str {
+    let word = low(c.name)
+    for r in RESERVED { if r == word { return "The office needs the name ${c.name} for itself. Pick another." } }
+    for t in team {
+        if t.id == c.id || t.desk >= DESKS { continue }
+        if low(t.name) == word { return "Someone called ${t.name} already works here." }
+        if t.answers_to(word) { return "${t.name} was called ${c.name} before, and the team still knows that name. Pick another." }
+    }
+    ""
+}
+
+/// Leaves out former names that somebody else has now.
+pub fn forget_was(team: Vec<Coworker>, mut c: Coworker) {
+    let was: Vec<str> = []
+    for w in c.was {
+        let free = true
+        for t in team { if t.id != c.id && t.answers_to(low(w)) { free = false } }
+        if free && was.len() < MAX_WAS { was.push(w.clone()) }
+    }
+    c.was = was
+}
+
+/// An id for a new co-worker. Nobody here or on the bench has it, except under the same name.
+pub fn free_id(c: Coworker, sent: str, team: Vec<Coworker>, bench: Vec<Coworker>) -> str {
+    for b in bench { if b.id == sent && b.name == c.name { return b.id.clone() } }
+    let plain = slug(c.name)
+    let id = plain.clone()
+    for n in 2..100u64 {
+        let used = false
+        for b in bench { if b.id == id && low(b.name) != low(c.name) { used = true } }
+        for t in team { if t.id == id && !t.answers_to(low(c.name)) { used = true } }
+        if !used { break }
+        id = "$plain-$n"
+    }
+    id
+}
+
+/// What changed, and has to be saved.
+pub struct Renamed { pub wrong: str = "", pub people: Vec<Coworker> = [], pub settings: bool = false, pub log: Vec<Entry> = [] }
+
+/// Checks a list of new names and carries it out. If one of them is wrong, nothing changes.
+pub fn State.change_names(mut s: State, names: Vec<Named>, at: u64) -> Renamed {
+    let out = Renamed {}
+    let team: Vec<Coworker> = []
+    for c in s.team { team.push(c.clone()) }
+    let settings = s.settings.clone()
+    let said: Vec<(str, str)> = []
+    for n in names {
+        let name = tidy_name(n.name)
+        let wrong = name_trouble(name)
+        if !wrong.is_empty() { return Renamed { wrong } }
+        if n.id == "you" {
+            if settings.boss != name { settings.boss = name; out.settings = true }
+            continue
+        }
+        if n.id == "office" {
+            if settings.office == name { continue }
+            settings.office = name.clone()
+            out.settings = true
+            said.push(("", if name.is_empty() { "The office has no name of its own any more." } else { "The office is called $name now." }))
+            continue
+        }
+        let found = false
+        for i in 0..team.len() {
+            if team[i].id != n.id || team[i].desk >= DESKS { continue }
+            found = true
+            if name.is_empty() { return Renamed { wrong: "${team[i].name} needs a name." } }
+            if team[i].name == name { continue }
+            let before = team[i].name.clone()
+            let c = team[i].clone()
+            c.rename(name)
+            team[i] = c.clone()
+            said.push((c.id.clone(), "$before is called $name now."))
+            out.people.push(c)
+        }
+        if !found { return Renamed { wrong: "Nobody here by that name." } }
+    }
+    for c in out.people {
+        let wrong = name_taken(team, c)
+        if !wrong.is_empty() { return Renamed { wrong } }
+    }
+    if !settings.boss.is_empty() {
+        for c in if settings.boss == s.settings.boss { out.people.clone() } else { team.clone() } {
+            if c.desk < DESKS && low(c.name) == low(settings.boss) { return Renamed { wrong: "You and a co-worker cannot both be called ${c.name}. The team would mix you up." } }
+        }
+    }
+    s.team = team
+    s.settings = settings
+    for (who, text) in said { out.log.push(s.record("changed", who, text, "", at)) }
+    if out.settings || out.people.len() > 0 { s.tell("\"kind\":\"team\"") }
+    out
+}
+
+priv fn person_of(id: str, name: str, desk: u32) -> Coworker { Coworker.parse(id, "---\nname: $name\nrole: Helper\ndesk: $desk\n---\n") }
+priv fn crew_state() -> State {
+    let s = State.new("/office")
+    s.team = [person_of("bex", "Bex", 1), person_of("dot", "Dot", 2)]
+    s.settings.boss = "Sam"
+    s
+}
+
+test "a new name sticks, and the old one still works" {
+    let s = crew_state()
+    let r = s.change_names([Named { id: "bex", name: "  Nina   Simone " }, Named { id: "office", name: "Crumb" }, Named { id: "you", name: "Kim" }], 5)
+    assert r.wrong.is_empty() && r.people.len() == 1 && r.settings && r.log.len() == 2
+    assert s.team[0].name == "Nina Simone" && s.team[0].id == "bex" && s.team[0].was == ["Bex"]
+    assert s.settings.office == "Crumb" && s.settings.boss == "Kim"
+    assert r.log[0].text == "Bex is called Nina Simone now."
+    let again = Coworker.parse("bex", s.team[0].to_file())
+    assert again.name == "Nina Simone" && again.was == ["Bex"]
+    for w in ["bex", "nina simone"] { assert s.team[0].answers_to(w) }
+    let to = handoffs("@Bex: build it", "dot", s.team)
+    assert to.len() == 1 && to[0].to == "bex"
+    // Back to the first name, and the second one is remembered instead.
+    let _ = s.change_names([Named { id: "bex", name: "Bex" }], 6)
+    assert s.team[0].name == "Bex" && s.team[0].was == ["Nina Simone"]
+}
+
+test "one wrong name, and nothing changes" {
+    let s = crew_state()
+    let bad = [("bex", "Dot"), ("bex", "dot"), ("bex", ""), ("bex", "Every: one"), ("bex", "All"), ("bex", "calendar"), ("bex", "sam"), ("you", "Dot"), ("ghost", "Bo")]
+    for (id, name) in bad {
+        let r = s.change_names([Named { id: "office", name: "Crumb" }, Named { id: id.clone(), name: name.clone() }], 1)
+        assert !r.wrong.is_empty()
+        assert s.settings.office.is_empty() && s.team[0].name == "Bex" && s.team[0].was.len() == 0 && s.log.len() == 0
+    }
+    // Two at once cannot end up with one name, and a former name is not free for somebody else.
+    assert !s.change_names([Named { id: "bex", name: "Bo" }, Named { id: "dot", name: "Bo" }], 1).wrong.is_empty()
+    assert s.change_names([Named { id: "bex", name: "Bo" }], 1).wrong.is_empty()
+    assert s.change_names([Named { id: "dot", name: "Bex" }], 1).wrong == "Bo was called Bex before, and the team still knows that name. Pick another."
+}
+
+test "a new person never takes the file of someone with another name" {
+    let nina = person_of("bex", "Nina", 1)
+    let new = person_of("bex", "Bex", 3)
+    assert free_id(new, "", [], [nina.clone()]) == "bex-2"
+    assert free_id(nina, "bex", [], [nina.clone()]) == "bex"
+    assert free_id(new, "", [], []) == "bex"
+    let back = nina.clone()
+    back.was = ["Bex", "Old"]
+    let here = person_of("bex-2", "Bex", 3)
+    forget_was([here], mut back)
+    assert back.was == ["Old"]
+}

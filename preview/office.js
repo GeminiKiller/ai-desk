@@ -14,6 +14,7 @@
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let s = null, first = null, firms = [], pool = [], sample = null, search = false, looked = false, seq = 0, next = 0;
   const waiting = [], rounds = [], running = new Map();
+  const goesBy = (p, word) => p.id === word || [p.name, ...(p.was ?? [])].some((n) => n.toLowerCase() === word);
 
   // What is kept in this browser between visits.
   const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, calendar: s.calendar, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
@@ -241,7 +242,7 @@
     const ids = [];
     let n = 0;
     for (const { names, job } of calledLines(notes)) {
-      const to = forYou(names) ? ['you'] : s.team.filter((p) => names.includes(p.id) || names.includes(p.name.toLowerCase())).map((p) => p.id);
+      const to = forYou(names) ? ['you'] : s.team.filter((p) => names.some((n) => goesBy(p, n))).map((p) => p.id);
       for (const who of to) if (n++ < 12) { const id = addTodo(who, job, firstWords(m.topic), by); if (who !== 'you') ids.push(id); }
     }
     if (n) tellPlan();
@@ -334,14 +335,14 @@
     const boss = s.settings.boss || 'the person who runs the office', others = s.team.filter((q) => q.id !== p.id);
     const mine = s.skills.filter((k) => p.skills.includes(k.id));
     return [
-      `You are ${p.name}, ${p.role} in a small office. ${p.persona}`,
+      `You are ${p.name}, ${p.role} in a small office${s.settings.office ? ` called ${s.settings.office}` : ''}. ${p.was?.length ? `Your name used to be ${p.was.join(', then ')}. Where a message, a note or an SOP says that, it means you. ` : ''}${p.persona}`,
       `# How this office works\n\nYou are talking with ${boss}, who sees you at your desk in a 3D office and reads your replies in a chat panel. Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. Stay in character without acting it out. No stage directions. If you are unsure, say so. Never say you did, read or tested something unless you did.\n\nWhen you cannot go on until ${boss} decides or tells you something, do what you can first. Then end your reply with one line that starts with @you: and your question. That raises your hand in the office, so do it only when you are really waiting for the answer. Never do it to be polite, or to offer more help.`,
       `You cannot open files on a computer. Ask for the text if you need to see something.${p.web && search ? ' You can search the web.' : ''}`,
       ...(inRoom(job.kind) ? [] : [...papers.briefing(p, boss, job.text), ...(job.kind === 'handoff' ? [] : [datesFor(p.id, boss)])]),
       ...handbook(p, boss),
       s.settings.notice && `# On the notice board\n\n${boss} wrote this for the whole team. Keep to it.\n\n${s.settings.notice}`,
       lastNotes() && `# Notes from the last meeting\n\nThe team decided this. Keep to it, unless ${boss} says something else now.\n\n${lastNotes()}`,
-      others.length ? `# Your teammates\n\n${others.map((q) => `- @${q.id}: ${q.name}, ${q.role}. ${q.about}`).join('\n')}\n\nTo hand a teammate a piece of work, end your reply with a line that starts with their @id, like this:\n\n@${others[0].id}: what you need, with everything they need to know\n\nThey cannot see this chat, so put the facts in the line itself. Hand over only work that suits them better than you, to at most ${LIMIT} people. Their answers come back to you before you finish. When you mention a teammate, use their name or "they".` : '',
+      others.length ? `# Your teammates\n\n${others.map((q) => `- @${q.id}: ${q.name}, ${q.role}. ${q.about}${q.was?.length ? ` (Used to be called ${q.was.join(', then ')}. Say ${q.name} now.)` : ''}`).join('\n')}\n\nTo hand a teammate a piece of work, end your reply with a line that starts with their @id, like this:\n\n@${others[0].id}: what you need, with everything they need to know\n\nThey cannot see this chat, so put the facts in the line itself. Hand over only work that suits them better than you, to at most ${LIMIT} people. Their answers come back to you before you finish. When you mention a teammate, use their name or "they".` : '',
       mine.length ? `# Your skills\n\nUse the one that fits. Do not mention that you have a skill file.${s.sops.length ? ' Where a skill and an SOP differ, the SOP counts.' : ''}\n\n${mine.map((k) => `## ${k.name}\n\n${k.body}`).join('\n\n')}` : '',
     ].filter(Boolean).join('\n\n');
   }
@@ -404,7 +405,7 @@
 
   function handoffs(text, from) {
     const out = [];
-    for (const { names, job } of calledLines(text)) for (const p of s.team) if (p.id !== from && (names.includes(p.id) || names.includes(p.name.toLowerCase())) && out.length < LIMIT && !out.some((h) => h.to === p.id)) out.push({ to: p.id, ask: job });
+    for (const { names, job } of calledLines(text)) for (const p of s.team) if (p.id !== from && names.some((n) => goesBy(p, n)) && out.length < LIMIT && !out.some((h) => h.to === p.id)) out.push({ to: p.id, ask: job });
     return out;
   }
 
@@ -789,6 +790,33 @@
       if (!old) return 'This SOP is not in the handbook any more.';
       s.sops = s.sops.filter((x) => x !== old);
       record('handbook', '', `SOP taken out: ${old.name}.`);
+      return changed();
+    },
+    // The same rules as in office/names.blood. If one name is wrong, nothing changes.
+    names({ names }) {
+      const low = (t) => t.trim().toLowerCase(), team = s.team.map((p) => ({ ...p })), set = { ...s.settings }, said = [], fresh = new Set();
+      for (const { id, name: raw } of names) {
+        const name = raw.trim().replace(/\s+/g, ' '), bad = name.match(/[@:,*#<>[\]"\\`|]/);
+        if (bad) return `A name cannot have a ${bad[0]} in it.`;
+        if (id === 'you') { set.boss = name; continue; }
+        if (id === 'office') { if (set.office !== name) said.push(['', name ? `The office is called ${name} now.` : 'The office has no name of its own any more.']); set.office = name; continue; }
+        const p = team.find((q) => q.id === id);
+        if (!name || !p) return name ? 'Nobody here by that name.' : `${p.name} needs a name.`;
+        if (p.name === name) continue;
+        said.push([id, `${p.name} is called ${name} now.`]);
+        p.was = [...(p.was ?? []).filter((w) => ![low(name), low(p.name)].includes(low(w))), ...(low(p.name) === low(name) ? [] : [p.name])].slice(-6);
+        p.name = name;
+        fresh.add(p);
+      }
+      for (const p of fresh) {
+        if (['all', 'everyone', 'everybody', 'nobody', 'you', 'me', 'boss', 'the boss', 'office', 'team', 'calendar', 'notebook', 'someone'].includes(low(p.name))) return `The office needs the name ${p.name} for itself. Pick another.`;
+        const q = team.find((x) => x !== p && goesBy(x, low(p.name)));
+        if (q) return low(q.name) === low(p.name) ? `Someone called ${q.name} already works here.` : `${q.name} was called ${p.name} before, and the team still knows that name. Pick another.`;
+      }
+      const double = set.boss && (set.boss === s.settings.boss ? [...fresh] : team).find((p) => low(p.name) === low(set.boss));
+      if (double) return `You and a co-worker cannot both be called ${double.name}. The team would mix you up.`;
+      s.team = team; s.settings = set;
+      for (const [who, text] of said) record('changed', who, text);
       return changed();
     },
     settings(m) {

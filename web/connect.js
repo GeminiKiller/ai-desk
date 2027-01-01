@@ -1,5 +1,7 @@
 // Which AI answers for the team, and how to get one onto this computer. The office never asks for a
 // password or a key: signing in happens in the AI company's own window.
+import { namesDialog } from './names.js';
+import { closeDialog, startSwitch, versionLine } from './open.js';
 import { companyLine } from './companies.js';
 import { complain, copyText, el, icon } from './kit.js';
 import { resetDialog } from './board.js';
@@ -28,13 +30,13 @@ const WINDOW = {
 };
 
 // How to get the office itself, for people who are looking at the preview.
-const GET = {
+export const INSTALL = {
   mac: 'curl -fsSL https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.sh | sh',
   linux: 'curl -fsSL https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.sh | sh',
   windows: 'irm https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.ps1 | iex',
 };
 
-const steps = (app, line, last) => {
+export const lineSteps = (app, line, last) => {
   const [open, key] = WINDOW[app.state.system];
   const copy = el('button', { type: 'button', on: { click: () => copyText(line, copy) } }, 'Copy');
   return el('ol', { class: 'steps' },
@@ -65,12 +67,12 @@ export function brains(app, want) {
 
     const claude = !t.claude ? ['Not on this computer yet', [
       el('p', {}, 'You need a paid Claude plan or a Claude Console account. The free plan does not include Claude Code, the program that does the work here.'),
-      steps(app, LINES.claude[sys], 'Sign in on the page that opens. Then come back here.'), again]]
-      : !t.claude_ready ? ['Installed, not signed in', [steps(app, LINES.claudeSignIn[sys], 'Sign in on the page that opens. Then come back here.'), again]]
+      lineSteps(app, LINES.claude[sys], 'Sign in on the page that opens. Then come back here.'), again]]
+      : !t.claude_ready ? ['Installed, not signed in', [lineSteps(app, LINES.claudeSignIn[sys], 'Sign in on the page that opens. Then come back here.'), again]]
       : [`Ready. ${t.claude_note}`, null];
     const gpt = !t.chatgpt ? ['Not on this computer yet', [
       el('p', {}, 'This uses Codex, a program made by OpenAI, with your ChatGPT account.'),
-      steps(app, LINES.chatgpt[sys], 'When it has finished, come back here and press "Check again".'), again]]
+      lineSteps(app, LINES.chatgpt[sys], 'When it has finished, come back here and press "Check again".'), again]]
       : !t.chatgpt_ready ? [s.signing_in ? 'Waiting for you to sign in' : 'Installed, not signed in', [
         el('p', {}, "A page from OpenAI opens in your browser. The office never sees your password."),
         el('button', { type: 'button', class: 'main', disabled: s.signing_in, on: { click: () => app.quiet('signin') } }, s.signing_in ? 'Finish signing in on the other page' : 'Sign in to ChatGPT'), again]]
@@ -80,7 +82,7 @@ export function brains(app, want) {
     // so where people look for them, and how to get the office that can.
     if (s.preview) {
       const real = (who) => [el('p', {}, `This page is only a preview, so it cannot use your ${who} plan. The office on your own computer can. The office is free, and you sign in on ${who === 'ChatGPT' ? "OpenAI's" : "Anthropic's"} own page.`),
-        steps(app, GET[sys], 'The office opens in your browser. Choose your AI there, under Settings.')];
+        lineSteps(app, INSTALL[sys], 'The office opens in your browser. Choose your AI there, under Settings.')];
       const look = (id, title, state, body) => el('div', { class: `brain${want.looked === id ? ' on' : ''}` },
         el('label', {}, el('input', { type: 'radio', name: 'brain', checked: want.looked === id, on: { change: () => { want.looked = id; paint(); want.changed?.(); } } }), el('span', {}, el('b', {}, title), el('i', {}, state))),
         want.looked === id && el('div', { class: 'body' }, body));
@@ -188,6 +190,7 @@ export function settingsDialog(app) {
   const folder = el('input', { type: 'text', value: s.folder, placeholder: app.state.folder, spellcheck: false });
   const limit = el('input', { type: 'number', min: 0, max: 100000, step: 1, inputMode: 'numeric', value: s.limit || '', placeholder: 'No limit' });
   const used = app.state.spent.filter((t) => t > Date.now() - 864e5).length;
+  const news = el('input', { type: 'checkbox', checked: s.news });
   const wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
   const save = el('button', { type: 'submit', class: 'main' }, 'Save');
   // A new choice of AI has to answer first. One that is only out of answers for now can be saved anyway.
@@ -211,7 +214,7 @@ export function settingsDialog(app) {
     e.preventDefault();
     complain(wrong, '');
     if (!await works()) return;
-    try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), desks: want.desks, limit: Math.max(0, Math.floor(Number(limit.value) || 0)), welcomed: true }); }
+    try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), desks: want.desks, limit: Math.max(0, Math.floor(Number(limit.value) || 0)), news: news.checked, welcomed: true }); }
     catch (err) { complain(wrong, err.message); return; }
     shut();
     app.note(said ? `Saved. The AI answered the test question: "${said}"` : 'Saved.');
@@ -222,12 +225,17 @@ export function settingsDialog(app) {
     companyLine(app),
     seating(app, want),
     el('label', { class: 'field' }, el('span', {}, 'What the team calls you'), name),
+    el('button', { type: 'button', class: 'link', on: { click: () => namesDialog(app) } }, 'Change the names of the office, the co-workers and the pets'),
     !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
     el('label', { class: 'field' }, el('span', {}, 'Most answers in 24 hours'), limit, el('small', {}, `Keeps the team from using up your AI plan. ${used} so far in the last 24 hours. Practice mode does not count.`)),
     knocking(app),
+    startSwitch(app),
+    app.state.version && el('label', { class: 'tick' }, news, el('span', {}, el('b', {}, 'Tell me when there is a new version'), 'Once a day, AI Desk asks GitHub, where its versions are. GitHub then sees your internet address, and nothing else about you.')),
     el('div', { class: 'row' },
+      !app.state.preview && el('button', { type: 'button', on: { click: () => closeDialog(app) } }, 'Close the office'),
       el('button', { type: 'button', class: 'risky', on: { click: () => resetDialog(app) } }, 'Reset the office'),
       canHear && el('button', { type: 'button', on: { click: () => voiceDialog(app) } }, icon('mic'), 'Voice settings')),
+    versionLine(app),
     el('div', { class: 'row end stick' }, wrong, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), save)),
   { closed: () => stop?.() });
 }

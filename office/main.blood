@@ -41,7 +41,7 @@ priv fn run(args: Cli) needs { std.sys.Host, std.tasks.Tasks } fails { Stop } {
         return ()
     }
     let trouble: str = provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
-        provide { Room.Live(dir) } {
+        provide { Room.Live(dir, if usual_place(dir) { "" } else { dir.clone() }) } {
             try { serve(args, dir)?; "" } catch { Stop { message } => message }
         }
     } catch {
@@ -56,7 +56,6 @@ priv fn serve(args: Cli, dir: str) needs { std.sys.Host, std.tasks.Tasks, http.S
     defer { let _: Option<()> = try std.sys.Signals.close(move signals) }
     let (server, handle) = open_door(args.port)?
     let port = handle.port()
-    handle.release()
     let address = "http://127.0.0.1:$port"
     let _: Option<()> = try std.sys.write_text(std.path.join(dir, ".office/address"), address)
     let ended: str = scope {
@@ -64,18 +63,24 @@ priv fn serve(args: Cli, dir: str) needs { std.sys.Host, std.tasks.Tasks, http.S
         let b = fork { work() }
         let c = fork { work() }
         let d = fork { work() }
+        // The page can close the office too. This waits for that, and lets the last answers out first.
+        let e = fork {
+            while !Room.closing() { std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 }) }
+            handle.shutdown()
+        }
         std.sys.Stdio.eprintln("\nYour office is open at $address\nKeep this window open while you use it. To close the office, close this window or press Ctrl and C.\n")
         if !args.no_open { open_for_user(address) }
-        let ended: str = provide { Exchange.Page(std.path.join(dir, "web"), port), http.Ticker.None, http.WorkerLane.None, http.PipeLane.None } {
+        let ended: str = provide { Exchange.Page(dir, port), http.Ticker.None, http.WorkerLane.None, http.PipeLane.None } {
             try { (move server).run_on_signals(signals)?; "" } catch {
                 std.sys.IoError { .. } => "The office lost its connection to this computer's network.",
                 _ => "The office has two doors with the same name. Please report this.",
             }
         }
         Room.close()
-        (move a).join_ok(); (move b).join_ok(); (move c).join_ok(); (move d).join_ok()
+        (move a).join_ok(); (move b).join_ok(); (move c).join_ok(); (move d).join_ok(); (move e).join_ok()
         ended
     }
+    handle.release()
     if !ended.is_empty() { fail Stop { message: ended } }
 }
 
@@ -108,6 +113,7 @@ priv fn work() needs { Room, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Pro
             }
             .Some(.Check) => Room.found(look_for_tools())
             .Some(.Look) => Room.look("")
+            .Some(.News) => Room.heard(ask_for_news())
             .Some(.Try { trial, dir, folder }) => Room.tried(try_out(trial, dir, folder))
             .Some(.SignIn) => {
                 let codex = find_program("codex")

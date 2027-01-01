@@ -1,5 +1,6 @@
 // Speaking and listening. The browser turns speech into text and reads text aloud; the office only
 // ever gets text. It listens after a press of a button and stops when you are quiet.
+import { namesDialog } from './names.js';
 import { el, icon, plain, withoutHandoffs } from './kit.js';
 import { best } from './orders.js';
 import { screenDialog } from './screens.js';
@@ -134,6 +135,8 @@ const tell = (on) => document.dispatchEvent(new CustomEvent('speaking', { detail
 export function obey(app, readings, chat = null) {
   const o = best(readings, app.state.team, { strict: !!chat });
   if (o.do === 'open') app.go(o.what);
+  // A name is easily misheard, so it only fills in the form.
+  else if (o.do === 'rename') namesDialog(app, { id: o.to.id, name: o.text });
   else if (o.do === 'watch') screenDialog(app, o.to.id);
   else if (o.do === 'close') app.chat.close();
   else if (o.do === 'look') app.decor.repaint(o.what);

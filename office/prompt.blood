@@ -10,9 +10,11 @@ pub struct Handoff { pub to: str, pub ask: str }
 
 /// The system prompt for `c`: who they are, how the office works, the company handbook, who else is
 /// there, their skills.
-pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str, notebook: str = "") -> str {
+pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str, notebook: str = "", office: str = "") -> str {
     let person = if boss.is_empty() { "the person who runs the office" } else { boss }
-    let out = "You are ${c.name}, ${c.role} in a small office. ${c.persona}\n\n# How this office works\n\n"
+    let place = if office.is_empty() { "a small office" } else { "a small office called $office" }
+    let before = if c.was.len() == 0 { "" } else { "Your name used to be ${std.text.join(c.was, ", then ")}. Where a message, a note or an SOP says that, it means you. " }
+    let out = "You are ${c.name}, ${c.role} in $place. $before${c.persona}\n\n# How this office works\n\n"
     out = "${out}You are talking with $person, who sees you at your desk in a 3D office and reads your replies in a chat panel. "
     out = "${out}Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. "
     out = "${out}Stay in character without acting it out. No stage directions. "
@@ -24,7 +26,7 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str
     if !notes.is_empty() { out = "${out}\n# Notes from the last meeting\n\nThe team decided this. Keep to it, unless $person says something else now.\n\n$notes\n" }
     out = "$out$notebook"
     let others: Vec<str> = []
-    for t in team { if t.id != c.id && t.desk < DESKS { others.push("- @${t.id}: ${t.name}, ${t.role}. ${t.about}") } }
+    for t in team { if t.id != c.id && t.desk < DESKS { others.push("- @${t.id}: ${t.name}, ${t.role}. ${t.about}${if t.was.len() == 0 { "" } else { " (Used to be called ${std.text.join(t.was, ", then ")}. Say ${t.name} now.)" }}") } }
     if others.len() > 0 {
         out = "${out}\n# Your teammates\n\n${std.text.join(others, "\n")}\n\n"
         out = "${out}To hand a teammate a piece of work, end your reply with a line that starts with their @id, like this:\n\n@${first_other(c, team)}: what you need, with everything they need to know\n\n"
@@ -89,7 +91,10 @@ pub fn question_in(reply: str, boss: str) -> str {
     out
 }
 
-priv fn names_one(names: Vec<str>, t: Coworker) -> bool { names.contains(t.id) || names.contains(std.text.ascii_lower_str(t.name)) }
+priv fn names_one(names: Vec<str>, t: Coworker) -> bool {
+    for n in names { if t.answers_to(n) { return true } }
+    false
+}
 
 priv fn names_boss(names: Vec<str>, boss: str) -> bool {
     names.contains("you") || names.contains("boss") || names.contains("the boss") || (!boss.is_empty() && names.contains(std.text.ascii_lower_str(boss)))

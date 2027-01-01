@@ -12,6 +12,8 @@ import { talk, closeCard, voiceDialog } from './voice.js';
 import { planDialog, planCard } from './plan.js';
 import { Screens, screenDialog, screensDialog } from './screens.js';
 import { Decor } from './decorate.js';
+import { newsCard } from './open.js';
+import { namesDialog, officeName } from './names.js';
 import { cabinetDialog, deskDialog, deskPapers, nameOf } from './files.js';
 import { droppedFiles, ready, MOST } from './hand.js';
 import { jobDialog, steps, did } from './job.js';
@@ -82,7 +84,10 @@ function listen() {
       live = false; early = [];
       const reply = await fetch('/api/state').catch(() => null);
       if (!reply?.ok) { await new Promise((again) => setTimeout(again, 1000)); return load(); }
-      take(await reply.json());
+      const now = await reply.json();
+      // The office came back with another version, and this page belongs to the one before.
+      if (app.state && (app.state.version ?? '') !== (now.version ?? '')) { location.reload(); return; }
+      take(now);
       live = true;
       for (const e of early) hear(e);
       $('closed').hidden = true;
@@ -213,6 +218,7 @@ function take(s) {
   steps(app);
   tellTime(app);
   dueCard(app);
+  newsCard(app);
   document.dispatchEvent(new CustomEvent('office', { detail: s }));
   document.dispatchEvent(new CustomEvent('trial'));
 }
@@ -309,11 +315,12 @@ function show(id) {
   c.button.title = st.step || '';
   world?.doing(p.desk, st.doing);
   const waiting = app.state.team.filter((q) => [DOING.ready, DOING.asks].includes(app.status(q.id).doing)).length;
-  document.title = waiting ? `(${waiting}) AI Desk` : 'AI Desk';
+  document.title = `${waiting ? `(${waiting}) ` : ''}${officeName(app.state)}`;
 }
 
 function plate() {
   const s = app.state, b = $('brain');
+  $('called').textContent = officeName(s);
   b.dataset.on = s.using !== 'practice';
   if (!s.settings.welcomed) { b.dataset.on = 'no'; b.textContent = 'Finish the set-up'; return; }
   b.textContent = !s.tools.looked && s.using === 'practice' ? 'Looking for your AI' : s.using === 'practice' ? (s.preview ? 'Preview. Get the real office' : 'Practice mode. Connect an AI') : `Using ${brainName(s.using)}`;
@@ -668,6 +675,7 @@ function go(what) {
   if (what === 'calendar') calendarDialog(app);
   if (what === 'screens') screensDialog(app);
   if (what === 'settings') settings();
+  if (what === 'names') namesDialog(app);
   if (what === 'decorate') decor.show();
   if (what === 'voice') voiceDialog(app);
   if (what === 'folder') {
@@ -681,6 +689,7 @@ $('more').addEventListener('click', () => extras($('more').getAttribute('aria-ex
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#more, #extras')) extras(false); });
 $('bar').addEventListener('click', (e) => { const what = e.target.closest('button')?.dataset.do; if (what) { extras(false); go(what); } });
 $('bar').addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('extras').classList.contains('on')) { e.stopPropagation(); extras(false); $('more').focus(); } });
+$('called').addEventListener('click', () => { if (app.state) namesDialog(app, { id: 'office' }); });
 document.addEventListener('opened', () => did(app, 'opened'));
 addEventListener('keydown', (e) => {
   if ($('dialog').open || decor?.key(e) || e.key !== 'Escape' || closeCard()) return;

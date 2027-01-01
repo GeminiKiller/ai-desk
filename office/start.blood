@@ -1,0 +1,158 @@
+/// Opening by itself when somebody signs in to the computer, for whoever switches that on.
+///
+/// Each system has its own place for this, and the office writes one small file there: a launch
+/// agent on a Mac, an autostart entry on Linux, a shortcut in the Startup folder on Windows. That
+/// file is all there is to it. So the page shows what the file says, and a person can also throw
+/// it away by hand.
+namespace office
+
+priv const LABEL: str = "com.github.geminikiller.ai-desk"
+/// Windows makes its own shortcuts, and PowerShell can ask it to. What goes in comes from the
+/// environment, so no folder name can become a command.
+priv const SHORTCUT: str = "$$s = (New-Object -ComObject WScript.Shell).CreateShortcut($$env:AI_DESK_ENTRY); $$s.TargetPath = $$env:AI_DESK_PROGRAM; $$s.Arguments = $$env:AI_DESK_WORDS; $$s.WorkingDirectory = $$env:AI_DESK_FOLDER; $$s.WindowStyle = 7; $$s.Description = 'Opens AI Desk when you sign in'; $$s.Save()"
+
+/// Where the file goes, or nothing if this computer has no desktop that would read it.
+priv fn entry_path(system: str) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    match system {
+        "windows" => {
+            let roaming = std.sys.Env.var_non_empty("APPDATA") ?? return ""
+            "$roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\AI Desk.lnk"
+        }
+        "mac" => if home.is_empty() { "" } else { "$home/Library/LaunchAgents/$LABEL.plist" }
+        _ => {
+            let desktop = std.sys.Env.var_non_empty("XDG_CURRENT_DESKTOP") ?? std.sys.Env.var_non_empty("DESKTOP_SESSION") ?? ""
+            let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? if home.is_empty() { "" } else { "$home/.config" }
+            if desktop.is_empty() || config.is_empty() { "" } else { "$config/autostart/ai-desk.desktop" }
+        }
+    }
+}
+
+/// Whether the installers would find the office in `dir` without being told where it is.
+pub fn usual_place(dir: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var_non_empty(if system_name() == "windows" { "USERPROFILE" } else { "HOME" }) ?? return false
+    let spots: Vec<str> = ["AI Desk", "Deskmates"]
+    for name in spots {
+        let spot = std.path.join(home, name)
+        if !(std.sys.Fs.exists(spot) ?? false) { continue }
+        let whole: Option<str> = try std.sys.Fs.resolve(spot)
+        return (whole ?? spot) == dir
+    }
+    false
+}
+
+priv fn for_xml(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+/// One word of an `Exec` line. The quotes have their own rules, and the file has some on top.
+priv fn for_exec(text: str) -> str {
+    let out = text.replace("\\", "\\\\")
+    for c in ["\"", "`", "$"] { out = out.replace(c, "\\$c") }
+    "\"${out.replace("\\", "\\\\").replace("%", "%%")}\""
+}
+
+/// The launch agent. `path` is where programs are found. Without it a Mac would look only in its
+/// own folders, and not find a Claude Code that was installed with npm.
+pub fn mac_entry(program: str, dir: str, path: str, quiet: bool) -> str {
+    let words = ""
+    for w in start_words(program, dir, quiet) { words = "$words    <string>${for_xml(w)}</string>\n" }
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>$LABEL</string>\n  <key>ProgramArguments</key>\n  <array>\n$words  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>${for_xml(path)}</string>\n  </dict>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>ProcessType</key>\n  <string>Interactive</string>\n</dict>\n</plist>\n"
+}
+
+/// The autostart entry. With `TryExec`, nothing happens once the program is gone.
+pub fn linux_entry(program: str, dir: str, path: str, quiet: bool) -> str {
+    let words: Vec<str> = ["env", for_exec("PATH=$path")]
+    for w in start_words(program, dir, quiet) { words.push(for_exec(w)) }
+    "[Desktop Entry]\nType=Application\nName=AI Desk\nComment=Opens the office when you sign in\nTryExec=${program.replace("\\", "\\\\")}\nExec=${std.text.join(words, " ")}\nTerminal=false\n"
+}
+
+priv fn start_words(program: str, dir: str, quiet: bool) -> Vec<str> {
+    let out: Vec<str> = [program.clone(), "--dir", dir.clone()]
+    if quiet { out.push("--no-open") }
+    out
+}
+
+/// A shortcut keeps its text with two bytes for each letter.
+priv fn wide(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for c in std.text.chars(text) {
+        let n: u32 = c
+        // Signs beyond the first 65,536, such as an emoji, take two pairs.
+        let units: Vec<u32> = if n < 0x10000 { [n] } else { [0xD800 + ((n - 0x10000) >> 10), 0xDC00 + ((n - 0x10000) & 1023)] }
+        for u in units { out.push((u & 255).to_u8()); out.push((u >> 8).to_u8()) }
+    }
+    out
+}
+
+priv fn holds(all: [u8], part: [u8]) -> bool {
+    if part.len() == 0 || all.len() < part.len() { return false }
+    for i in 0..all.len() - part.len() + 1 { if all[i] == part[0] && all[i..i + part.len()] == part { return true } }
+    false
+}
+
+/// What a file says about the office in `dir`: `page` if it also shows the page, `quiet`, or `no`.
+pub fn entry_says(system: str, file: [u8], dir: str) -> str {
+    if !holds(file, spelled(system, dir)) { "no" } else if holds(file, spelled(system, "--no-open")) { "quiet" } else { "page" }
+}
+
+/// How a word looks in the file of that system.
+priv fn spelled(system: str, word: str) -> Vec<u8> {
+    match system { "windows" => wide(if word.starts_with("--") { " $word" } else { "\"$word\"" }), "mac" => std.bytes.of_str("<string>${for_xml(word)}</string>"), _ => std.bytes.of_str(for_exec(word)) }
+}
+
+/// Whether the office in `dir` opens by itself: `page`, `quiet`, `no`, or nothing if it cannot.
+pub fn start_state(dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = entry_path(system_name())
+    if path.is_empty() { return "" }
+    let file: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    match file { .Some(bytes) => entry_says(system_name(), bytes, dir), .None => "no" }
+}
+
+/// Switches it on, as `page` or `quiet`, or off. Returns what went wrong, or nothing.
+pub fn set_start(want: str, dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let system = system_name()
+    let path = entry_path(system)
+    if path.is_empty() { return "This computer has no desktop that could open AI Desk." }
+    if want == "no" {
+        if !(std.sys.Fs.exists(path) ?? false) { return "" }
+        let gone: Option<()> = try std.sys.Fs.remove(path)
+        return if gone is .Some(_) { "" } else { "Could not remove $path. Delete that file yourself to switch it off." }
+    }
+    if want != "page" && want != "quiet" { return "The page sent something the office could not read. Reload the page." }
+    let me: Option<str> = try std.sys.Process.self_path()
+    let program = me ?? return "AI Desk could not find out where it is on this computer."
+    let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")
+    let quiet = want == "quiet"
+    let search = std.sys.Env.var("PATH") ?? ""
+    for t in [program.clone(), dir.clone(), search.clone()] { for b in std.bytes.of_str(t) { if b < 32 { return "The name of the office folder has a sign in it that this cannot be done with." } } }
+    match system {
+        "windows" => {
+            let cmd = std.sys.command("powershell.exe")
+            cmd.args = ["-NoProfile", "-NonInteractive", "-Command", SHORTCUT]
+            cmd.timeout_ns = 20_000_000_000
+            let env: Vec<str> = []
+            for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+            env.push("AI_DESK_ENTRY=$path")
+            env.push("AI_DESK_PROGRAM=$program")
+            env.push("AI_DESK_FOLDER=$dir")
+            env.push("AI_DESK_WORDS=--dir \"$dir\"${if quiet { " --no-open" } else { "" }}")
+            cmd.env = .Some(env)
+            let _: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+        }
+        "mac" => { let _: Option<()> = try std.sys.write_text(path, mac_entry(program, dir, search, quiet)) }
+        _ => { let _: Option<()> = try std.sys.write_text(path, linux_entry(program, dir, search, quiet)) }
+    }
+    // What counts is what is there now.
+    if start_state(dir) == want { "" } else { "This computer did not accept it. Nothing was switched on, and you can still open AI Desk yourself." }
+}
+
+test "the entry for each system names the office, and nothing in a folder name gets loose" {
+    let dir = "/home/me/A \"B\" $$C `d` 100% & <co>"
+    let linux = linux_entry("/opt/ai-desk", dir, "/usr/bin:/home/me/.local/bin", true)
+    assert linux.contains("Exec=env \"PATH=/usr/bin:/home/me/.local/bin\" \"/opt/ai-desk\" \"--dir\" \"/home/me/A \\\\\"B\\\\\" \\\\$$C \\\\`d\\\\` 100%% & <co>\" \"--no-open\"\n")
+    let mac = mac_entry("/opt/ai-desk", dir, "/usr/bin", false)
+    assert mac.contains("<string>/home/me/A \"B\" $$C `d` 100% &amp; &lt;co&gt;</string>") && mac.contains("<key>RunAtLoad</key>\n  <true/>")
+    assert entry_says("linux", std.bytes.of_str(linux), dir) == "quiet" && entry_says("mac", std.bytes.of_str(mac), dir) == "page"
+    for (system, text) in [("linux", linux), ("mac", mac)] { assert entry_says(system, std.bytes.of_str(text), "/home/me/other") == "no" }
+    let link = wide("x --dir \"C:\\Users\\Zoë 🦆\\AI Desk\" --no-open x")
+    assert entry_says("windows", link, "C:\\Users\\Zoë 🦆\\AI Desk") == "quiet" && entry_says("windows", link, "C:\\Users\\Zoë 🦆\\AI") == "no"
+}

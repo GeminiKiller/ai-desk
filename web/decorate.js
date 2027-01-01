@@ -322,6 +322,9 @@ export class Decor {
   }
 
   // A small picture from the 3D office itself. They come one by one, so that the page stays quick.
+  // For the window with all the names.
+  callThem(names) { this.change({ pets: this.now.pets.map((x) => (names.has(x.id) ? { ...x, name: names.get(x.id) } : x)) }); }
+  pets_here() { return this.now.pets.map((pet) => ({ pet, kind: PETS[petOf(pet.kind)].name, pic: this.picture(PET + petOf(pet.kind), pet.coat) })); }
   picture(what, coat = 0) {
     const look = lookOf(this.now.look), key = `${look}-${what}-${coat}`, c = el('canvas', { width: SMALL, height: SMALL, 'aria-hidden': 'true' });
     const master = this.pictures.get(key), job = this.wanted.get(key);

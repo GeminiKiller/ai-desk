@@ -28,6 +28,8 @@ pub struct Settings {
     pub folder: str = "",
     /// What the team calls you.
     pub boss: str = "",
+    /// What the office is called, or nothing for AI Desk.
+    pub office: str = "",
     /// The welcome screen has been seen.
     pub welcomed: bool = false,
     /// What hangs on the notice board. Everyone reads it before each answer.
@@ -38,6 +40,8 @@ pub struct Settings {
     pub desks: str = "groups",
     /// Start what a meeting decided without waiting for you.
     pub auto: bool = false,
+    /// Look once a day whether there is a newer AI Desk.
+    pub news: bool = true,
 }
 
 /// One line in the office log.
@@ -84,6 +88,8 @@ pub struct Job {
 pub enum Work {
     Reply { job: Job, person: Coworker, plan: Plan },
     Check,
+    /// Ask whether there is a newer AI Desk.
+    News,
     /// See what has changed in the shared folder.
     Look,
     SignIn,
@@ -202,6 +208,15 @@ pub struct State {
     next: u64,
     seq: u64,
     closing: bool,
+    /// Whether it opens when somebody signs in: `page`, `quiet`, `no`, or nothing if it cannot.
+    starts: str,
+    /// This version, or nothing if it was never released, and a newer one, if there is one. And when
+    /// to ask again.
+    version: str,
+    newest: str,
+    /// Where the office is, if that is not where the installer puts it.
+    place: str,
+    news_at: u64,
     /// Messages for the open pages, sent once the lock is free.
     news: Vec<str>,
 }
@@ -353,7 +368,7 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
             command: s.settings.command.clone(),
             // Someone who may only talk works in an empty room.
             folder: if c.access == "talk" { std.path.join(s.dir, ".office/empty") } else { s.folder() },
-            briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes(), "${notebook_text(s.notes_of(c.id), s.settings.boss)}${if job.kind is .Ask | .WrapUp { s.dates_for(c.id) } else { "" }}"),
+            briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes(), "${notebook_text(s.notes_of(c.id), s.settings.boss)}${if job.kind is .Ask | .WrapUp { s.dates_for(c.id) } else { "" }}", s.settings.office),
             paper: std.path.join(s.dir, ".office/briefings/${c.id}.md"),
             session,
             retell,
@@ -556,7 +571,7 @@ priv fn test_state() -> State {
 pub fn State.new(dir: str) -> State {
     State {
         dir: dir.clone(), settings: Settings {}, decor: Decor {}, team: [], bench: [], skills: [], about: "", sops: [], kind: "", tools: Tools {}, chats: [], status: [], sessions: [],
-        waiting: [], rounds: [], checks: true, signin: false, signing: false, trial: Trial {}, trying: false, meet: .None, plan: [], plan_new: false, calendar: Calendar {}, calendar_new: false, page_turn: 0, today: "", looked: false, past: [], moves: [], notes: "", standing: [], log: [], books: [], books_new: [], papers: "[]", looks: true, ticket: "", spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
+        waiting: [], rounds: [], checks: true, signin: false, signing: false, trial: Trial {}, trying: false, meet: .None, plan: [], plan_new: false, calendar: Calendar {}, calendar_new: false, page_turn: 0, today: "", looked: false, past: [], moves: [], notes: "", standing: [], log: [], books: [], books_new: [], papers: "[]", looks: true, ticket: "", spent: [], undo: .None, next: 0, seq: 0, closing: false, starts: "", version: "", newest: "", place: "", news_at: 0, news: [],
     }
 }
 
@@ -582,7 +597,8 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     let i = s.slot(job.who)
     // The office was reset while this one was on its way.
     if s.status[i].job != job.id { return out }
-    let stopped = s.status[i].stop
+    // Closing the office stops everybody.
+    let stopped = s.status[i].stop || s.closing
     s.status[i].job = 0
     s.status[i].stop = false
     s.status[i].draft = ""
@@ -604,7 +620,7 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     if text.is_empty() && a.files.len() > 0 { text = "Here is what I have so far." }
     if !text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, if kind == "pass" { "Nothing to add." } else { text }, kind, at, a.files, noted))) }
     if !trouble.is_empty() { out.push((chat.clone(), s.say(chat, job.who, trouble, "trouble", at))) }
-    if stopped && text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, "Stopped.", "trouble", at))) }
+    if stopped && text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, if s.closing { "The office was closed before I had finished." } else { "Stopped." }, "trouble", at))) }
 
     let given: Vec<Handoff> = []
     if job.kind is .Ask && !stopped && trouble.is_empty() {
@@ -727,5 +743,5 @@ pub fn State.view(s: State) -> str {
     let system = system_name()
     let nobody = Coworker.parse("nobody", "")
     let undo = if s.undo is .Some(u) { std.json.encode<Undo>(u) } else { "null" }
-    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"decor\":${std.json.encode<Decor>(s.decor)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"trial\":${std.json.encode<Trial>(s.trial)},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"calendar\":${std.json.encode<Calendar>(s.calendar)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"ticket\":${js(s.ticket)},\"papers\":${s.papers},\"notebooks\":{${std.text.join(books, ",")}},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
+    "{\"seq\":${s.seq},\"system\":\"$system\",\"starts\":\"${s.starts}\",\"version\":\"${s.version}\",\"newest\":\"${s.newest}\",\"place\":${js(s.place)},\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"decor\":${std.json.encode<Decor>(s.decor)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"trial\":${std.json.encode<Trial>(s.trial)},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"calendar\":${std.json.encode<Calendar>(s.calendar)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"ticket\":${js(s.ticket)},\"papers\":${s.papers},\"notebooks\":{${std.text.join(books, ",")}},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
 }

@@ -1,6 +1,7 @@
 // The calendar on the wall: jobs that come back, or that wait for one day. The office starts them by
 // itself while it is open. What was due while it was closed waits for you to say if it is still
 // wanted.
+import { startLink } from './open.js';
 import { el, icon } from './kit.js';
 import { dayOf, noon, weekday, fallsOn, nextDue, momentOf, perWeek, words, longDay, clock, dayName, shifts } from './dates.js';
 
@@ -96,7 +97,7 @@ export function calendarDialog(app) {
     list.replaceChildren(...[part('Still wanted?', missed), part('Planned', rest)].filter(Boolean));
     if (!jobs.length) list.replaceChildren(el('p', { class: 'lead' }, 'Nothing is planned yet. Let someone write the news every morning, or close the books at the end of each month.'));
     const n = jobs.filter((r) => r.on).reduce((sum, r) => sum + perWeek(r) * answers(app, r.who), 0);
-    foot.replaceChildren(el('small', {}, `${open(app)}. What was due while it was closed does not start by itself. It waits for you here.${n ? ` In the next seven days this takes at least ${n} ${n === 1 ? 'answer' : 'answers'} from your AI plan.` : ''}`));
+    foot.replaceChildren(el('small', {}, `${open(app)}. What was due while it was closed does not start by itself. It waits for you here.${n ? ` In the next seven days this takes at least ${n} ${n === 1 ? 'answer' : 'answers'} from your AI plan.` : ''} `, startLink(app, month) ?? ''));
   }
 
   const heard = () => { if (list.isConnected) paint(); else for (const n of ['calendar', 'office']) document.removeEventListener(n, heard); };

@@ -63,6 +63,8 @@ export function handoff(line) {
   // "@marlo, what do you think? One thing: ..." only talks to someone.
   return names.length && names.every((n) => /^[^.,;!?]+$/.test(n) && n.split(' ').length < 4) ? { names, job: m[2] } : null;
 }
+// Whether `word`, in small letters, means `p`. Names from before count too.
+export const goesBy = (p, word) => p.id === word || [p.name, ...(p.was ?? [])].some((n) => n.toLowerCase() === word);
 // Lines that start with `@you:` are questions for the person who runs the office.
 export const forYou = (names, boss) => names.some((n) => ['you', 'boss', 'the boss'].includes(n) || n === boss?.toLowerCase());
 export const questionIn = (text, boss) => text.split('\n').map(handoff).filter((h) => h && forYou(h.names, boss)).at(-1)?.job ?? '';

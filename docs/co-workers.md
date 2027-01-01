@@ -39,6 +39,7 @@ Only `name` is needed. Anything you leave out gets a sensible choice, and looks 
 
 | Line | What it does |
 | --- | --- |
+| `was` | Names they had before. The office fills this in when you change a name, so that the team still understands the old one. |
 | `description` | One sentence. The rest of the team reads it to decide what to pass on. |
 | `access` | `talk` (sees no files), `read` or `write` (the shared folder only), or `full` (can run programs). **Warning:** `full` lets them do nearly anything you can do on this computer, without asking. |
 | `web` | `yes` lets them search the web. |

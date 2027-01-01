@@ -35,6 +35,8 @@ pub struct Coworker {
     /// Things worth asking them, offered as buttons in an empty chat.
     pub ask: Vec<str>,
     pub persona: str,
+    /// Names they had before, newest last.
+    pub was: Vec<str> = [],
 }
 
 @derive(std.Json)
@@ -151,6 +153,7 @@ pub fn Coworker.parse(id: str, text: str) -> Coworker {
         rate: std.num.parse_f64(f.get("rate")) ?? 1.0,
         ask: questions(f),
         persona: f.body.clone(),
+        was: f.list("was"),
     }
 }
 
@@ -185,7 +188,10 @@ pub fn Coworker.to_file(c: Coworker) -> str {
     let desk = if c.desk < DESKS { "desk: ${c.desk}\n" } else { "" }
     let brain = if c.brain.is_empty() { "" } else { "brain: ${c.brain}\n" }
     let model = if c.model.is_empty() { "" } else { "model: ${quoted(c.model)}\n" }
-    "---\nname: ${quoted(c.name)}\nrole: ${quoted(c.role)}\ndescription: ${quoted(c.about)}\naccess: ${c.access}\nweb: ${if c.web { "yes" } else { "no" }}\n${brain}${model}skills: [${std.text.join(c.skills, ", ")}]\n${desk}hair: $hair\nhair_color: \"${color_text(c.looks.hair_color)}\"\nskin: \"${color_text(c.looks.skin)}\"\ntop: \"${color_text(c.looks.top)}\"\nbottom: \"${color_text(c.looks.bottom)}\"\nwears: [${std.text.join(wears, ", ")}]\nwear_color: \"${color_text(c.looks.wear_color)}\"\nkeepsake: $keepsake\npitch: ${c.pitch}\nrate: ${c.rate}\n${asks}---\n\n${c.persona}\n"
+    let was: Vec<str> = []
+    for w in c.was { was.push(quoted(w)) }
+    let before = if was.len() == 0 { "" } else { "was: [${std.text.join(was, ", ")}]\n" }
+    "---\nname: ${quoted(c.name)}\n${before}role: ${quoted(c.role)}\ndescription: ${quoted(c.about)}\naccess: ${c.access}\nweb: ${if c.web { "yes" } else { "no" }}\n${brain}${model}skills: [${std.text.join(c.skills, ", ")}]\n${desk}hair: $hair\nhair_color: \"${color_text(c.looks.hair_color)}\"\nskin: \"${color_text(c.looks.skin)}\"\ntop: \"${color_text(c.looks.top)}\"\nbottom: \"${color_text(c.looks.bottom)}\"\nwears: [${std.text.join(wears, ", ")}]\nwear_color: \"${color_text(c.looks.wear_color)}\"\nkeepsake: $keepsake\npitch: ${c.pitch}\nrate: ${c.rate}\n${asks}---\n\n${c.persona}\n"
 }
 
 pub fn Skill.parse(id: str, text: str) -> Skill {

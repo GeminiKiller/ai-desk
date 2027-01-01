@@ -6,7 +6,10 @@ To open the office
   Linux     run ./ai-desk in this folder
 
 Your browser opens by itself. Keep the small text window open while you use the office. Closing
-that window closes the office.
+that window closes the office. So does "Close the office" in Settings.
+
+Settings can also open AI Desk when you sign in to this computer. Switch that off again before you
+delete this folder.
 
 What is in this folder
   shared    your filing cabinet: what your co-workers make, and files you want them to see.

@@ -65,6 +65,24 @@ if [ -d "$home" ] && [ ! -f "$home/web/index.html" ] && [ -n "$(ls -A "$home")" 
   stop "There is already a folder at $home with other things in it." "Rename that folder, then run the same line again."
 fi
 
+# An open office would go on with the old version, so it has to close first. It can do that itself.
+# One from before version 1.0.2 cannot.
+ask() { curl -s --noproxy '*' -m 5 "$@" 2>/dev/null; }
+is_open() { ask "$door/api/state" | grep -q '"seq":'; }
+door="$(cat "$home/.office/address" 2>/dev/null || true)"
+case "$door" in
+  http://127.0.0.1:*)
+    if is_open; then
+      here="$(cd "$home" && pwd -P | sed 's/[\\"]/\\&/g')"
+      said="$(ask -X POST -H 'X-Office: 1' -d "{\"office\":\"$here\"}" "$door/api/close" || true)"
+      if [ "$said" != "This is another office." ]; then
+        say "Closing your office, to put the new version in."
+        n=0; while is_open && [ "$n" -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+        ! is_open || stop "Your office is still open. Close the small window it runs in, then run the same line again." "Nothing was changed."
+      fi
+    fi ;;
+esac
+
 mkdir -p "$home"
 if [ -f "$home/web/index.html" ]; then
   say "Updating the office in $home. Your team, skills and files stay as they are."

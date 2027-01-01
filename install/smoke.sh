@@ -141,6 +141,15 @@ post decor '{"look":"loft","things":[{"id":1,"kind":"lamp","x":2,"z":3,"turn":0,
 curl -fsS "$at/api/state" | grep -q '"look":"loft"'
 grep -q 'Butter' .office/decor.json
 
+# Names change all together or not at all. The old one still works, and the file keeps it.
+if (post names '{"names":[{"id":"office","name":"Crumb Bakery"},{"id":"bex","name":"Dot"}]}') > /dev/null 2>&1; then echo "Two people with one name"; exit 1; fi
+state | grep -q '"office":""'
+post names '{"names":[{"id":"office","name":"Crumb Bakery"},{"id":"bex","name":"Nina"}]}'
+wait_for '"name":"Nina"'
+state | grep -q '"office":"Crumb Bakery"'
+grep -q 'was: \["Bex"\]' team/bex.md
+grep -q 'Bex is called Nina now' .office/log.jsonl
+
 # Fire someone, reset the office, and undo it. The log and the shared folder must come through.
 echo "mine" > shared/mine.txt
 post fire '{"who":"pim","why":"Too many fonts"}'
@@ -175,4 +184,10 @@ post drop '{"who":"give-a-refund"}'
 [ ! -e company/sops/give-a-refund.md ]
 grep -q 'The reset was undone' .office/log.jsonl
 state | grep -q 'Likes short answers'
+state | grep -q '"office":"Crumb Bakery"'
+
+# It closes when it is asked to, and not when the question is for another office.
+if (post close '{"office":"/somewhere/else"}') > /dev/null 2>&1; then echo "Closed the wrong office"; exit 1; fi
+post close '{}'
+wait "$office"
 echo "The office works."

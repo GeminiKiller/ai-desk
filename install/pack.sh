@@ -9,6 +9,8 @@ rm -f "dist/ai-desk-$kind".*
 mkdir -p "$to"
 cp -R web team bench skills companies shared LICENSE NOTICES.txt install/READ-ME-FIRST.txt "$to/"
 cp "$program" "$to/"
+# Only a version that is released knows its number, and so only that one looks for a newer one.
+case "${GITHUB_REF:-}" in refs/tags/v*) echo "${GITHUB_REF#refs/tags/v}" > "$to/VERSION" ;; esac
 case "$kind" in
   mac) cp "install/Start AI Desk.command" "$to/" ;;
 esac

@@ -18,7 +18,9 @@ curl -fsSL https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.s
 irm https://raw.githubusercontent.com/GeminiKiller/ai-desk/main/install.ps1 | iex
 ```
 
-The office opens in your browser. Nothing else to install, and no account to make. Run the same line again to update; your team and files stay as they are.
+The office opens in your browser. Nothing else to install, and no account to make.
+
+**To update,** run the same line again. It closes the office, puts the new version in and opens it again. Your team, chats and files stay as they are. AI Desk tells you when there is a new version. If you have 1.0.1 or older, close the office yourself first.
 
 The first time, the office takes you through three steps: which company moves in, your name and your AI, and a check that it all works. The check saves a file in the office and in the shared folder, and asks your AI a test question. If something fails, it says what and how to put it right, and it does not go on as if all is well. No AI yet? Choose practice mode to look around. Everyone follows a script there, so nobody can do real work.
 
@@ -53,6 +55,8 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Decorate it.** Press "Decorate" and pick a look: Tropical, Modern, Loft, Paper house or Neon night. Then add things and drag them where you want them. A red ring shows where something cannot stand, because it would block a desk or a door.
 - **Play with what is in it.** Many things do something when you click them. The jukebox plays music and someone comes to dance, the coffee cart gets you a coffee, two people play table tennis, the gong makes everyone cheer. Only people who are free join in, and none of it uses your AI plan.
 - **Keep pets.** Kopi the cat is there from the start. Add a cat, a dog, a rabbit, a tortoise or a duck, up to eight, and give them a colour and a name. Click one to stroke it, give it a treat, throw a ball or see its trick.
+- **Change any name.** Click the pencil beside someone's name in their chat. Or click the name of the office, and change all names in one window: the office, you, the co-workers and the pets. The team still knows the old names, so older notes and SOPs keep making sense.
+- **Let it open by itself.** Settings can open AI Desk when you sign in to your computer, with or without the page. It is off until you switch it on.
 - **Fire them, too.** Open the "..." menu in someone's chat. They pack a box and walk out, the office log keeps the date and your reason, and you can hire them back.
 - **Pin up a notice.** Everyone reads the notice board before each answer, so it is the place for what matters this week. The office log hangs there as well.
 - **Keep what is useful.** Copy a reply, or save a whole chat as a file.
@@ -127,7 +131,15 @@ Each co-worker is one text file, so you can send a friend yours. See [Making co-
 
 **The handbook, the notebooks and what you hand over leave your computer.** The handbook and a person's notebook go along with each of their answers to the AI you chose, like your messages do. So do the files you hand over, and the files in the shared folder that they open for a job. Keep passwords and private details of customers or staff out of them.
 
-**The calendar works only while the office is open.** At the time of a job, AI Desk has to be running and the computer has to be awake. The page in the browser may be closed. What was due while the office was closed, or more than ten minutes ago, does not start by itself: the office asks you whether it is still wanted (`LATE_MS` and `turn_page` in `office/calendar.blood`).
+**The calendar works only while the office is open.** At the time of a job, AI Desk has to be running and the computer has to be awake. The page in the browser may be closed. Settings can open AI Desk when you sign in, but it cannot wake a computer that is asleep. What was due while the office was closed, or more than ten minutes ago, does not start by itself: the office asks you whether it is still wanted (`LATE_MS` and `turn_page` in `office/calendar.blood`).
+
+**Once a day, AI Desk asks GitHub if there is a newer version.** GitHub then sees your internet address, as it does for any visitor: it counts such questions by address ([GitHub](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-unauthenticated-users), "Primary rate limit for unauthenticated users"). It learns nothing else about you, and nothing is fetched or changed by itself (`ask_for_news` in `office/news.blood`). Switch it off in Settings, under "Tell me when there is a new version".
+
+**Switch off "Open AI Desk when I sign in" before you delete the AI Desk folder.** Otherwise your computer keeps an entry for a program that is gone. You can also take it out by hand:
+
+- *Mac:* System Settings, General, Login Items & Extensions ([Apple](https://support.apple.com/guide/mac-help/mtusr003/mac)).
+- *Windows:* Settings, Apps, Startup ([Microsoft](https://support.microsoft.com/en-us/windows/configure-startup-applications-in-windows-115a420a-0bff-4a6f-90e0-1934c844e473)).
+- *Linux:* delete `ai-desk.desktop` in `~/.config/autostart` ([freedesktop.org](https://specifications.freedesktop.org/autostart/latest/), section 2.1).
 
 **The filing cabinet is not a backup.** It is on the same computer as the files. Of each file it keeps the last 50 versions, or fewer if they take more than 200 MB together, and no copies of files over 25 MB (`MAX_VERSIONS`, `MAX_COPIES` and `MAX_COPY` in `office/papers.blood`). A change that you make yourself is seen when someone starts a job or when you open the cabinet, so two quick changes of your own can count as one.
 
@@ -158,7 +170,7 @@ So do not put AI Desk on a server for other people, or sell access to it, with e
 
 If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
 
-**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, a meeting left its jobs and questions on the list, and another made a price list, put a picture in it and noted that the owner wants large letters, and one offered to put a job for every Monday and Thursday on the calendar, and did it when it was started), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, the check of the set-up notices an AI program that is not there, a file is handed over, changed and put back, a job from the calendar is started, and people answer in practice mode, meet, finish a job from the list, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. The jukebox and the gong were checked by measuring the sound, and nobody has listened to them yet. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
+**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, a meeting left its jobs and questions on the list, and another made a price list, put a picture in it and noted that the owner wants large letters, and one offered to put a job for every Monday and Thursday on the calendar, and did it when it was started), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, the check of the set-up notices an AI program that is not there, a file is handed over, changed and put back, a job from the calendar is started, and people answer in practice mode, meet, finish a job from the list, get another name, get hired and fired, and survive a reset. Each system also installs AI Desk, updates it while it is open, and opens it through the same entry that is used when you sign in. Nobody has signed in to a real desktop to see it happen. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. The jukebox and the gong were checked by measuring the sound, and nobody has listened to them yet. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
 
 ## For developers
 

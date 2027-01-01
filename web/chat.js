@@ -1,5 +1,6 @@
 // The chat panel: one conversation at a time, with a co-worker or in the meeting room.
-import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, forLater, withoutHandoffs, withoutNotes, save } from './kit.js';
+import { nameTag } from './names.js';
+import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, forLater, withoutHandoffs, withoutNotes, save, goesBy } from './kit.js';
 import { canHear, voice, voiceDialog, listen, listening, doneTalking, stopListening, speak, hush, obey } from './voice.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
@@ -117,7 +118,7 @@ export class Chat {
     this.root.replaceChildren(
       el('header', {},
         all ? this.pics = el('span', { class: 'pic many' }) : el('span', { class: 'pic' }, app.face(p, 128)),
-        el('div', { class: 'who' }, el('h2', {}, all ? 'Meeting room' : name), this.sub = el('p', {}, p?.role)),
+        all ? el('div', { class: 'who' }, el('h2', {}, 'Meeting room'), this.sub = el('p', {})) : nameTag(app, p),
         all ? this.#roomMenu() : this.#menu(p),
         el('button', { type: 'button', class: 'round', 'aria-label': 'Close the chat', on: { click: () => this.close() } }, icon('close'))),
       this.top = el('div', { class: 'strip' }),
@@ -324,7 +325,7 @@ export class Chat {
       item('screen', `Watch ${p.name}’s screen`, () => screenDialog(app, p.id)),
       item('note', `${p.name}’s notebook`, () => notebookDialog(app, p.id)),
       item('files', `What ${p.name} made`, () => cabinetDialog(app, { who: p.id })),
-      item('edit', `Change ${p.name}`, () => hireDialog(app, { edit: p })),
+      item('edit', 'Change name, job or look', () => hireDialog(app, { edit: p })),
       voice(item),
       item('chat', 'Start a new chat', () => this.#anew()),
       !app.state.preview && item('save', 'Save this chat as a file', () => this.#save(p)),
@@ -450,7 +451,7 @@ export class Chat {
       if (!fenced && !withoutNotes(line) && line.trim()) continue;
       if (m && forLater(m.names)) { flush(); out.append(this.#later(m.job)); continue; }
       if (m && forYou(m.names, this.app.state.settings.boss)) { flush(); out.append(mine(m.job)); continue; }
-      const to = m ? this.app.state.team.filter((p) => p.id !== this.app.open && (m.names.includes(p.id) || m.names.includes(p.name.toLowerCase()))) : [];
+      const to = m ? this.app.state.team.filter((p) => p.id !== this.app.open && m.names.some((n) => goesBy(p, n))) : [];
       if (to.length) { flush(); out.append(...to.map((p) => slip(p, m.job))); }
       else part.push(line);
     }

@@ -49,7 +49,7 @@ export function companyStep(app, all, want, next) {
   } } },
     el('p', { class: 'stage' }, 'Step 1 of 3'),
     el('h2', {}, 'Welcome to your office'),
-    el('p', { class: 'lead' }, 'Who should work here? Pick the team that is closest. You can add and fire people later, or change the whole company.'),
+    el('p', { class: 'lead' }, 'Who should work here? Pick the team that is closest. You can add and fire people later, give them other names, or change the whole company.'),
     cards(app, all, want, paint), about,
     el('div', { class: 'row end stick' }, wrong, el('button', { type: 'submit', class: 'main' }, 'Next')));
 }
