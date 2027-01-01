@@ -18,7 +18,7 @@ flowchart LR
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
-| `tests/` | Checks what the office makes of spoken words (`node tests/orders.mjs`), and when jobs from the calendar are due in five time zones (`node tests/dates.mjs`). On a Mac, `python3 tests/safari.py ./ai-desk` clicks through the office in the real Safari. |
+| `tests/` | Checks what the office makes of spoken words (`node tests/orders.mjs`), and when jobs from the calendar are due in five time zones (`node tests/dates.mjs`), and whether several devices of one person end up with the same office (`node tests/account.mjs`). On a Mac, `python3 tests/safari.py ./ai-desk` clicks through the office in the real Safari. |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
 | `.office/` | Made when you first start: settings, the decoration, chats, notebooks, earlier versions of files, the to-do list, the calendar, the office log and which conversation belongs to whom. |
 
@@ -43,6 +43,16 @@ The tag is also the number of the version: `install/pack.sh` writes it in a file
 ### A version to show people
 
 `preview/build.sh ./ai-desk` makes `dist/preview`, which works on any web host. `preview/office.js` and `preview/papers.js` do the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files on a computer in it: what the team makes there is kept in the browser.
+
+It remembers the office in the browser. As a claude.ai artifact that may use `db` and `user`, it also keeps it in the account of whoever is looking, so that it is there on their other devices (`preview/account.js`):
+
+- Every viewer has a place of their own under `data/users/<their id>/`. Nobody else can read it, and the page writes nowhere else. That is a rule of the artifact and not a lock: whoever can edit the page could change it. Settings say so, and have a switch that takes the office out of the account again.
+- The office is taken apart into small items, such as one line of a chat or one version of a file, each with the time of its last change. Two devices are put together item by item, and for the same item the later change counts. The list of co-workers, the skills, the SOPs and the decoration are one item each, so there the later device counts as a whole.
+- An office in which nothing was changed is never written, so a new device cannot overwrite what is there.
+- Only one of the devices that are open starts a job of the calendar.
+- It holds up to 8 MB for each person. What does not fit stays in the browser, and Settings say so. What you hand over, and the copy for undoing a reset, are never in the account.
+
+On any other web host there is nothing to set up: without `window.claude` the browser keeps the office alone.
 
 ## A reply, step by step
 

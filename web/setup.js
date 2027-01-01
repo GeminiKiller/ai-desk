@@ -57,7 +57,7 @@ function you(app, all) {
 
 // Each thing that has to work, with a tick, a cross or a word of caution.
 const MARK = { good: ['check', 'Works'], bad: ['close', 'Does not work'], warn: ['alert', 'Look at this'], wait: ['', 'Checking'] };
-const row = (state, title, text) => el('li', { data: { state } }, el('span', { class: 'mark', role: 'img', 'aria-label': MARK[state][1] }, MARK[state][0] && icon(MARK[state][0])), el('div', {}, el('b', {}, title), el('p', {}, text)));
+export const row = (state, title, text) => el('li', { data: { state } }, el('span', { class: 'mark', role: 'img', 'aria-label': MARK[state][1] }, MARK[state][0] && icon(MARK[state][0])), el('div', {}, el('b', {}, title), el('p', {}, text)));
 
 function thinker(brain, t) {
   const title = brain === 'practice' ? 'No AI' : brain === 'command' ? 'Your own program' : brainName(brain);
@@ -78,7 +78,8 @@ function checks(app, all, brain) {
   const paint = (t) => {
     const ai = thinker(brain, t), saved = t.saved || t.done;
     const files = app.state.preview
-      ? (t.disk ? ['warn', 'Saving', t.disk] : ['good', 'Saving', 'This browser remembers the office for your next visit.'])
+      ? app.state.account === 'account' ? ['good', 'Saving', 'Your Claude account remembers the office, also for your other devices. Nobody else who opens this page can read it. You can switch that off in Settings.']
+        : (t.disk ? ['warn', 'Saving', t.disk] : ['good', 'Saving', 'This browser remembers the office for your next visit.'])
       : !saved ? ['wait', 'Saving', 'Trying to save a file.'] : t.disk ? ['bad', 'Saving', t.disk] : ['good', 'Saving', 'The office can keep its files on this computer.'];
     const shared = app.state.preview ? null
       : !saved ? ['wait', 'Shared folder', 'Trying to save a file.'] : t.shared ? ['warn', 'Shared folder', t.shared] : ['good', 'Shared folder', 'The team can put files there for you.'];

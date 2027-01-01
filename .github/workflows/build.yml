@@ -46,9 +46,9 @@ jobs:
       - name: Check that the 3D office still builds
         if: matrix.kind == 'linux-x64'
         run: blood build world --emit cdylib --target wasm32-unknown-unknown -o "$RUNNER_TEMP/office.wasm"
-      - name: Check what the office makes of spoken words and dates
+      - name: Check spoken words, dates and the office in a Claude account
         if: matrix.kind == 'linux-x64'
-        run: node tests/orders.mjs && node tests/dates.mjs
+        run: node tests/orders.mjs && node tests/dates.mjs && node tests/account.mjs
       - name: Build
         env:
           CPU: ${{ matrix.cpu }}

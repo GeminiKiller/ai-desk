@@ -3,6 +3,8 @@
 // a claude.ai artifact, replies come from Claude on the viewer's own account. Anywhere else the
 // team follows a script.
 (() => {
+  // See preview/account.js. Until it is here, and where there is no account, this browser keeps the office alone.
+  let account = null;
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
   const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes', 'notebooks', 'calendar'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], decor: ['decor'], settings: ['settings'] };
   const WORDS = { chats: 'chats, notebooks and calendar', team: 'team and skills', company: 'handbook', decor: 'decoration and pets', settings: 'settings and notice' };
@@ -13,11 +15,14 @@
   const web = window.fetch.bind(window), feeds = new Set();
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let s = null, first = null, firms = [], pool = [], sample = null, search = false, looked = false, seq = 0, next = 0;
+  // Numbers of lines, notes and jobs. They come from the clock, so that two devices never use the same one.
+  const number = () => (next = Math.max(next + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000)));
   const waiting = [], rounds = [], running = new Map();
   const goesBy = (p, word) => p.id === word || [p.name, ...(p.was ?? [])].some((n) => n.toLowerCase() === word);
 
   // What is kept in this browser between visits.
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, calendar: s.calendar, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
+  const put = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, calendar: s.calendar, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next, marks: account?.marks() })); } catch { /* private window, or full */ } };
+  const keep = () => { put(); account?.changed(); };
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
   const opened = (async () => {
@@ -27,14 +32,34 @@
     firms = box.companies ?? []; pool = box.pool ?? []; delete box.companies; delete box.pool;
     for (const p of [...box.team, ...box.bench, ...firms.flatMap((c) => c.team)]) p.access = 'talk';
     first = structuredClone(box);
-    s = { ...fresh(), status: {}, meeting: null, log: [], spent: [], undo: null, ...box, ...kept() };
+    const old = kept(), none = { meeting: null, log: [], spent: [], undo: null }, { makeAccount, renumber } = await import('./account.js');
+    if (old && !old.marks) renumber(old);
+    s = { ...fresh(), status: {}, ...none, ...box, ...old };
+    delete s.marks;
     s.settings = { ...fresh().settings, ...s.settings };
     next = s.next ?? 0;
     papers.settle();
     // Whoever was busy when the page closed is not any more, and whoever asked you something still waits.
     for (const t of s.plan) if (t.state === 'doing') t.state = 'todo';
     for (const p of s.team) if (waits(p.id)) status(p.id).doing = ASKS;
+    account = makeAccount({ office: () => s, arrived, store: put, told: () => tell({ kind: 'account', account: account.where }) });
+    account.start(old?.marks, { ...fresh(), ...none, ...structuredClone(first) });
+    if (!window.claude?.use) return;
+    Promise.all([window.claude.use('db'), window.claude.use('user')]).then(([db, user]) => account.open(db, user)).catch(() => account.open(null));
+    // On a new device the office may be in the account already. Showing the set-up first would be wrong.
+    if (!old) await Promise.race([account.answered, wait(5000)]);
   })();
+  addEventListener('pagehide', () => account?.flush());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) account?.flush(); });
+
+  // Another device of the same person has changed something.
+  function arrived() {
+    for (const [who, stop] of running) if (!person(who)) { running.delete(who); stop.abort(); }
+    for (const p of s.team) { const st = status(p.id); if (st.doing === IDLE || st.doing === ASKS) st.doing = waits(p.id) ? ASKS : IDLE; }
+    keep();
+    if (s.decor.set) tell({ kind: 'decor', decor: s.decor });
+    tell({ kind: 'team' });
+  }
 
   if (window.claude?.use) {
     window.claude.use('sample').then(async (it) => {
@@ -74,10 +99,10 @@
   const brain = (p) => (p.brain === 'practice' ? 'practice' : using());
   const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '', steps: [], room: false });
 
-  const papers = window.makePapers({ get s() { return s; }, id: () => ++next, record }, { tell, keep, person, status });
+  const papers = window.makePapers({ get s() { return s; }, id: number, record }, { tell, keep, person, status });
 
   const view = () => ({
-    ...s, papers: papers.cards(), notebooks: papers.books(), ticket: 'preview', shelf: undefined, notes: undefined, past: s.shelf.map(({ lines, ...p }) => ({ ...p, lines: lines.length })), meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, system, folder: '', office: '', using: using(), signing_in: false,
+    ...s, papers: papers.cards(), notebooks: papers.books(), ticket: 'preview', shelf: undefined, notes: undefined, past: s.shelf.map(({ lines, ...p }) => ({ ...p, lines: lines.length })), meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, account: window.claude?.use ? account.where : '', system, folder: '', office: '', using: using(), signing_in: false,
     tools: { claude: sample ? 'here' : '', claude_ready: !!sample, claude_note: 'Uses your own Claude account. It asks you once.', codex: '', chatgpt: '', chatgpt_ready: false, looked },
     brains: Object.fromEntries(s.team.map((p) => [p.id, brain(p)])),
   });
@@ -85,7 +110,7 @@
   function doing(who, n) { const st = status(who); if (st.doing === n) return; st.doing = n; tell({ kind: 'doing', who, doing: n, step: '', room: st.room }); }
 
   function say(chat, who, text, kind, more = {}) {
-    const line = { id: ++next, who, text, at: Date.now(), kind, ...more };
+    const line = { id: number(), who, text, at: Date.now(), kind, ...more };
     const lines = (s.chats[chat] ??= []);
     lines.push(line);
     if (lines.length > 200) lines.shift();
@@ -106,7 +131,7 @@
 
   function addTodo(who, text, from = '', by = '') {
     if (s.plan.length >= 200) s.plan.splice(Math.max(0, s.plan.findIndex((t) => t.state === 'done')), 1);
-    const t = { id: ++next, who, text, state: who === 'you' ? 'asks' : 'todo', from, by, at: Date.now() };
+    const t = { id: number(), who, text, state: who === 'you' ? 'asks' : 'todo', from, by, at: Date.now() };
     s.plan.push(t);
     return t.id;
   }
@@ -127,7 +152,9 @@
 
   // The calendar, as in office/calendar.blood. Here it goes on only while this page is open.
 
-  let days = null, turnAt = 0;
+  let days = null, turnAt = 0, known = false;
+  const begun = new Map();
+  opened.then(() => (window.claude?.use ? account.answered : 0)).then(() => { known = true; });
   const tellCalendar = () => { tell({ kind: 'calendar', calendar: s.calendar }); keep(); };
   const sawWork = (who) => { const mine = s.calendar.jobs.filter((r) => r.who === who && r.unseen); for (const r of mine) r.unseen = 0; if (mine.length) tellCalendar(); };
   const isOver = (r) => r.every === 'once' && days.momentOf(r.days[0], r.at) <= Date.now();
@@ -160,13 +187,19 @@
   }
 
   function turnPage() {
-    if (!s || !days || !looked || !s.calendar.zone.length || Date.now() < turnAt) return;
+    if (!s || !days || !looked || !known || !s.calendar.zone.length || Date.now() < turnAt) return;
     turnAt = Date.now() + 15000;
     for (const r of s.calendar.jobs.filter((x) => x.on)) {
       const due = days.lastDue(r);
       if (!due) continue;
+      if (Date.now() - due <= days.LATE) {
+        // Only one of your devices starts it.
+        if (begun.get(r.id) === due) continue;
+        begun.set(r.id, due);
+        account.mine(r.id).then((mine) => { const now = s.calendar.jobs.find((x) => x.id === r.id); if (mine && now?.on) { now.settled = due; startRepeat(now, false); } });
+        continue;
+      }
       r.settled = due;
-      if (Date.now() - due <= days.LATE) { startRepeat(r, false); continue; }
       r.missed = due;
       if (r.every === 'once') r.on = false;
       tellCalendar();
@@ -180,7 +213,7 @@
       if (!text) return 'Write down what has to be done.';
       if (job.who !== 'all' && !person(job.who)) return 'Choose who does it.';
       if (!job.days.length) return 'Choose at least one day.';
-      const one = { last: 0, todo: 0, ...r, id: r ? r.id : ++next, who: job.who, text, every: job.every, days: job.days, at: job.at, on: true, settled: now, missed: 0, unseen: 0, note: '' };
+      const one = { last: 0, todo: 0, ...r, id: r ? r.id : number(), who: job.who, text, every: job.every, days: job.days, at: job.at, on: true, settled: now, missed: 0, unseen: 0, note: '' };
       if (isOver(one)) return 'That moment is over already. Choose a later one.';
       if (!r && jobs.length >= 50) return 'The calendar is full. Take something off it first.';
       s.calendar.jobs = r ? jobs.map((x) => (x === r ? one : x)) : [...jobs, one];
@@ -275,7 +308,7 @@
   }
 
   // One job at a time for each person, as in office/room.blood.
-  function queue(who, text, kind, round) { waiting.push({ id: ++next, who, text, kind, round }); doing(who, THINKING); queueMicrotask(turn); }
+  function queue(who, text, kind, round) { waiting.push({ id: number(), who, text, kind, round }); doing(who, THINKING); queueMicrotask(turn); }
 
   function turn() {
     for (let i = 0; i < waiting.length;) {
@@ -433,7 +466,7 @@
         trouble = `I did not pass this on. ${overLimit()}`;
         say(chat, job.who, trouble, 'trouble');
       } else if (given.length) {
-        const round = { id: ++next, owner: job.who, left: given.length, answers: [], todo: job.round };
+        const round = { id: number(), owner: job.who, left: given.length, answers: [], todo: job.round };
         rounds.push(round);
         for (const h of given) {
           say(h.to, job.who, `${p.name} asked: ${h.ask}`, 'ask');
@@ -845,6 +878,7 @@
     },
     ...papers.calls,
     check: () => { tell({ kind: 'team' }); return ''; },
+    account: ({ on }) => account.turn(on),
     try: (t) => { s.trial = t; if (t.brain) tryOut(t); return ''; },
   };
 
@@ -859,7 +893,7 @@
     if (name === 'state') return new Response(JSON.stringify(view()), { headers: { 'Content-Type': 'application/json' } });
     const [, who, at] = name.match(/^past\/([\w-]+)\/(\d+)$/) ?? [];
     if (who) return new Response(JSON.stringify(s.shelf.find((p) => p.who === who && p.at === Number(at))?.lines ?? []), { headers: { 'Content-Type': 'application/json' } });
-    const wrong = calls[name] ? calls[name](JSON.parse(options?.body || '{}')) : 'That is only in the version you download.';
+    const wrong = calls[name] ? await calls[name](JSON.parse(options?.body || '{}')) : 'That is only in the version you download.';
     return new Response(wrong || null, { status: wrong ? 400 : 204 });
   };
   setInterval(turnPage, 3000);

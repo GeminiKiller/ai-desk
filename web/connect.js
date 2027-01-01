@@ -7,6 +7,7 @@ import { complain, copyText, el, icon } from './kit.js';
 import { resetDialog } from './board.js';
 import { canHear, voiceDialog } from './voice.js';
 import { LAYOUTS, layoutOf, PLACE, POST } from './world.js';
+import { row } from './setup.js';
 
 export const brainName = (b) => ({ claude: 'Claude', chatgpt: 'ChatGPT', command: 'your own program', practice: 'practice mode' }[b] ?? b);
 
@@ -173,6 +174,37 @@ function seating(app, want) {
 }
 
 // Messages from the computer itself, for when the office is behind another window.
+// Where the office of the preview is kept. The real office keeps everything on the computer.
+const KEPT = {
+  looking: ['wait', 'One moment', 'Looking whether your Claude account can keep this office.'],
+  account: ['good', 'In your Claude account, and in this browser', 'Open this page on another computer or phone with the same account, and your team, chats, notebooks and files are there. Photos and documents that you hand over are not kept.'],
+  off: ['warn', 'Only in this browser', 'Another device does not have it, and it is gone when you clear this browser.'],
+  browser: ['warn', 'Only in this browser', 'Your Claude account cannot keep it here, for example because you are not signed in, or may only look at this page.'],
+  trouble: ['warn', 'In this browser for now', 'Your Claude account does not answer at the moment. What is new goes there as soon as it does.'],
+  full: ['warn', 'Not everything fits in your Claude account', 'What is missing there is still in this browser. Take out old files and talks to make room.'],
+};
+function keeping(app) {
+  if (!app.state.account) return null;
+  const at = el('div', { class: 'keeping', 'aria-live': 'polite' });
+  const paint = () => {
+    if (at.isConnected || !at.childNodes.length) {
+      const where = app.state.account, [state, title, text] = KEPT[where], can = where !== 'looking' && where !== 'browser';
+      const box = el('input', { type: 'checkbox', checked: where !== 'off', on: { change: async () => {
+        box.disabled = true;
+        try { await app.call('account', { on: box.checked }); app.note(box.checked ? 'This office is in your Claude account again.' : 'Taken out of your Claude account. It is still in this browser.'); }
+        catch (e) { app.note(e.message, true); }
+        paint();
+      } } });
+      at.replaceChildren(
+        el('ul', { class: 'checks' }, row(state, title, text)),
+        can && el('label', { class: 'tick' }, box, el('span', {}, el('b', {}, 'Keep this office in my Claude account'), 'Nobody else who opens this page can read it. A warning: that is a rule of this page, and whoever can edit the page could change it. Without the tick it is taken out of the account, and every device keeps only its own copy.')));
+    } else document.removeEventListener('account', paint);
+  };
+  document.addEventListener('account', paint);
+  paint();
+  return [el('h3', {}, 'Where this office is kept'), at];
+}
+
 function knocking(app) {
   if (app.state.preview || !('Notification' in window)) return null;
   const box = el('input', { type: 'checkbox', checked: localStorage.getItem('knock') === 'yes' && Notification.permission === 'granted', on: { change: async () => {
@@ -228,6 +260,7 @@ export function settingsDialog(app) {
     el('button', { type: 'button', class: 'link', on: { click: () => namesDialog(app) } }, 'Change the names of the office, the co-workers and the pets'),
     !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
     el('label', { class: 'field' }, el('span', {}, 'Most answers in 24 hours'), limit, el('small', {}, `Keeps the team from using up your AI plan. ${used} so far in the last 24 hours. Practice mode does not count.`)),
+    keeping(app),
     knocking(app),
     startSwitch(app),
     app.state.version && el('label', { class: 'tick' }, news, el('span', {}, el('b', {}, 'Tell me when there is a new version'), 'Once a day, AI Desk asks GitHub, where its versions are. GitHub then sees your internet address, and nothing else about you.')),

@@ -7,7 +7,7 @@ out="$PWD/dist/preview"
 rm -rf "$out"
 mkdir -p "$out"
 cp -R web/. "$out/"
-cp preview/office.js preview/papers.js "$out/"
+cp preview/office.js preview/papers.js preview/account.js "$out/"
 
 # The team as the real server reads it from the files.
 place="$(mktemp -d)"

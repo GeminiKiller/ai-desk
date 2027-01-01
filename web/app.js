@@ -175,6 +175,9 @@ function hear(e) {
     desks();
     steps(app);
     document.dispatchEvent(new CustomEvent('papers'));
+  } else if (e.kind === 'account') {
+    s.account = e.account;
+    document.dispatchEvent(new CustomEvent('account'));
   } else if (e.kind === 'log') {
     s.log = [...s.log, e.entry].slice(-200);
   } else if (e.kind === 'book') {
