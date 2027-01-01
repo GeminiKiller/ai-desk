@@ -3,6 +3,10 @@
 /// The server listens only on this computer, but any web page you visit can still try to talk to
 /// it. So each request must name this address as its host, which stops a site that points its own
 /// name here, and each change must carry a header that a foreign page can't send.
+///
+/// Files from the shared folder are shown under an address with random numbers in it. A page that a
+/// co-worker made runs there in a box of its own: it can show itself, and nothing else. It cannot
+/// reach the office, other files as text, or the internet.
 namespace office
 
 priv const R_STATE: u32 = 1
@@ -11,8 +15,17 @@ priv const R_POST: u32 = 3
 priv const R_FILE: u32 = 4
 priv const R_PAST: u32 = 5
 priv const R_COMPANIES: u32 = 6
+priv const R_PAPERS: u32 = 7
+priv const R_GIVE: u32 = 8
+priv const R_SHOW: u32 = 9
 
-@derive(std.Json) priv struct Say { to: str, text: str, spoken: bool = false }
+priv const PAGE_RULES: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+priv const SHOWN_RULES: str = "sandbox allow-scripts allow-modals; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+
+@derive(std.Json) priv struct Say { to: str, text: str, spoken: bool = false, files: Vec<str> = [], words: str = "" }
+@derive(std.Json) priv struct Back { path: str, version: u64 }
+@derive(std.Json) priv struct Paths { paths: Vec<str> }
+@derive(std.Json) priv struct Page { who: str, act: str, id: u64 = 0, text: str = "" }
 @derive(std.Json) priv struct Meet { text: str, who: Vec<str>, rounds: u64 = 1 }
 @derive(std.Json) priv struct Who { who: str }
 @derive(std.Json) priv struct Jobs { act: str, ids: Vec<u64> = [], who: str = "", text: str = "" }
@@ -29,16 +42,19 @@ pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.S
         b.add_with_plan(http.Method.Get, "/api/feed", R_FEED, http.BodyPlan.Discard)?
         b.add_with_plan(http.Method.Get, "/api/past/{who}/{at}", R_PAST, http.BodyPlan.Discard)?
         b.add_with_plan(http.Method.Get, "/api/companies", R_COMPANIES, http.BodyPlan.Discard)?
-        b.add_with_plan(http.Method.Post, "/api/{call}", R_POST, http.BodyPlan.Buffer {})?
+        b.add_with_plan(http.Method.Get, "/api/papers", R_PAPERS, http.BodyPlan.Discard)?
+        b.add_with_plan(http.Method.Post, "/api/give", R_GIVE, http.BodyPlan.Buffer { max_bytes: .Some(MAX_COPY) })?
+        b.add_with_plan(http.Method.Post, "/api/{call}", R_POST, http.BodyPlan.Buffer { max_bytes: .Some(1_048_576) })?
+        b.add_with_plan(http.Method.Get, "/show/{ticket}/{version}/*file", R_SHOW, http.BodyPlan.Discard)?
         b.add_with_plan(http.Method.Get, "/*file", R_FILE, http.BodyPlan.Discard)?
     }
 
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
-        if allowed(req, port, meta.route_id == R_POST) { .Proceed } else { .Reply(http.Response.text(403, "This office only answers its own page.")) }
+        if allowed(req, port, meta.route_id) { .Proceed } else { .Reply(http.Response.text(403, "This office only answers its own page.")) }
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if !allowed(req, port, meta.route_id == R_POST) { return .Reply(http.Response.text(403, "This office only answers its own page.")) }
+        if !allowed(req, port, meta.route_id) { return .Reply(http.Response.text(403, "This office only answers its own page.")) }
         match meta.route_id {
             1 => .Reply(http.Response.bytes(200, std.bytes.of_str(Room.view())).with_content_type("application/json"))
             2 => {
@@ -59,27 +75,75 @@ pub layer Exchange.Page(web: str, port: u16): http.Exchange needs { Room, http.S
                 .Reply(http.Response.bytes(200, std.bytes.of_str(Room.past(req.param(0) ?? "", at ?? 0))).with_content_type("application/json"))
             }
             6 => .Reply(http.Response.bytes(200, std.bytes.of_str(Room.companies())).with_content_type("application/json"))
+            7 => .Reply(http.Response.bytes(200, std.bytes.of_str(Room.papers())).with_content_type("application/json"))
+            8 => {
+                let name = plain(req.header("X-Name") ?? "")
+                let (wrong, path) = if req.body_bytes().len() == 0 { ("There is nothing in that file.", "") } else { Room.give(name ?? "file", req.body_bytes().to_vec()) }
+                .Reply(if wrong.is_empty() { http.Response.bytes(200, std.bytes.of_str(js(path))).with_content_type("application/json") } else { http.Response.text(400, wrong) })
+            }
+            9 => .Reply(show(req))
             _ => .Reply(http.Response.status(meta.match_status))
         }
     }
 
-    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let shown = meta.route_id == R_SHOW
         for (name, value) in [
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
-            ("Cross-Origin-Resource-Policy", "same-origin"),
+            // A page in its own box counts as a stranger, also to the pictures beside it.
+            ("Cross-Origin-Resource-Policy", if shown { "cross-origin" } else { "same-origin" }),
             ("Cache-Control", "no-cache"),
-            ("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+            ("Content-Security-Policy", if shown { SHOWN_RULES } else { PAGE_RULES }),
         ] {
             let _: Option<()> = try head.headers.set(name, value)
         }
     }
 }
 
+/// One file from the shared folder, as it is now or as it was in an earlier version.
+priv fn show(req: http.Request) -> http.Response needs { Room, std.sys.Fs } {
+    let gone = http.Response.text(404, "This file is not in the shared folder any more.")
+    let ticket = Room.ticket()
+    if ticket.is_empty() || (req.param(0) ?? "") != ticket { return gone }
+    let raw = req.param(2) ?? return gone
+    let path = plain(raw) ?? return gone
+    if path.contains("\\") || path.contains(":") { return gone }
+    for part in path.split("/") { if part.starts_with(".") { return gone } }
+    let version: Option<u64> = try std.num.parse_u64(req.param(1) ?? "")
+    if version is .Some(v) {
+        if Room.copy_of(path, v) is .Some(bytes) { return http.Response.bytes(200, for_print(req, path, bytes)).with_content_type(kind_of_file(path)) }
+    }
+    if req.query().len() > 0 && !Room.on_disk(path).is_empty() {
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read(Room.on_disk(path))
+        return http.Response.bytes(200, for_print(req, path, bytes ?? return gone)).with_content_type(kind_of_file(path))
+    }
+    let root: Option<str> = try std.sys.Fs.resolve(Room.folder())
+    http.serve_file(std.path.OsPath.from_str(root ?? return gone), raw, req, http.FileOptions { index: .None, max_buffered_bytes: 64_000_000 })
+}
+
+/// `caf%C3%A9` as `café`.
+priv fn plain(text: str) -> Option<str> {
+    let bytes: Option<Vec<u8>> = try std.enc.percent_decode_bytes(std.bytes.of_str(text))
+    try std.bytes.to_str(bytes ?? return .None)
+}
+
+/// A web page that opens the print window by itself, if that was asked for.
+priv fn for_print(req: http.Request, path: str, bytes: Vec<u8>) -> Vec<u8> {
+    let out = bytes.clone()
+    if (std.bytes.to_str(req.query()) ?? "") == "print" && (ending(path) is "html" | "htm") {
+        for b in std.bytes.of_str("\n<script>addEventListener('load', () => setTimeout(print, 200))</script>\n") { out.push(b) }
+    }
+    out
+}
+
 /// Whether the request comes from the office's own page.
-priv fn allowed(req: http.Request, port: u16, changes: bool) -> bool {
+priv fn allowed(req: http.Request, port: u16, route: u32) -> bool {
+    let changes = route == R_POST || route == R_GIVE
     let host = req.header("Host") ?? return false
     if host != "127.0.0.1:$port" && host != "localhost:$port" { return false }
+    // What a page in its own box asks for carries no name, and its address is a secret.
+    if route == R_SHOW { return true }
     if req.header("Origin") is .Some(from) {
         if from != "http://127.0.0.1:$port" && from != "http://localhost:$port" { return false }
     }
@@ -92,7 +156,7 @@ priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Pr
     match name {
         "say" => {
             let m = std.json.decode_bytes<Say>(body) ?? return bad
-            Room.say(m.to, m.text, m.spoken)
+            Room.say(m.to, m.text, m.spoken, m.files, m.words)
         }
         "meet" => { let m = std.json.decode_bytes<Meet>(body) ?? return bad; Room.meet(m.text, m.who, m.rounds) }
         "todo" => { let m = std.json.decode_bytes<Jobs>(body) ?? return bad; Room.todo(m.act, m.ids, m.who, m.text) }
@@ -116,6 +180,19 @@ priv fn call(name: str, body: [u8]) -> str needs { Room, std.sys.Env, std.sys.Pr
         "try" => { let m = std.json.decode_bytes<Trial>(body) ?? return bad; Room.try_out(m) }
         "signin" => { Room.sign_in(); "" }
         "folder" => { open_for_user(Room.folder()); "" }
+        "look" => { Room.look_round(); "" }
+        "looked" => { let m = std.json.decode_bytes<Paths>(body) ?? return bad; Room.looked(m.paths); "" }
+        "back" => { let m = std.json.decode_bytes<Back>(body) ?? return bad; Room.put_back(m.path, m.version) }
+        "note" => { let m = std.json.decode_bytes<Page>(body) ?? return bad; Room.edit_book(m.act, m.who, m.id, m.text) }
+        "open" => {
+            let m = std.json.decode_bytes<Paths>(body) ?? return bad
+            if m.paths.len() != 1 { return bad }
+            let where = Room.on_disk(m.paths[0])
+            if where.is_empty() { return "This file is not in the shared folder any more." }
+            // A file that could run by itself is only shown in its folder.
+            open_for_user(if safe_to_open(where) { where } else { Room.folder() })
+            ""
+        }
         _ => "The office does not know how to do that.",
     }
 }

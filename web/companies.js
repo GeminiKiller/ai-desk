@@ -78,7 +78,7 @@ export async function companyDialog(app) {
       el('ul', { class: 'people' }, c.team.map((p) => el('li', { title: p.about }, soonFace(app, p, 72), el('span', {}, el('b', {}, p.name), el('i', {}, p.role))))),
       c.sops.length > 0 && el('p', {}, el('b', {}, 'They bring these SOPs: '), `${c.sops.map((x) => x.name).join(', ')}.`),
       word(c),
-      !same && el('p', { class: 'careful' }, el('b', {}, 'What happens'), ` The ${s.team.length === 1 ? 'person' : `${s.team.length} people`} here now stop working and wait under "Add a co-worker". Your chats, meetings and to-do list (${said === 1 ? '1 message' : `${said} messages`}, ${s.plan.length === 1 ? '1 job' : `${s.plan.length} jobs`}) and your handbook are put away. Your name, the choice of AI, the notice board${s.preview ? '' : ' and the shared folder'} stay. You can undo it on the notice board, until the next reset or change.`),
+      !same && el('p', { class: 'careful' }, el('b', {}, 'What happens'), ` The ${s.team.length === 1 ? 'person' : `${s.team.length} people`} here now stop working and wait under "Add a co-worker". Your chats, the notebooks, meetings and to-do list (${said === 1 ? '1 message' : `${said} messages`}, ${s.plan.length === 1 ? '1 job' : `${s.plan.length} jobs`}) and your handbook are put away. Your name, the choice of AI, the notice board${s.preview ? '' : ' and the shared folder'} stay. You can undo it on the notice board, until the next reset or change.`),
     ].filter(Boolean));
   };
   app.dialog((shut) => el('form', { class: 'sheet', on: { submit: async (e) => {
@@ -131,7 +131,7 @@ export function fillIn(app, title = 'Tell them about your company') {
     el('p', { class: 'lead' }, 'Fill in what you know, so that they work for your company and not for just any company. The text goes in the handbook, and you can change it there.'),
     el('div', { class: 'blanks' }, text.split(/\n{2,}/).map((p) => el('p', {}, line(p)))),
     left,
-    el('div', { class: 'row end stick' }, wrong, el('button', { type: 'button', on: { click: () => { shut(); app.note(`${fields.length} things about your company are still empty. You find them under Handbook.`, true); } } }, 'Later'), save)));
+    el('div', { class: 'row end stick' }, wrong, el('button', { type: 'button', on: { click: () => { shut(); app.note('That can wait. You find it in the handbook when you are ready.'); } } }, 'Later'), save)));
   count();
 }
 

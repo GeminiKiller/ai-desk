@@ -1,5 +1,5 @@
 // The chat panel: one conversation at a time, with a co-worker or in the meeting room.
-import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, withoutHandoffs } from './kit.js';
+import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, withoutHandoffs, withoutNotes } from './kit.js';
 import { canHear, voice, voiceDialog, listen, listening, doneTalking, stopListening, speak, hush, obey } from './voice.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
@@ -8,6 +8,10 @@ import { fireDialog } from './board.js';
 import { sopDialog, sopIn } from './handbook.js';
 import { answerBox, jobStrip } from './plan.js';
 import { screenDialog } from './screens.js';
+import { fileCards, linkFiles, cabinetDialog } from './files.js';
+import { notebookDialog, notesOf } from './notebook.js';
+import { wordsIn, droppedFiles } from './hand.js';
+import { did } from './job.js';
 
 const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -30,6 +34,8 @@ export class Chat {
     this.app = app;
     this.root = root;
     this.typed = new Map();
+    // Files that go along with the next message, by who it is for.
+    this.held = new Map();
     // Who stays at their desk, and how the next meeting goes.
     this.away = new Set();
     this.way = Number(localStorage.getItem('way')) || 2;
@@ -39,6 +45,15 @@ export class Chat {
     // An earlier chat that you are reading, or `list` for the list of them.
     this.old = null;
     document.addEventListener('speaking', (e) => { this.reading = e.detail; this.#soon(); });
+    // A file can be dropped anywhere on the chat.
+    let over = 0;
+    const dragged = (e) => e.dataTransfer?.types.includes('Files') && this.app.open && !this.old;
+    root.addEventListener('dragenter', (e) => { if (dragged(e)) { e.preventDefault(); over++; root.classList.add('dropping'); } });
+    root.addEventListener('dragover', (e) => { if (dragged(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+    root.addEventListener('dragleave', () => { if (over && !--over) root.classList.remove('dropping'); });
+    root.addEventListener('drop', (e) => { over = 0; root.classList.remove('dropping'); if (dragged(e)) { e.preventDefault(); this.hold(droppedFiles(this.app, e.dataTransfer)); } });
+    // A picture from the clipboard, such as a screenshot.
+    root.addEventListener('paste', (e) => { const files = [...(e.clipboardData?.files ?? [])]; if (files.length && this.box?.contains(e.target)) { e.preventDefault(); this.hold(files); } });
   }
 
   get person() { return this.app.person(this.app.open); }
@@ -82,6 +97,11 @@ export class Chat {
     const { app } = this, all = app.open === 'all', p = this.person;
     const name = all ? 'the meeting room' : p.name;
     this.log = el('div', { class: 'log', role: 'log', 'aria-label': `Chat with ${name}`, tabIndex: 0 });
+    // A bar above the box, such as the one that says who waits for you, takes room from the list. What
+    // was said last stays in sight.
+    let end = true;
+    this.log.addEventListener('scroll', () => { end = this.#near(); }, { passive: true });
+    new ResizeObserver(() => { if (end && !this.old) this.log.scrollTop = this.log.scrollHeight; }).observe(this.log);
     this.box = el('textarea', {
       rows: 1, placeholder: `Write to ${name}`, 'aria-label': `Message to ${name}`, value: this.typed.get(app.open) ?? '',
       on: {
@@ -89,7 +109,9 @@ export class Chat {
         keydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#send(); } },
       },
     });
-    this.button = el('button', { type: 'button', class: 'send', on: { click: () => (this.waiting && !this.box.value.trim() ? app.quiet('stop', { who: app.open }) : this.#send()) } });
+    this.button = el('button', { type: 'button', class: 'send', on: { click: () => (this.button.classList.contains('stop') ? app.quiet('stop', { who: app.open }) : this.#send()) } });
+    this.clip = el('input', { type: 'file', multiple: true, hidden: true, on: { change: () => { this.hold([...this.clip.files]); this.clip.value = ''; } } });
+    this.hands = el('div', { class: 'held' });
     this.mic = canHear && el('button', { type: 'button', class: 'mic', on: { click: () => this.hear() } }, icon('mic'));
     this.root.replaceChildren(
       el('header', {},
@@ -101,14 +123,35 @@ export class Chat {
       this.log,
       this.tray = el('div', { class: 'tray' }),
       this.form = el('form', { on: { submit: (e) => { e.preventDefault(); this.#send(); }, pointerdown: (e) => { if (!this.button.contains(e.target)) this.#hold(); }, keydown: () => this.#hold() } },
-        el('div', { class: 'write' }, this.box, this.mic, this.button),
+        this.hands,
+        el('div', { class: 'write' }, this.clipper = el('button', { type: 'button', class: 'mic', title: 'Add a photo or file', 'aria-label': 'Add a photo or file', on: { click: () => this.clip.click() } }, icon('clip')), this.clip, this.box, this.mic, this.button),
         this.soon = el('p', { class: 'soon', role: 'status', hidden: true }),
         this.foot = el('small', {}, !all && this.#foot())));
+    this.root.dataset.drop = all ? 'Drop it here for everyone' : `Drop it here for ${name}`;
+    this.#hands();
     this.#fill();
     if (all) this.meeting(); else this.planned();
     this.#grow();
     this.busy(app.open);
     this.#soon();
+  }
+
+  // Keeps files ready to go with the next message to whoever you are talking to.
+  hold(files) {
+    const to = this.app.open;
+    if (!to || !files.length) return;
+    const all = [...(this.held.get(to) ?? []), ...files];
+    if (all.length > 10) this.app.note('Ten files at a time is the most. The first ten are ready.');
+    this.held.set(to, all.slice(0, 10));
+    this.#hands();
+    this.busy(to);
+    this.box.focus({ preventScroll: true });
+  }
+
+  #hands() {
+    const to = this.app.open, files = this.held.get(to) ?? [];
+    this.hands.replaceChildren(...files.map((f) => el('span', {}, icon('clip'), el('b', {}, f.name), el('button', { type: 'button', 'aria-label': `Leave out ${f.name}`, on: { click: () => { this.held.set(to, files.filter((x) => x !== f)); this.#hands(); this.busy(to); } } }, icon('close')))));
+    this.hands.hidden = !files.length;
   }
 
   // Listens, and puts what you say in the box. `again` is for when it goes on by itself.
@@ -198,10 +241,11 @@ export class Chat {
     const busy = !!m && (m.quick || m.writing);
     this.sub.textContent = m ? `${m.who.length} ${m.who.length === 1 ? 'person' : 'people'} in here` : 'Nobody in here';
     this.pics.replaceChildren(...(m ? m.who.map(app.known).filter(Boolean) : this.guests).slice(0, 3).map((q) => app.face(q, 80)));
-    this.box.placeholder = !m ? 'What is the meeting about?' : busy ? 'Wait until they are done' : 'Say something, and the next one hears it';
+    this.box.placeholder = !m ? 'What is the meeting about?' : busy ? 'Wait until they are done' : 'Say something to the room';
     this.box.disabled = busy;
     this.button.disabled = busy;
     if (this.mic) this.mic.disabled = busy;
+    this.clipper.disabled = busy;
     this.tray.replaceChildren(...(m ? this.#floor(m, now) : this.#invite()));
     this.foot.replaceChildren(...(m ? [] : [this.#price()].flat()));
     this.#soon();
@@ -277,6 +321,8 @@ export class Chat {
     });
     return this.#more(p.name, (item) => [
       item('screen', `Watch ${p.name}’s screen`, () => screenDialog(app, p.id)),
+      item('note', `${p.name}’s notebook`, () => notebookDialog(app, p.id)),
+      item('files', `What ${p.name} made`, () => cabinetDialog(app, { who: p.id })),
       item('edit', `Change ${p.name}`, () => hireDialog(app, { edit: p })),
       voice(item),
       item('chat', 'Start a new chat', () => this.#anew()),
@@ -325,24 +371,30 @@ export class Chat {
     const { app } = this, time = when(l.at);
     if (l.kind === 'end') return el('p', { class: 'msg aside', title: time }, l.text);
     if (l.kind === 'answer') { const [q, ...rest] = l.text.split('\n\n'); return el('div', { class: 'msg you', title: time }, el('small', {}, q), prose(rest.join('\n\n'))); }
-    if (l.who === 'you') return el('div', { class: 'msg you', title: time }, prose(l.text));
+    if (l.who === 'you') return l.files?.length ? el('div', { class: 'gave', title: time }, fileCards(app, l.files, true), el('div', { class: 'msg you' }, linkFiles(app, el('div', {}, prose(l.text))))) : el('div', { class: 'msg you', title: time }, linkFiles(app, el('div', {}, prose(l.text))));
     const from = app.known(l.who);
     if (l.kind === 'trouble') return el('div', { class: 'msg trouble', title: time }, app.open === 'all' && el('b', {}, from?.name ?? l.who), prose(l.text));
     if (l.kind === 'ask') return el('div', { class: 'msg pass', title: time }, from && app.face(from, 56), el('div', {}, prose(l.text)));
     if (l.kind === 'team') {
       return el('details', { class: 'msg team', title: time },
         el('summary', {}, from && app.face(from, 56), el('span', {}, el('b', {}, `${from?.name ?? l.who} answered`), el('i', {}, plain(l.text).slice(0, 90)))),
-        el('div', {}, prose(l.text)));
+        el('div', {}, prose(l.text), fileCards(app, l.files, false, l.text)));
     }
     if (l.kind === 'pass') return el('p', { class: 'msg aside', title: time }, `${from?.name ?? l.who} has nothing to add.`);
     if (l.kind === 'notes') return this.#notes(l, from, time);
-    const room = app.open === 'all', body = el('div', {}, room ? prose(this.names(l.text)) : this.#reply(l.text));
+    const room = app.open === 'all', body = linkFiles(app, el('div', {}, room ? prose(this.names(l.text)) : this.#reply(l.text)));
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': `Copy what ${from?.name ?? l.who} said`, on: { click: () => copyReply(room ? this.names(l.text) : l.text, body, copy) } }, 'Copy');
     if (!room) {
       const sop = sopIn(l.text);
-      return el('div', { class: 'msg', title: time }, body, copy, sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'));
+      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), this.#noted(l), copy, sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'));
     }
-    return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, copy));
+    return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, fileCards(app, l.files, false, l.text), copy));
+  }
+
+  // What they wrote down about you, with the way to correct it.
+  #noted(l) {
+    if (!l.noted?.length || !this.person) return null;
+    return el('button', { type: 'button', class: 'noted', title: 'Open the notebook', on: { click: () => notebookDialog(this.app, l.who) } }, icon('note'), el('span', {}, el('b', {}, 'Wrote down'), l.noted.join(' ')));
   }
 
   // In the meeting room people write `@otto` to call on someone. You read the name.
@@ -382,6 +434,7 @@ export class Chat {
     for (const line of text.split('\n')) {
       if (/^\s*```/.test(line)) fenced = !fenced;
       const m = !fenced && handoff(line);
+      if (!fenced && !withoutNotes(line) && line.trim()) continue;
       if (m && forYou(m.names, this.app.state.settings.boss)) { flush(); out.append(mine(m.job)); continue; }
       const to = m ? this.app.state.team.filter((p) => p.id !== this.app.open && (m.names.includes(p.id) || m.names.includes(p.name.toLowerCase()))) : [];
       if (to.length) { flush(); out.append(...to.map((p) => slip(p, m.job))); }
@@ -493,7 +546,7 @@ export class Chat {
       const near = this.#near(), here = now.room === room;
       // They may still be busy with something in another room.
       const doing = !here && now.doing > DOING.thinking ? (room ? `${p.name} finishes something else first` : `${p.name} is speaking in the meeting room`) : now.step || (now.draft ? '' : room && app.state.meeting.writing ? `${p.name} is writing the notes` : `${p.name} is thinking`);
-      const parts = [here && now.draft && (room ? prose(this.names(now.draft)) : this.#reply(now.draft)), doing && el('p', { class: 'step' }, doing)].filter(Boolean);
+      const parts = [here && now.draft && (room ? prose(this.names(withoutNotes(now.draft))) : this.#reply(now.draft)), doing && el('p', { class: 'step' }, doing)].filter(Boolean);
       if (this.live?.dataset.who !== id) { this.live?.remove(); this.live = null; }
       if (!this.live) {
         this.words = room ? el('div') : null;
@@ -510,7 +563,7 @@ export class Chat {
     if (app.open === 'all') this.waiting = false;
     else if (who === app.open) { const d = app.status(who).doing; this.waiting = d > 0 && d < DOING.ready; this.draft(who); this.planned(); }
     else return;
-    const stop = this.waiting && !this.box.value.trim();
+    const stop = this.waiting && !this.box.value.trim() && !this.held.get(app.open)?.length;
     this.button.replaceChildren(icon(stop ? 'stop' : 'send'));
     this.button.setAttribute('aria-label', stop ? `Stop ${this.person?.name}` : 'Send');
     this.button.title = stop ? 'Stop' : 'Send';
@@ -528,8 +581,10 @@ export class Chat {
   }
 
   async #send() {
-    const { app } = this, text = this.box.value.trim(), to = app.open;
-    if (!text) { this.box.focus(); return; }
+    const { app } = this, text = this.box.value.trim(), to = app.open, files = this.held.get(to) ?? [];
+    if (!text && !files.length) { this.box.focus(); return; }
+    if (this.sending) return;
+    if (to === 'all' && !text) { app.note('Say what the meeting is about as well.'); this.box.focus(); return; }
     if (to === 'all' && !app.state.meeting && !this.guests.length) { app.note('Choose who comes in first.'); return; }
     const spoken = this.voiced;
     this.#hold();
@@ -538,12 +593,41 @@ export class Chat {
     this.byVoice = spoken ? to : null;
     this.box.value = '';
     this.typed.delete(to);
+    this.held.delete(to);
+    this.#hands();
     this.#grow();
     hush();
     const call = to === 'all' && !app.state.meeting;
     // Once people are in the room, what they say matters more than who was called.
     if (call) this.planning = undefined;
-    try { await (call ? app.call('meet', { text, who: this.guests.map((p) => p.id), rounds: this.guests.length < 2 ? 1 : this.way }) : app.call('say', { to, text, spoken })); }
-    catch { if (app.open === to && !this.box.value) { this.box.value = text; this.#grow(); } this.typed.set(to, text); }
+    const meet = call && { who: this.guests.map((p) => p.id), rounds: this.guests.length < 2 ? 1 : this.way };
+    if (await this.give(to, text, files, { spoken, meet })) return;
+    if (app.open === to && !this.box.value) { this.box.value = text; this.#grow(); }
+    this.typed.set(to, text);
+    if (files.length) { this.held.set(to, files); if (app.open === to) { this.#hands(); this.busy(to); } }
+  }
+
+  // Hands over files and a message. Says whether it went out. `meet` starts a meeting with it.
+  async give(to, text, files = [], { spoken = false, meet = null } = {}) {
+    const { app } = this, p = app.person(to), talks = p?.access === 'talk';
+    this.sending = true;
+    try {
+      const words = to === 'all' ? '' : await wordsIn(files, talks);
+      // Somebody who only talks sees none of the files. Their words can still go along as text.
+      if (files.length && talks && !words && !app.state.preview) {
+        this.#ask(`Let ${p.name} read files?`, `${p.name} can only talk now, and sees none of your files. To look at ${files.length === 1 ? files[0].name : 'these files'}, ${p.name} has to be able to read the shared folder.`, 'Yes, let them read', async () => {
+          try { await app.call('hire', { person: { ...p, access: 'read' }, replacing: true }); } catch { return; }
+          app.note(`${p.name} can read the shared folder now. Send it once more.`);
+        });
+        return false;
+      }
+      const names = [];
+      for (const f of files) { const name = await app.put(f); if (!name) return false; names.push(name); }
+      if (to === 'all' && names.length) text = `${text}\n\n${names.length === 1 ? 'The file is' : 'The files are'} in the shared folder: ${names.map((n) => `\`${n}\``).join(', ')}`;
+      if (meet) await app.call('meet', { ...meet, text }); else await app.call('say', { to, text, spoken, files: to === 'all' ? [] : names, words });
+      if (names.length) app.caught?.(to);
+      did(app, 'gave');
+      return true;
+    } catch { return false; } finally { this.sending = false; }
   }
 }

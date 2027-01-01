@@ -65,6 +65,7 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
     for p in stage.pets { s.pet(p) }
     s.toy(stage)
     s.puffs(stage)
+    s.papers(stage)
 }
 
 /// Whether something at `p` would fill the picture while you are down on the floor with a pet.

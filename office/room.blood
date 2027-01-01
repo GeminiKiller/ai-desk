@@ -13,6 +13,10 @@ pub struct Line {
     /// `say`, `ask` for work a teammate passed on, `team` for a teammate's answer, or `trouble`. In
     /// the meeting room also `pass`, `notes` and `end`.
     pub kind: str,
+    /// Files that go with it: what they made, or what you handed over.
+    pub files: Vec<Doc> = [],
+    /// What they wrote in their notebook.
+    pub noted: Vec<str> = [],
 }
 
 @derive(std.Json)
@@ -73,11 +77,15 @@ pub struct Job {
     pub round: u64,
     /// The longest the answer may take, in nanoseconds.
     pub patience: u64 = 900_000_000_000,
+    /// Files you handed over with it, from the shared folder.
+    pub files: Vec<str> = [],
 }
 
 pub enum Work {
     Reply { job: Job, person: Coworker, plan: Plan },
     Check,
+    /// See what has changed in the shared folder.
+    Look,
     SignIn,
     /// The checks of the set-up, for the office in `dir` with this shared `folder`.
     Try { trial: Trial, dir: str, folder: str },
@@ -171,6 +179,14 @@ pub struct State {
     /// The jobs that belong to the meeting.
     standing: Vec<u64>,
     log: Vec<Entry>,
+    /// What everyone remembers about you, and whose notebook has yet to be saved.
+    books: Vec<Book>,
+    books_new: Vec<str>,
+    /// The newest files in the shared folder, as JSON, and whether to look for changes.
+    papers: str,
+    looks: bool,
+    /// Part of the address of every file, so that no other web page can guess it.
+    ticket: str,
     /// When the answers of the last 24 hours that count on an AI plan were started.
     spent: Vec<u64>,
     undo: Option<Undo>,
@@ -282,6 +298,15 @@ pub fn State.folder(s: State) -> str {
     if s.settings.folder.is_empty() { std.path.join(s.dir, "shared") } else { s.settings.folder.clone() }
 }
 
+/// Whether anyone but `who` may be changing files right now.
+pub fn State.writing(s: State, who: str) -> bool {
+    for x in s.status {
+        if x.job == 0 || x.room || x.who == who { continue }
+        if s.person(x.who) is .Some(c) { if c.can_write() { return true } }
+    }
+    false
+}
+
 pub fn State.queue(mut s: State, who: str, text: str, kind: JobKind, round: u64) -> u64 {
     s.next += 1
     s.waiting.push(Job { id: s.next, who: who.clone(), text: text.clone(), kind, round })
@@ -319,7 +344,7 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
             command: s.settings.command.clone(),
             // Someone who may only talk works in an empty room.
             folder: if c.access == "talk" { std.path.join(s.dir, ".office/empty") } else { s.folder() },
-            briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes()),
+            briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes(), notebook_text(s.notes_of(c.id), s.settings.boss)),
             paper: std.path.join(s.dir, ".office/briefings/${c.id}.md"),
             session,
             retell,
@@ -421,6 +446,40 @@ test "firing the last speaker ends the meeting" {
     assert s.meet is .None && s.standing.len() == 0
 }
 
+test "files you hand over go along, and what comes of them goes with the answer" {
+    let s = test_state()
+    let (wrong, lines) = s.take_message("bex", "Put this on a page", false, 1, ["shop.jpg", "menu.docx"], "# menu.docx\n\nSoup 4.50")
+    assert wrong == "" && lines[0].1.files.len() == 2 && lines[0].1.text == "Put this on a page"
+    let (job, _, _) = s.take() ?? return
+    assert job.text.contains("shop.jpg, menu.docx") && job.text.contains("Soup 4.50") && job.files.len() == 2
+    let made = Doc { path: "menu.html", act: "made" }
+    let out = s.settle(job, Answer { text: "Here it is.\n@notebook: The soup is 4.50.", done: true, files: [made.clone()] }, 2)
+    assert out[0].1.text == "Here it is." && out[0].1.files == [made.clone()] && out[0].1.noted == ["The soup is 4.50."]
+    assert s.notes_of("bex").len() == 1 && s.view().contains("\"notebooks\":{\"bex\":")
+    let _ = s.queue("bex", "Again", .Ask, 0)
+    let (job, _, plan) = s.take() ?? return
+    assert plan.briefing.contains("1. The soup is 4.50.")
+    // A file without a word is still an answer.
+    let out = s.settle(job, Answer { done: true, files: [made.clone()] }, 3)
+    assert out.len() == 1 && out[0].1.files.len() == 1
+    // Someone who can only talk gets the text of a document, but no picture.
+    s.team[1].access = "talk"
+    assert !s.take_message("bex", "Look", false, 4, ["shop.jpg"]).0.is_empty()
+    assert s.take_message("bex", "Look", false, 4, ["menu.docx"], "Soup 4.50").0 == ""
+    assert s.waiting[0].text.contains("You cannot open files")
+}
+
+test "what a teammate made comes back with their answer, but not into their notebook" {
+    let s = test_state()
+    let _ = s.queue("marlo", "Ship it", .Ask, 0)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "@bex: build it", done: true }, 1)
+    let (work, _, _) = s.take() ?? return
+    let out = s.settle(work, Answer { text: "Built.\n@notebook: Marlo likes blue.", done: true, files: [Doc { path: "a.html", act: "made" }] }, 2)
+    assert out.len() == 2 && out[1].0 == "marlo" && out[1].1.files.len() == 1 && out[1].1.text == "Built."
+    assert s.notes_of("bex").len() == 0
+}
+
 test "the daily limit counts what is waiting, and lets go after a day" {
     let s = test_state()
     s.tools.claude_ready = true
@@ -488,13 +547,13 @@ priv fn test_state() -> State {
 pub fn State.new(dir: str) -> State {
     State {
         dir: dir.clone(), settings: Settings {}, decor: Decor {}, team: [], bench: [], skills: [], about: "", sops: [], kind: "", tools: Tools {}, chats: [], status: [], sessions: [],
-        waiting: [], rounds: [], checks: true, signin: false, signing: false, trial: Trial {}, trying: false, meet: .None, plan: [], plan_new: false, past: [], moves: [], notes: "", standing: [], log: [], spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
+        waiting: [], rounds: [], checks: true, signin: false, signing: false, trial: Trial {}, trying: false, meet: .None, plan: [], plan_new: false, past: [], moves: [], notes: "", standing: [], log: [], books: [], books_new: [], papers: "[]", looks: true, ticket: "", spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
     }
 }
 
-pub fn State.say(mut s: State, chat: str, who: str, text: str, kind: str, at: u64) -> Line {
+pub fn State.say(mut s: State, chat: str, who: str, text: str, kind: str, at: u64, files: Vec<Doc> = [], noted: Vec<str> = []) -> Line {
     s.next += 1
-    let line = Line { id: s.next, who: who.clone(), text: text.clone(), at, kind: kind.clone() }
+    let line = Line { id: s.next, who: who.clone(), text: text.clone(), at, kind: kind.clone(), files: files.clone(), noted: noted.clone() }
     let found = false
     for i in 0..s.chats.len() {
         if s.chats[i].who != chat { continue }
@@ -525,11 +584,16 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     // The meeting was ended while they spoke.
     if job.kind.in_meeting() && !s.standing.contains(job.id) { s.set_doing(job.who, if s.busy(job.who) { THINKING } else { IDLE }, ""); return out }
     let trouble = if stopped { "" } else { a.trouble }
-    let text = a.text.trim().clone()
+    let (words, notes) = take_notes(a.text)
+    let text = words.trim().clone()
+    // Only what you said to them yourself is worth remembering.
+    let noted: Vec<str> = if (job.kind is .Ask | .WrapUp) && !stopped { s.jot(job.who, notes, at) } else { [] }
+    if text.is_empty() && noted.len() > 0 { text = "Noted." }
     // An answer given in the meeting room goes in the chat with everyone, which has the question.
     let chat = if job.kind.in_meeting() { "all" } else { job.who.clone() }
     let kind = if job.kind is .Notes { "notes" } else if job.kind is .Turn && is_pass(text) { "pass" } else { "say" }
-    if !text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, if kind == "pass" { "Nothing to add." } else { text }, kind, at))) }
+    if text.is_empty() && a.files.len() > 0 { text = "Here is what I have so far." }
+    if !text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, if kind == "pass" { "Nothing to add." } else { text }, kind, at, a.files, noted))) }
     if !trouble.is_empty() { out.push((chat.clone(), s.say(chat, job.who, trouble, "trouble", at))) }
     if stopped && text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, "Stopped.", "trouble", at))) }
 
@@ -556,7 +620,7 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     }
     if job.kind is .Handoff {
         let answer: str = if !text.is_empty() { text.clone() } else if !trouble.is_empty() { trouble.clone() } else { "No answer: they were stopped." }
-        for l in s.answered(job, me.name, answer, at) { out.push(l.clone()) }
+        for l in s.answered(job, me.name, answer, at, a.files) { out.push(l.clone()) }
     }
     if job.kind.in_meeting() { s.spoke(job.id) }
     if job.kind is .Turn | .Notes { for l in s.turn_over(job, text, !trouble.is_empty(), at) { out.push(l.clone()) } }
@@ -614,12 +678,12 @@ pub fn State.clear_desk(mut s: State, who: str, at: u64) -> Vec<(str, Line)> {
 }
 
 /// A teammate has answered. When the last one has, the person who asked gets to finish.
-pub fn State.answered(mut s: State, job: Job, name: str, text: str, at: u64) -> Vec<(str, Line)> {
+pub fn State.answered(mut s: State, job: Job, name: str, text: str, at: u64, files: Vec<Doc> = []) -> Vec<(str, Line)> {
     let out: Vec<(str, Line)> = []
     for i in 0..s.rounds.len() {
         if s.rounds[i].id != job.round { continue }
         let owner = s.rounds[i].owner.clone()
-        out.push((owner.clone(), s.say(owner, job.who, text, "team", at)))
+        out.push((owner.clone(), s.say(owner, job.who, text, "team", at, files)))
         s.tell("\"kind\":\"visit\",\"who\":${js(job.who)},\"to\":${js(owner)}")
         s.rounds[i].answers.push((name.clone(), text.clone()))
         s.rounds[i].left -= 1
@@ -649,8 +713,10 @@ pub fn State.view(s: State) -> str {
     for c in s.chats { chats.push("${js(c.who)}:${std.json.encode<Vec<Line>>(c.lines)}") }
     let brains: Vec<str> = []
     for c in s.team { brains.push("${js(c.id)}:${js(s.brain_for(c))}") }
+    let books: Vec<str> = []
+    for b in s.books { books.push("${js(b.who)}:${std.json.encode<Vec<Note>>(b.notes)}") }
     let system = system_name()
     let nobody = Coworker.parse("nobody", "")
     let undo = if s.undo is .Some(u) { std.json.encode<Undo>(u) } else { "null" }
-    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"decor\":${std.json.encode<Decor>(s.decor)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"trial\":${std.json.encode<Trial>(s.trial)},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
+    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"decor\":${std.json.encode<Decor>(s.decor)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"trial\":${std.json.encode<Trial>(s.trial)},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"ticket\":${js(s.ticket)},\"papers\":${s.papers},\"notebooks\":{${std.text.join(books, ",")}},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
 }

@@ -23,6 +23,12 @@ pub struct Answer {
     pub done: bool = false,
     /// The AI no longer has the conversation it was told to pick up, so nothing was asked yet.
     pub lost: bool = false,
+    /// The files that the AI said it wrote, as it called them.
+    pub touched: Vec<str> = [],
+    /// It names every file it writes, because it has no other way to write one.
+    pub sure: bool = false,
+    /// What happened to the shared folder meanwhile. The office fills this in.
+    pub files: Vec<Doc> = [],
 }
 
 /// One line of `claude -p --output-format stream-json`.
@@ -59,6 +65,11 @@ priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails
         while content.next_elem()? is .Some(part) {
             if part.str_or("type", "")? != "tool_use" { continue }
             let input = part.field("input")?
+            if part.str_or("name", "")? is "Write" | "Edit" | "MultiEdit" | "NotebookEdit" {
+                let path = input.str_or("file_path", "")?
+                if path.is_empty() { path = input.str_or("notebook_path", "")? }
+                if !path.is_empty() && !a.touched.contains(path) { a.touched.push(path) }
+            }
             beats.push(Beat.Step { text: tool_step(part.str_or("name", "")?, input)? })
         }
     } else if kind == "result" {
@@ -141,6 +152,8 @@ pub struct Codex {
     web: bool,
     briefing: str,
     ask: str,
+    /// Pictures that go along with the message, with their whole path.
+    pub pictures: Vec<str>,
 }
 
 pub fn Codex.new(c: Coworker, home: str, folder: str, briefing: str, ask: str, retell: str, session: str) -> Codex {
@@ -156,6 +169,7 @@ pub fn Codex.new(c: Coworker, home: str, folder: str, briefing: str, ask: str, r
         web: c.web,
         briefing: briefing.clone(),
         ask: ask.clone(),
+        pictures: [],
     }
 }
 
@@ -233,7 +247,9 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
             }
             c.answer.session = got.field("thread")?.str_or("id", "")?
             c.stage = .Turn
-            return "{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":${js(c.answer.session)},\"input\":[{\"type\":\"text\",\"text\":${js(c.ask)}}]}}\n"
+            let more = ""
+            for p in c.pictures { more = "$more,{\"type\":\"localImage\",\"path\":${js(p)}}" }
+            return "{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":${js(c.answer.session)},\"input\":[{\"type\":\"text\",\"text\":${js(c.ask)}}$more]}}\n"
         }
         return ""
     }
@@ -261,9 +277,18 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
         if !step.is_empty() { beats.push(Beat.Step { text: step }) }
     } else if method == "item/completed" {
         let item = params.field("item")?
-        if item.str_or("type", "")? == "agentMessage" {
+        let kind = item.str_or("type", "")?
+        if kind == "agentMessage" {
             let whole = item.str_or("text", "")?
             if !whole.is_empty() { c.answer.text = whole }
+        } else if kind == "fileChange" {
+            if item.get_field("changes")? is .Some(list) {
+                let changes = list
+                while changes.next_elem()? is .Some(one) {
+                    let path = one.str_or("path", "")?
+                    if !path.is_empty() && !c.answer.touched.contains(path) { c.answer.touched.push(path) }
+                }
+            }
         }
     } else if method == "error" {
         if !params.bool_or("willRetry", false)? { c.fail(params.field("error")?.str_or("message", "")?) }
@@ -308,17 +333,20 @@ test "a signed-out Claude says what to do" {
 test "the talk with Codex goes hello, thread, turn, reply" {
     let bex = Coworker.parse("bex", "---\naccess: write\n---\n")
     let c = Codex.new(bex, "/opt/codex", "/work", "You are Bex.", "Hi \"there\"", "", "")
+    c.pictures = ["/work/shop.jpg"]
     assert c.hello().contains("initialize")
     let (open, _) = c.line("{\"id\":1,\"result\":{}}")
     assert open.contains("initialized") && open.contains("thread/start") && open.contains("\"write\"") && open.contains("/opt/codex")
     let (turn, _) = c.line("{\"id\":2,\"result\":{\"thread\":{\"id\":\"t9\"},\"activePermissionProfile\":{\"id\":\"ai-desk\"}}}")
-    assert turn.contains("turn/start") && turn.contains("t9") && turn.contains("Hi \\\"there\\\"")
+    assert turn.contains("turn/start") && turn.contains("t9") && turn.contains("Hi \\\"there\\\"") && turn.contains("\"localImage\",\"path\":\"/work/shop.jpg\"")
     let (_, beats) = c.line("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"Yo\"}}")
     assert beats == [Beat.Text { text: "Yo" }]
+    let _ = c.line("{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"fileChange\",\"id\":\"f\",\"status\":\"completed\",\"changes\":[{\"path\":\"/work/a.html\",\"kind\":{\"type\":\"add\"},\"diff\":\"\"}]}}}")
     let (no, _) = c.line("{\"id\":\"r1\",\"method\":\"item/commandExecution/requestApproval\",\"params\":{}}")
     assert no.contains("\"r1\"") && no.contains("error")
     let _ = c.line("{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"status\":\"completed\"}}}")
     assert c.answer.done && c.answer.text == "Yo" && c.answer.session == "t9"
+    assert c.answer.touched == ["/work/a.html"]
 }
 
 test "Codex gets no message until it confirms the limits" {

@@ -100,6 +100,27 @@ wait_for '"name":"Greta"'
 [ -e skills/keep-a-trade-journal/SKILL.md ]
 post fire '{"who":"greta"}'
 
+# Files: one is handed over, a second with the same name gets a number, a change makes a new version,
+# and the first version comes back.
+give() { printf '%s' "$2" | curl -sS --fail-with-body -X POST -H 'X-Office: 1' -H "X-Name: $1" --data-binary @- "$at/api/give"; }
+[ "$(give 'price%20list.txt' 'Cake 4')" = '"price list.txt"' ]
+[ "$(give 'price%20list.txt' 'Cake 11')" = '"price list 2.txt"' ]
+printf 'Cake 12.50' > "shared/price list.txt"
+post look '{}'
+n=0
+until curl -fsS "$at/api/papers" | grep -q '"price list.txt","all":\[[^]]*"changed"'; do n=$((n + 1)); [ "$n" -lt 20 ] || { echo "Never saw the change"; exit 1; }; sleep 0.5; done
+first="$(curl -fsS "$at/api/papers" | sed 's/.*"price list.txt","all":\[{"id":\([0-9]*\).*/\1/')"
+ticket="$(state | sed 's/.*"ticket":"\([^"]*\)".*/\1/')"
+[ "$(curl -fsS "$at/show/$ticket/$first/price%20list.txt")" = 'Cake 4' ]
+[ "$(curl -fsS "$at/show/$ticket/now/price%20list.txt")" = 'Cake 12.50' ]
+if curl -fsS "$at/show/none/now/price%20list.txt" > /dev/null 2>&1; then echo "Showed a file without the ticket"; exit 1; fi
+if curl -fsS --path-as-is "$at/show/$ticket/now/../log.txt" > /dev/null 2>&1; then echo "Showed a file from outside the folder"; exit 1; fi
+post back "{\"path\":\"price list.txt\",\"version\":$first}"
+[ "$(cat "shared/price list.txt")" = 'Cake 4' ]
+post note '{"who":"dot","act":"add","text":"Likes short answers."}'
+post fresh '{"who":"dot"}'
+grep -q 'Likes short answers' .office/notebooks/dot.json
+
 # Decorate the office. It takes only what it knows, inside the room.
 refused() { if (post decor "$1") > /dev/null 2>&1; then echo "Took a decoration that makes no sense: $1"; exit 1; fi; }
 refused '{"look":"swamp","things":[],"pets":[]}'
@@ -125,6 +146,7 @@ post reset '{"parts":["chats","team","company","decor","settings"],"word":"reset
 [ "$(people)" -eq 7 ]
 [ "$(cat shared/mine.txt)" = "mine" ]
 state | grep -q '"chats":{}'
+[ ! -e .office/notebooks/dot.json ]
 state | grep -q '"plan":\[\]'
 [ ! -e company/about.md ]
 [ ! -e .office/decor.json ]
@@ -140,4 +162,5 @@ curl -fsS "$at/api/state" | grep -q '"id":"give-a-refund"'
 post drop '{"who":"give-a-refund"}'
 [ ! -e company/sops/give-a-refund.md ]
 grep -q 'The reset was undone' .office/log.jsonl
+state | grep -q 'Likes short answers'
 echo "The office works."

@@ -9,13 +9,13 @@ Your browser opens by itself. Keep the small text window open while you use the 
 that window closes the office.
 
 What is in this folder
-  shared    files you want your co-workers to see. They work in here.
+  shared    your filing cabinet: what your co-workers make, and files you want them to see.
   team      one text file for each co-worker. Copy one to a friend and they can hire the same person.
   bench     people who are ready to start.
   skills    how-to notes the co-workers follow.
   companies ready-made companies with their own people. Choose one in Settings.
   company   your handbook: what the company does and your SOPs. It appears when you first start.
 
-Everything stays on this computer, except the messages you send and your handbook, which go to the AI
-you chose. If you speak, your browser may send the sound to the company that makes it. The office
+Everything stays on this computer, except your messages, your handbook, what your co-workers noted
+about you, and the files they read for a job. Those go to the AI you chose. If you speak, your browser may send the sound to the company that makes it. The office
 asks you about that first.

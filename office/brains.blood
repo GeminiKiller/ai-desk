@@ -190,7 +190,7 @@ priv fn claude_once(job: Job, c: Coworker, tools: Tools, folder: str, briefing: 
     let written: Option<()> = if tools.flags.contains("--system-prompt-file") { try std.sys.write_text(paper, briefing) } else { .None }
     let cmd = command_for(tools.claude, claude_args(c, tools.flags, briefing, if written is .Some(_) { paper } else { "" }, session))
     cmd.cwd = folder.clone()
-    let a = Answer { session: session.clone() }
+    let a = Answer { session: session.clone(), sure: c.access != "full" }
     let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Claude Code did not start. The computer said: $e", done: true } }
     let _: Option<()> = try p.io.write_all(std.bytes.of_str(job.text))
     p.io.close_stdin()
@@ -221,6 +221,7 @@ pub fn ask_codex(job: Job, c: Coworker, tools: Tools, folder: str, briefing: str
     let cmd = command_for(tools.codex, ["app-server"])
     cmd.cwd = folder.clone()
     let talk = Codex.new(c, codex_home(tools.codex), folder, briefing, job.text, retell, session)
+    for f in job.files { if ending(f) is "png" | "jpg" | "jpeg" | "gif" | "webp" { talk.pictures.push(std.path.join(folder, f)) } }
     let p = Pipe.open(cmd) catch { e => return Answer { trouble: "Codex did not start. The computer said: $e", done: true } }
     let _: Option<()> = try p.io.write_all(std.bytes.of_str(talk.hello()))
     let until = std.sys.Clock.now() + job.patience

@@ -12,6 +12,9 @@ import { talk, closeCard, voiceDialog } from './voice.js';
 import { planDialog, planCard } from './plan.js';
 import { Screens, screenDialog, screensDialog } from './screens.js';
 import { Decor } from './decorate.js';
+import { cabinetDialog, deskDialog, deskPapers, nameOf } from './files.js';
+import { droppedFiles, ready, MOST } from './hand.js';
+import { jobDialog, steps, did } from './job.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
@@ -33,6 +36,11 @@ export const app = {
   // Takes the camera to someone's screen, or back to where it was.
   watch: (id, wall) => { if (id) world?.watch(app.person(id).desk, wall); else look(); },
   lost: () => lost(true),
+  put,
+  openDesk: (id) => deskDialog(app, id),
+  // Somebody gets a sheet of paper thrown to them, and a drawer of the cabinet slides open.
+  caught: (id) => { const p = app.person(id); if (p) world?.toss(p.desk); },
+  drawer: (open) => world?.drawer(open),
 };
 
 let world = null, renderer = null, studio, chat = null, screens = null, decor = null;
@@ -58,6 +66,7 @@ async function start() {
   chat = app.chat = new Chat(app, $('chat'));
   decor = app.decor = new Decor(app, { world, renderer, get studio() { return photographer(); } });
   await listen();
+  receive();
   if (renderer) { controls(); requestAnimationFrame(frame); }
   if (!app.state.settings.welcomed) welcomeDialog(app);
 }
@@ -145,6 +154,14 @@ function hear(e) {
   } else if (e.kind === 'trial') {
     s.trial = e.trial;
     document.dispatchEvent(new CustomEvent('trial'));
+  } else if (e.kind === 'papers') {
+    s.papers = e.papers;
+    desks();
+    steps(app);
+    document.dispatchEvent(new CustomEvent('papers'));
+  } else if (e.kind === 'book') {
+    (s.notebooks ??= {})[e.who] = e.notes;
+    document.dispatchEvent(new CustomEvent('notebook', { detail: e.who }));
   } else if (e.kind === 'spent') s.spent = e.spent;
   else if (e.kind === 'decor') decor.hear(e.decor);
   else if (e.kind === 'team') app.reload();
@@ -176,18 +193,29 @@ function take(s) {
   world?.binders((s.about ? 1 : 0) + s.sops.length);
   callIn();
   if (first && s.meeting) for (const l of s.chats.all ?? []) if (l.id > s.meeting.from) mark(l);
-  document.querySelector('[data-do=folder]').hidden = !!s.preview;
   roster();
+  desks();
   plate();
   if (app.open && app.open !== 'all' && !app.person(app.open)) chat.close();
   chat.refresh();
   screens?.all();
+  steps(app);
   document.dispatchEvent(new CustomEvent('office', { detail: s }));
   document.dispatchEvent(new CustomEvent('trial'));
 }
 
 // Sends people to the meeting room, or back to their desks.
 function callIn() { world?.meet((app.state.meeting?.who ?? []).map(app.person).filter(Boolean).map((p) => p.desk)); }
+
+// New work lies on the desk of whoever made it until you look at it.
+function desks() {
+  for (const p of app.state.team) {
+    const n = deskPapers(app, p.id).length, c = cards.get(p.id), t = tags.get(p.id);
+    world?.papers(p.desk, n);
+    for (const at of [c?.paper, t?.paper]) if (at) { at.hidden = !n; at.textContent = n; }
+    if (c) c.paper.title = n === 1 ? 'A file for you on the desk' : `${n} files for you on the desk`;
+  }
+}
 
 // Each thing said in the meeting leaves a note on the whiteboard.
 function mark(l) {
@@ -204,12 +232,12 @@ function roster() {
   for (const p of app.state.team) {
     let c = cards.get(p.id);
     if (!c) {
-      const pic = el('span', { class: 'pic' }), name = el('b'), role = el('i'), stamp = el('em');
-      const button = el('button', { type: 'button', on: { click: () => chat.show(p.id) } }, pic, el('span', { class: 'who' }, name, role), stamp);
-      c = { root: el('li', { data: { id: p.id } }, button), button, pic, name, role, stamp };
+      const pic = el('span', { class: 'pic' }), name = el('b'), role = el('i'), stamp = el('em'), paper = el('span', { class: 'lying', hidden: true });
+      const button = el('button', { type: 'button', on: { click: () => chat.show(p.id) } }, pic, el('span', { class: 'who' }, name, role), stamp, paper);
+      c = { root: el('li', { data: { id: p.id } }, button), button, pic, name, role, stamp, paper };
       cards.set(p.id, c);
-      const tag = { name: el('b'), say: el('p') };
-      tag.root = el('div', { class: 'tag', on: { click: () => chat.show(p.id) } }, tag.say, tag.name);
+      const tag = { name: el('b'), say: el('p'), paper: el('i', { class: 'lying', hidden: true, title: 'Look at what is on the desk', on: { click: (e) => { e.stopPropagation(); deskDialog(app, p.id); } } }) };
+      tag.root = el('div', { class: 'tag', data: { id: p.id }, on: { click: () => chat.show(p.id) } }, tag.say, el('span', {}, tag.name, tag.paper));
       $('tags').append(tag.root);
       tags.set(p.id, tag);
     }
@@ -449,6 +477,8 @@ function lost(yes) {
 // Whose desk or screen the pointer is on.
 const atDesk = (hit) => { const desk = hit >= HIT.screen && hit < HIT.screen + DESKS * 2 ? (hit - HIT.screen) % DESKS : hit; return app.state.team.find((q) => q.desk === desk); };
 
+const atPaper = (hit) => hit >= HIT.paper && hit < HIT.paper + DESKS && app.state.team.find((q) => q.desk === hit - HIT.paper);
+
 function press(hit) {
   if (decor.open) { decor.choose(null); return; }
   const p = atDesk(hit);
@@ -460,6 +490,8 @@ function press(hit) {
   else if (hit === HIT.table) chat.show('all');
   else if (hit === HIT.board) boardDialog(app);
   else if (hit === HIT.shelf) handbookDialog(app);
+  else if (hit === HIT.cabinet) cabinetDialog(app);
+  else if (hit >= HIT.paper) { const q = atPaper(hit); if (q) deskDialog(app, q.id); }
   else if (hit >= HIT.thing) decor.press(hit);
 }
 
@@ -468,20 +500,76 @@ document.body.append(hint);
 
 function hover() {
   let hit = pointer ? world.pick(...pointer) : HIT.none;
-  const extra = decor.open || hit >= HIT.thing ? decor.hint(hit) : '';
+  const sheet = !decor.open && atPaper(hit);
+  const extra = sheet ? onDesk(sheet) : decor.open || hit >= HIT.thing ? decor.hint(hit) : '';
   // While you decorate, only things can be taken hold of. A rug does nothing at other times.
   if ((decor.open || hit >= HIT.thing) && !extra) hit = HIT.none;
   if (hit !== over || extra !== more) {
     over = hit; more = extra;
     const p = atDesk(hit), free = hit >= HIT.screen + DESKS && hit < HIT.screen + DESKS * 2 || hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS;
     const text = p ? (hit < DESKS ? `Talk to ${p.name}` : `Watch ${p.name}’s screen`) : free ? 'Free desk: add a co-worker'
-      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.wall]: 'All screens', [HIT.plan]: 'To do' }[hit] ?? extra;
+      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.cabinet]: 'Filing cabinet', [HIT.wall]: 'All screens', [HIT.plan]: 'To do' }[hit] ?? extra;
     hint.textContent = text;
     hint.hidden = !text;
     $('view').style.cursor = !text ? '' : decor.open ? 'grab' : 'pointer';
   }
   if (!hint.hidden && pointer) hint.style.transform = `translate(${(pointer[0] + 1) / 2 * innerWidth + 14}px, ${(1 - pointer[1]) / 2 * innerHeight + 16}px)`;
 }
+
+const onDesk = (p) => { const all = deskPapers(app, p.id); return all.length === 1 ? `Look at ${nameOf(all[0])}` : all.length ? `Look at ${all.length} files from ${p.name}` : ''; };
+
+// Handing something over
+
+// Puts a file in the shared folder. Gives the name it got there, or nothing if that failed.
+async function put(file) {
+  try {
+    if (file.size > MOST) throw new Error(`${file.name} is larger than 25 MB. Put it in the shared folder yourself, and say its name.`);
+    file = await ready(file);
+    const reply = await fetch('/api/give', { method: 'POST', headers: { 'X-Office': '1', 'X-Name': encodeURIComponent(file.name), 'Content-Type': 'application/octet-stream' }, body: file }).catch(() => null);
+    if (!reply) throw new Error(`${file.name} did not arrive. Is AI Desk still running?`);
+    if (!reply.ok) throw new Error(await reply.text() || `${file.name} did not arrive.`);
+    return await reply.json();
+  } catch (e) { note(e.message, true); return null; }
+}
+
+// A file that is dragged over the office goes to the person under it, in the room or in the list.
+function receive() {
+  let on = null;
+  const files = (e) => e.dataTransfer?.types.includes('Files');
+  const under = (e) => {
+    if ($('dialog').open || decor.open) return null;
+    const at = e.target.closest?.('.tag, #cards li, #view'), id = at?.dataset.id;
+    if (id) return app.person(id);
+    if (at?.id !== 'view' || !world) return null;
+    const hit = world.pick(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2);
+    return atDesk(hit) ?? atPaper(hit) ?? null;
+  };
+  const mark = (p, e) => {
+    if (p !== on) { cards.get(on?.id)?.root.classList.remove('drop'); on = p; cards.get(p?.id)?.root.classList.add('drop'); }
+    drop.hidden = !e || !!e.target.closest?.('#chat') || $('dialog').open;
+    if (drop.hidden) return;
+    drop.textContent = p ? `Drop it here for ${p.name}` : 'Drop it on somebody';
+    drop.classList.toggle('on', !!p);
+    drop.style.transform = `translate(${e.clientX + 16}px, ${e.clientY + 18}px)`;
+  };
+  // A browser opens a file that lands beside the mark, and the office would be gone.
+  document.addEventListener('dragover', (e) => { if (!files(e)) return; e.preventDefault(); const p = under(e); if (!e.target.closest?.('#chat')) e.dataTransfer.dropEffect = p ? 'copy' : 'none'; mark(p, e); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) mark(null, null); });
+  document.addEventListener('drop', (e) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    const p = under(e);
+    mark(null, null);
+    if (!p || e.target.closest?.('#chat')) return;
+    const got = droppedFiles(app, e.dataTransfer);
+    if (!got.length) return;
+    app.caught(p.id);
+    chat.show(p.id);
+    chat.hold(got);
+  });
+}
+const drop = el('div', { id: 'drop', hidden: true });
+document.body.append(drop);
 
 // Slides the office out from under the panels.
 export function inset() {
@@ -541,6 +629,8 @@ function note(text, bad = false) {
 $('brain').addEventListener('click', () => { if (app.state.settings.welcomed) settings(); else welcomeDialog(app); });
 // Opens a part of the office, for the buttons and for people who speak.
 function go(what) {
+  if (what === 'job') jobDialog(app);
+  if (what === 'files') cabinetDialog(app);
   if (what === 'talk') talk(app);
   if (what === 'meet') chat.show('all');
   if (what === 'hire') hire();
@@ -557,7 +647,13 @@ function go(what) {
     else { app.quiet('folder'); note(`Opening ${app.state.folder}`); }
   }
 }
-$('bar').addEventListener('click', (e) => go(e.target.closest('button')?.dataset.do));
+// What does not fit along the bottom is behind "More".
+const extras = (open) => { $('extras').classList.toggle('on', open); $('more').setAttribute('aria-expanded', open); };
+$('more').addEventListener('click', () => extras($('more').getAttribute('aria-expanded') !== 'true'));
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#more, #extras')) extras(false); });
+$('bar').addEventListener('click', (e) => { const what = e.target.closest('button')?.dataset.do; if (what) { extras(false); go(what); } });
+$('bar').addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('extras').classList.contains('on')) { e.stopPropagation(); extras(false); $('more').focus(); } });
+document.addEventListener('opened', () => did(app, 'opened'));
 addEventListener('keydown', (e) => {
   if ($('dialog').open || decor?.key(e) || e.key !== 'Escape' || closeCard()) return;
   if (app.open) chat.close(); else if (decor.chosen) decor.choose(null); else if (!decor.leave()) decor.close();

@@ -9,7 +9,7 @@ pub shareable service Room {
     /// The office as JSON.
     fn view() -> str;
     /// Files a message from the person at the page. Returns what went wrong, or nothing.
-    fn say(to: str, text: str, spoken: bool) -> str;
+    fn say(to: str, text: str, spoken: bool, files: Vec<str>, words: str) -> str;
     /// Calls people to the meeting room to answer or to discuss. Returns what went wrong, or nothing.
     fn meet(text: str, who: Vec<str>, rounds: u64) -> str;
     /// Changes the to-do list. Returns what went wrong, or nothing.
@@ -49,9 +49,28 @@ pub shareable service Room {
     fn try_out(t: Trial) -> str;
     fn sign_in();
     fn folder() -> str;
+    /// Everything in the filing cabinet, as JSON.
+    fn papers() -> str;
+    /// Part of the address of every file.
+    fn ticket() -> str;
+    /// The copy of one version of a file.
+    fn copy_of(path: str, version: u64) -> Option<Vec<u8>>;
+    /// Takes in a file from you. Returns what went wrong, and what it is called now.
+    fn give(name: str, bytes: Vec<u8>) -> (str, str);
+    /// Puts an earlier version of a file back.
+    fn put_back(path: str, version: u64) -> str;
+    /// Takes files off the desks.
+    fn looked(paths: Vec<str>);
+    fn look_round();
+    /// Where a known file is on this computer, or nothing.
+    fn on_disk(path: str) -> str;
+    /// Changes someone's notebook.
+    fn edit_book(act: str, who: str, id: u64, text: str) -> str;
 
     // For the workers.
     fn next() -> Option<Work>;
+    /// Sees what you changed in the shared folder, before `who` starts on it.
+    fn look(who: str);
     fn stopped(job: u64) -> bool;
     fn beat(job: Job, b: Beat);
     fn finish(job: Job, a: Answer);
@@ -64,17 +83,25 @@ pub shareable service Room {
 
 /// `dir` is the office folder, with `team`, `skills`, `bench` and `shared` in it. What the office
 /// remembers goes in `dir/.office`.
-pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.Fs } {
+pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let state: std.sync.Mutex<State> = locked_office(dir)
+    let cabinet: std.sync.Mutex<Cabinet> = std.sync.Mutex.new<Cabinet>(Cabinet.new())
 
     fn view() -> str { state.with { mut s => s.view() } }
 
-    fn say(to: str, text: str, spoken: bool) -> str {
-        let words = text.trim().clone()
-        if words.is_empty() { return "Write something first." }
-        if words.len() > MAX_TEXT { return "That message is too long. Put it in a file in the shared folder instead." }
+    fn say(to: str, text: str, spoken: bool, files: Vec<str>, words: str) -> str {
+        let message = text.trim().clone()
+        if message.is_empty() && files.len() == 0 { return "Write something first." }
+        if message.is_empty() { message = if files.len() == 1 { "Here is a file for you." } else { "Here are some files for you." } }
+        if files.len() > MAX_GIVEN { return "That is a lot at once. Hand over $MAX_GIVEN files at most, and put the rest in the shared folder." }
+        for f in files {
+            let known = cabinet.with { mut c => c.find(f) is .Some(_) }
+            if !known { return "$f is not in the shared folder any more. Hand it over again." }
+        }
+        if message.len() > MAX_TEXT || words.len() > MAX_TEXT { return "That message is too long. Put it in a file in the shared folder instead." }
         let at = now_ms()
-        let (trouble, lines) = state.with { mut s => s.take_message(to, words, spoken, at) }
+        let (trouble, lines) = state.with { mut s => s.take_message(to, message, spoken, at, files, words) }
+        save_books(state, dir)
         file_lines(dir, lines)
         publish(state)
         trouble
@@ -445,12 +472,72 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
     }
     fn folder() -> str { state.with { mut s => s.folder() } }
 
+    fn papers() -> str { cabinet.with { mut c => c.whole() } }
+
+    fn ticket() -> str { state.with { mut s => s.ticket.clone() } }
+
+    fn copy_of(path: str, version: u64) -> Option<Vec<u8>> { cabinet.with { mut c => c.copy_of(drawer(dir), path, version) } }
+
+    fn give(name: str, bytes: Vec<u8>) -> (str, str) {
+        let at = now_ms()
+        let folder = state.with { mut s => s.folder() }
+        let _: Option<()> = try std.sys.Fs.make_dir_all(folder)
+        let (wrong, path) = cabinet.with { mut c => c.give(drawer(dir), folder, name, bytes, at) }
+        show_papers(state, cabinet, dir)
+        publish(state)
+        (wrong, path)
+    }
+
+    fn put_back(path: str, version: u64) -> str {
+        let at = now_ms()
+        let folder = state.with { mut s => s.folder() }
+        let wrong = cabinet.with { mut c => c.put_back(drawer(dir), folder, path, version, at) }
+        show_papers(state, cabinet, dir)
+        publish(state)
+        wrong
+    }
+
+    fn looked(paths: Vec<str>) {
+        let any = cabinet.with { mut c => c.looked(paths) }
+        if !any { return () }
+        show_papers(state, cabinet, dir)
+        publish(state)
+    }
+
+    fn look_round() { state.with { mut s => s.looks = true } }
+
+    fn look(who: str) {
+        let others = state.with { mut s => s.writing(who) }
+        if others { return () }
+        let at = now_ms()
+        let _ = take_stock(state, cabinet, dir, Looker { who: "you", sure: true, at })
+        publish(state)
+    }
+
+    fn on_disk(path: str) -> str {
+        let known = cabinet.with { mut c => c.find(path) is .Some(_) }
+        if !known { return "" }
+        let whole = std.path.join(state.with { mut s => s.folder() }, path)
+        if !(std.sys.Fs.exists(whole) ?? false) { return "" }
+        // The program that opens files on Windows takes only its own kind of slash.
+        if std.path.host_flavor() is .Windows { whole.replace("/", "\\") } else { whole }
+    }
+
+    fn edit_book(act: str, who: str, id: u64, text: str) -> str {
+        let at = now_ms()
+        let wrong = state.with { mut s => s.edit_book(act, who, id, text, at) }
+        save_books(state, dir)
+        publish(state)
+        wrong
+    }
+
     fn next() -> Option<Work> {
         let at = now_ms()
         let spent: Option<Vec<u64>> = .None
         let work: Option<Work> = state.with { mut s =>
             if s.closing { return .None }
             if s.checks { s.checks = false; return .Some(Work.Check) }
+            if s.looks { s.looks = false; return .Some(Work.Look) }
             if s.trying { s.trying = false; return .Some(Work.Try { trial: s.trial.clone(), dir: s.dir.clone(), folder: s.folder() }) }
             if s.signin && !s.signing { s.signing = true; return .Some(Work.SignIn) }
             if s.take() is .Some((job, person, plan)) {
@@ -480,6 +567,15 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn finish(job: Job, a: Answer) {
         let at = now_ms()
+        let a = a.clone()
+        let writes = state.with { mut s => if job.kind.in_meeting() { false } else if s.person(job.who) is .Some(c) { c.can_write() } else { false } }
+        if writes {
+            let folder = state.with { mut s => s.folder() }
+            let whole = std.sys.Fs.resolve(folder) ?? ""
+            let touched: Vec<str> = []
+            for p in a.touched { let known = seen_from(folder, whole, p); if !known.is_empty() { touched.push(known) } }
+            a.files = take_stock(state, cabinet, dir, Looker { who: job.who.clone(), touched, sure: a.sure, others: state.with { mut s => s.writing(job.who) }, at })
+        }
         let (lines, sessions, live, notes) = state.with { mut s =>
             let i = s.slot(job.who)
             let live = s.status[i].job == job.id
@@ -489,6 +585,7 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
             (lines, std.json.encode<Vec<Session>>(s.sessions), live, notes)
         }
         file_lines(dir, lines)
+        save_books(state, dir)
         save_plan(state, dir)
         if notes is .Some(text) { let _ = save(std.path.join(dir, ".office/chats/notes.md"), text) }
         if live && !a.session.is_empty() { save(std.path.join(dir, ".office/sessions.json"), sessions) }
@@ -546,6 +643,55 @@ priv fn file_lines(dir: str, lines: Vec<(str, Line)>) needs { std.sys.Fs } {
         let path = std.path.join(dir, ".office/chats/$chat.jsonl")
         let _: Option<()> = try append_text(path, "${std.json.encode<Line>(line)}\n")
     }
+}
+
+/// The most files that go with one message.
+pub const MAX_GIVEN: u64 = 10
+
+/// Where the filing cabinet keeps its copies.
+pub fn drawer(dir: str) -> str { std.path.join(dir, ".office/cabinet") }
+
+/// Saves the notebooks that have changed.
+priv fn save_books(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
+    let books = state.with { mut s =>
+        let out: Vec<(str, str)> = []
+        for who in s.books_new { out.push((who.clone(), std.json.encode<Vec<Note>>(s.notes_of(who)))) }
+        s.books_new = []
+        out
+    }
+    for (who, text) in books { let _ = save(std.path.join(dir, ".office/notebooks/$who.json"), text) }
+}
+
+/// Goes through the shared folder and writes down what is new. Returns what `by` did.
+priv fn take_stock(state: std.sync.Mutex<State>, cabinet: std.sync.Mutex<Cabinet>, dir: str, by: Looker) -> Vec<Doc> needs { std.sys.Fs } {
+    let home = drawer(dir)
+    let (folder, key) = state.with { mut s => (s.folder(), if s.settings.folder.is_empty() { "shared" } else { s.settings.folder.clone() }) }
+    // The first time, whatever is there was there before the office.
+    let first = cabinet.with { mut c =>
+        if c.folder != key { c = open_cabinet(home, key) }
+        c.is_new(home)
+    }
+    let inside = files_in(folder) ?? return []
+    let out: Vec<Doc> = []
+    let here = Set.new<str>()
+    // The lock is let go between files, so that the page never waits for more than one.
+    for (path, st) in inside {
+        let _ = here.insert(path.clone())
+        let doc = cabinet.with { mut c => c.compare(home, folder, path, st, by, first) }
+        if doc is .Some(d) { out.push(d) }
+    }
+    if inside.len() < MAX_FILES {
+        let gone = cabinet.with { mut c => c.miss(home, here, by) }
+        for d in gone { out.push(d.clone()) }
+    }
+    show_papers(state, cabinet, dir)
+    if first { [] } else { out }
+}
+
+/// Saves the list of files if it has changed, and shows it.
+priv fn show_papers(state: std.sync.Mutex<State>, cabinet: std.sync.Mutex<Cabinet>, dir: str) needs { std.sys.Fs } {
+    let text = cabinet.with { mut c => c.save(drawer(dir)); c.cards() }
+    state.with { mut s => if s.papers != text { s.papers = text.clone(); s.tell("\"kind\":\"papers\",\"papers\":$text") } }
 }
 
 /// Saves the to-do list if it has changed.
@@ -648,6 +794,10 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
         s.plan = now.plan.clone()
         s.past = now.past.clone()
         s.notes = now.notes.clone()
+        let books: Vec<Book> = []
+        for b in now.books { books.push(Book { who: b.who.clone(), notes: b.notes.clone() }) }
+        s.books = books
+        s.looks = true
         s.raise_hands()
         if now.next > s.next { s.next = now.next }
         s.tell("\"kind\":\"team\"")
@@ -660,13 +810,17 @@ priv fn append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.I
     std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
 }
 
-priv fn locked_office(dir: str) -> std.sync.Mutex<State> needs { std.sys.Fs } {
-    std.sync.Mutex.new<State>(open_office(dir))
+priv fn locked_office(dir: str) -> std.sync.Mutex<State> needs { std.sys.Fs, std.sys.Random } {
+    let s = open_office(dir)
+    // Without random numbers there is no address, and so no file to see.
+    let bytes: Option<Vec<u8>> = try std.sys.Random.bytes(16)
+    for b in bytes ?? [] { s.ticket = "${s.ticket}${b.to_u32() + 100}" }
+    std.sync.Mutex.new<State>(move s)
 }
 
 /// Reads the office folder. Missing or damaged files leave the office with less, never closed.
 priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
-    for sub in ["team", "skills", "bench", "shared", "company/sops", ".office/chats", ".office/empty", ".office/briefings"] {
+    for sub in ["team", "skills", "bench", "shared", "company/sops", ".office/chats", ".office/notebooks", ".office/cabinet", ".office/empty", ".office/briefings"] {
         let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, sub))
     }
     keep_first_day(dir)
@@ -700,6 +854,15 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
         let from = if lines.len() > KEEP { lines.len() - KEEP } else { 0 }
         if lines.len() > 0 { s.chats.push(Chat { who: id.clone(), lines: lines.slice(from, lines.len()) }) }
     }
+    let notebooks: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(std.path.join(dir, ".office/notebooks"))
+    for e in notebooks ?? [] {
+        if !e.name.ends_with(".json") { continue }
+        let text: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/notebooks/${e.name}"))
+        let notes: Option<Vec<Note>> = try std.json.decode<Vec<Note>>(text ?? "[]")
+        let kept = notes ?? []
+        for n in kept { if n.id > s.next { s.next = n.id } }
+        if kept.len() > 0 { s.books.push(Book { who: e.name[0..e.name.len() - 5].clone(), notes: kept }) }
+    }
     s.past = load_past(dir)
     let plan: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/chats/plan.json"))
     let todos: Option<Vec<Todo>> = try std.json.decode<Vec<Todo>>(plan ?? "[]")
@@ -716,21 +879,26 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
 }
 
 /// Files a message and queues the replies it needs.
-pub fn State.take_message(mut s: State, to: str, text: str, spoken: bool, at: u64) -> (str, Vec<(str, Line)>) {
+pub fn State.take_message(mut s: State, to: str, text: str, spoken: bool, at: u64, files: Vec<str> = [], words: str = "") -> (str, Vec<(str, Line)>) {
     let lines: Vec<(str, Line)> = []
+    let docs: Vec<Doc> = []
+    for f in files { docs.push(Doc { path: f.clone(), act: "given" }) }
     if to == "all" {
         let trouble = s.speak_up()
         if !trouble.is_empty() { return (trouble, lines) }
-        lines.push(("all", s.say("all", "you", text, "say", at)))
+        lines.push(("all", s.say("all", "you", text, "say", at, docs)))
         return ("", lines)
     }
     let c = s.person(to) ?? return ("Nobody here by that name.", lines)
+    if files.len() > 0 && c.access == "talk" && words.is_empty() { return ("${c.name} can only talk, so they cannot open files. Give the file to someone else, or let ${c.name} read files: choose Change ${c.name} behind the three dots in their chat.", lines) }
     if !s.fits(if s.costs(c) { 1 } else { 0 }, at) { return (s.over_limit(), lines) }
-    lines.push((to.clone(), s.say(to, "you", text, "say", at)))
+    lines.push((to.clone(), s.say(to, "you", text, "say", at, docs)))
     // An answer to their question goes on with the job it was about.
     let todo = s.asked_about(to)
     if todo != 0 { s.mark_todo(todo, "doing") }
-    let _ = s.queue(to, if spoken { spoken_text(text) } else { text }, .Ask, todo)
+    let ask = if files.len() > 0 { given_text(text, files, words, c.access != "talk") } else { text.clone() }
+    let _ = s.queue(to, if spoken { spoken_text(ask) } else { ask }, .Ask, todo)
+    s.waiting[s.waiting.len() - 1].files = files.clone()
     ("", lines)
 }
 

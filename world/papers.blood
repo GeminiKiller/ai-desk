@@ -1,0 +1,198 @@
+/// Work on paper: what lies on someone's desk until you look at it, the sheet you throw to
+/// somebody, and the drawer of the filing cabinet.
+namespace world
+
+/// A sheet with writing on it, flat on the ground with its head away from you.
+pub const PART_SHEET: u64 = 79
+/// An open drawer full of folders. Its front is at the middle, and it looks to `+x`.
+pub const PART_DRAWER: u64 = 80
+
+/// How long a thrown sheet is in the air, and how long they hold it after that.
+pub const FLIGHT: f32 = 0.85
+pub const HOLDS: f32 = 1.7
+
+pub struct Throw { pub desk: u32, pub age: f32, pub from: math.Vec3 }
+
+/// The middle of the cabinets, half their size, and the drawer that opens.
+pub fn cabinets() -> (math.Vec3, math.Vec3) { (v3(0.42 - ROOM_X, 0.62, -4.99), v3(0.33, 0.66, 0.84)) }
+priv const DRAWER_AT: math.Vec3 = math.Vec3 { x: 0.727, y: 0.79, z: -4.99 }
+
+pub fn sheet_part(mut m: Mesh) {
+    m.paint(0xffffff, MAT_PAINT)
+    m.block(0.0, 0.004, 0.0, 0.235, 0.008, 0.325, 0.003)
+    m.paint(0x2f7d6b, MAT_PAINT)
+    m.brick(-0.030, 0.0085, 0.122, 0.125, 0.0016, 0.022)
+    m.paint(0x8d9c96, MAT_PAINT)
+    for i in 0..6u32 {
+        let wide: f32 = if i == 2 || i == 5 { 0.105 } else { 0.175 }
+        m.brick((wide - 0.175) * 0.5, 0.0085, 0.078 - i.to_f32() * 0.036, wide, 0.0014, 0.0085)
+    }
+}
+
+pub fn drawer_part(mut m: Mesh) {
+    m.paint(0x8fbfae, MAT_GLOSS)
+    m.block(0.0, 0.0, 0.0, 0.02, 0.27, 0.47, 0.008)
+    m.brick(-0.26, -0.115, 0.0, 0.50, 0.012, 0.43)
+    for side in [-0.212f32, 0.212] { m.brick(-0.26, -0.04, side, 0.50, 0.15, 0.010) }
+    m.paint(0xdfe5e2, MAT_GLOSS)
+    m.brick(0.020, 0.05, 0.0, 0.02, 0.018, 0.14)
+    let inks: [u32; 5] = [0xe7c25a, 0xf4f1e6, 0xdb5a42, 0xf4f1e6, 0x7fb8a4]
+    for i in 0..9u32 {
+        let x = -0.055 - i.to_f32() * 0.046
+        m.paint(inks[(i % 5).to_u64()], MAT_PAINT)
+        m.brick(x, 0.0, 0.0, 0.010, 0.205, 0.38)
+        m.brick(x, 0.112, -0.13 + (i % 4).to_f32() * 0.085, 0.010, 0.028, 0.075)
+    }
+}
+
+/// Where the papers lie, seen from someone's place.
+pub fn papers_at(post: u32) -> (math.Vec3, f32, f32) {
+    let top = DESK_H + 0.003
+    match post {
+        1 => (v3(0.20, top, 0.165), 0.16, 0.92)
+        2 => (v3(0.015, things_at(post).cup.y, 0.575), std.f32.HALF_PI, 0.72)
+        3 => (v3(0.0, things_at(post).cup.y, 0.545), std.f32.HALF_PI, 0.66)
+        4 | 5 => (v3(0.43, 0.006, 0.04), 0.35, 1.0)
+        _ => (v3(0.285, top, 0.205), 0.16, 1.08)
+    }
+}
+
+/// The middle of someone's papers, in the room.
+pub fn Stage.papers_of(s: Stage, i: u32) -> math.Vec3 {
+    let p = s.people[i.to_u64()]
+    let d = p.desk_at
+    let (at, _, _) = papers_at(p.post)
+    let q = ahead(d.x, d.z, d.yaw, at.z, at.x)
+    v3(q.x, at.y + 0.02 + s.ground(Spot.new(d.x, d.z)), q.z)
+}
+
+/// Lays `n` sheets on a desk, or takes them away.
+pub fn Stage.lay(mut s: Stage, desk: u32, n: u32) { if desk < DESKS { s.people[desk.to_u64()].papers = n } }
+
+/// Throws a sheet to somebody, who catches it.
+pub fn Stage.toss(mut s: Stage, desk: u32, from: math.Vec3) {
+    if desk >= DESKS || !s.people[desk.to_u64()].here || s.throws.len() >= 8 { return }
+    s.throws.push(Throw { desk, age: 0.0, from })
+    s.people[desk.to_u64()].catching = FLIGHT + HOLDS
+}
+
+/// The middle between someone's hands, in the room.
+priv fn Person.grasp(p: Person) -> math.Vec3 {
+    math.Mat4.transform_point3(p.root(), math.Vec3.add(math.Vec3.scale(math.Vec3.add(p.pose.hand_l, p.pose.hand_r), 0.5), v3(0.0, 0.05, 0.02)))
+}
+
+pub fn Stage.step_papers(mut s: Stage, dt: f32) {
+    s.drawer = ease(s.drawer, if s.drawer_open { 1.0 } else { 0.0 }, 6.0, dt)
+    for i in 0..DESK_COUNT {
+        s.people[i].laid = ease(s.people[i].laid, if s.people[i].papers > 0 && s.people[i].here { 1.0 } else { 0.0 }, 5.0, dt)
+        s.people[i].catching = std.f32.max(0.0, s.people[i].catching - dt)
+    }
+    let left: Vec<Throw> = []
+    for t in s.throws { if t.age + dt < FLIGHT + HOLDS { left.push(Throw { desk: t.desk, age: t.age + dt, from: t.from }) } }
+    s.throws = left
+}
+
+/// Hands up while the sheet is in the air, and then a look at what it is.
+pub fn Person.catch_pose(p: Person, mut pose: Pose) {
+    if p.catching <= 0.0 { return }
+    let held = p.catching < HOLDS
+    // Measured from the hips, so that it fits whoever sits and whoever stands.
+    let low = pose.hip.y
+    if held {
+        let away = std.f32.smoothstep(0.35, 0.0, p.catching)
+        pose.hand_l = v3(0.125, low + 0.50 - 0.20 * away, 0.33)
+        pose.hand_r = v3(-0.125, low + 0.50 - 0.20 * away, 0.33)
+        pose.head = v3(0.20, 0.06 * std.f32.sin(p.clock * 3.0), 0.05)
+        pose.face = v3(0.018, 0.0, 0.10)
+        return
+    }
+    pose.hand_l = v3(0.17, low + 0.66, 0.34)
+    pose.hand_r = v3(-0.17, low + 0.66, 0.34)
+    pose.spine = v3(-0.04, 0.0, 0.0)
+    pose.head = v3(-0.16, pose.head.y, 0.0)
+    pose.face = v3(0.024, 0.0, 0.45)
+}
+
+pub fn Sheet.papers(mut s: Sheet, stage: Stage) {
+    for p in stage.people {
+        if p.laid < 0.02 { continue }
+        let d = p.desk_at
+        let base = mul(move_to(v3(d.x, stage.ground(Spot.new(d.x, d.z)), d.z)), spin(d.yaw))
+        let (at, yaw, size) = papers_at(p.post)
+        // It comes down on the desk, and up again when you take it.
+        let place = mul(base, mul(move_to(v3(at.x, at.y + 0.45 * (1.0 - p.laid), at.z)), mul(spin(yaw), grow(size * p.laid, size, size * p.laid))))
+        s.add(PART_MARK, mul(place, mul(move_to(v3(0.0, 0.003, 0.0)), mul(math.Mat4.from_rotation_x(std.f32.HALF_PI), grow(0.285, 0.375, 0.6)))), 0xdb4f35, 0.0)
+        for i in 0..std.num.min(std.num.max(p.papers, 1), 4) {
+            let k = i.to_f32()
+            s.add(PART_SHEET, mul(place, mul(move_to(v3(0.006 * k, 0.006 + 0.0085 * k, -0.004 * k)), spin(0.10 * k - 0.05))), 0xffffff, 0.0)
+        }
+    }
+    for t in stage.throws {
+        let p = stage.people[t.desk.to_u64()]
+        if !p.here { continue }
+        let to = p.grasp()
+        if t.age >= FLIGHT {
+            // In both hands, and then down on the desk.
+            let gone = std.f32.smoothstep(HOLDS - 0.35, HOLDS - 0.05, t.age - FLIGHT)
+            s.add(PART_SHEET, mul(move_to(to), mul(spin(p.yaw), mul(math.Mat4.from_rotation_x(-0.95 + 0.9 * gone), mul(spin(std.f32.PI), grow(1.0 - gone, 1.0, 1.0 - gone))))), 0xffffff, 0.0)
+            continue
+        }
+        let f = t.age / FLIGHT
+        let on = 1.0 - (1.0 - f) * (1.0 - f)
+        let at = math.Vec3.add(math.Vec3.add(math.Vec3.scale(t.from, 1.0 - on), math.Vec3.scale(to, on)), v3(0.0, 0.55 * std.f32.sin(f * std.f32.PI), 0.0))
+        s.add(PART_SHEET, mul(move_to(at), mul(spin(p.yaw + (1.0 - f) * 5.0), mul(math.Mat4.from_rotation_x(-0.9 + (1.0 - f) * 7.0), grow(1.25, 1.25, 1.25)))), 0xffffff, 0.0)
+    }
+    if stage.drawer > 0.01 { s.add(PART_DRAWER, move_to(v3(DRAWER_AT.x - ROOM_X + 0.012 + 0.44 * stage.drawer, DRAWER_AT.y, DRAWER_AT.z)), 0xffffff, 0.0) }
+}
+
+/// How far a box is along the pointer's line, if it is on it. The line is given as the box sees it.
+pub fn hit_box(o: [f32; 3], l: [f32; 3], low: [f32; 3], high: [f32; 3]) -> f32 {
+    let near: f32 = 0.0
+    let far = std.f32.MAX
+    for k in 0..3u64 {
+        if std.f32.abs(l[k]) < 0.00001 {
+            if o[k] < low[k] || o[k] > high[k] { return std.f32.MAX }
+            continue
+        }
+        let a = (low[k] - o[k]) / l[k]
+        let b = (high[k] - o[k]) / l[k]
+        near = std.f32.max(near, std.f32.min(a, b))
+        far = std.f32.min(far, std.f32.max(a, b))
+    }
+    if near > far { std.f32.MAX } else { near }
+}
+
+test "papers lie on the desk until they are taken, and a throw is caught and over" {
+    let s = Stage.new()
+    s.add(3, Look.plain(), false)
+    s.lay(3, 2)
+    for _ in 0..40 { s.step(0.05, Spot.new(8.0, 12.0)) }
+    assert s.people[3].laid > 0.95
+    s.lay(3, 0)
+    for _ in 0..40 { s.step(0.05, Spot.new(8.0, 12.0)) }
+    assert s.people[3].laid < 0.05
+    // Nobody sits at desk 5, so nothing is thrown there.
+    s.toss(5, v3(0.0, 3.0, 9.0))
+    assert s.throws.len() == 0
+    s.toss(3, v3(0.0, 3.0, 9.0))
+    assert s.throws.len() == 1 && s.people[3].catching > 2.0
+    for _ in 0..16 { s.step(0.05, Spot.new(8.0, 12.0)) }
+    let hands = s.people[3].pose.hand_l.y
+    assert hands > 0.95
+    for _ in 0..60 { s.step(0.05, Spot.new(8.0, 12.0)) }
+    assert s.throws.len() == 0 && s.people[3].catching == 0.0
+}
+
+test "papers on every kind of place are where the pointer finds them" {
+    for layout in 0..LAYOUTS {
+        let s = Stage.new()
+        s.arrange(layout)
+        for i in 0..DESKS { s.add(i, Look.plain(), false); s.lay(i, 1) }
+        for _ in 0..140 { s.step(0.05, Spot.new(8.0, 12.0)) }
+        for i in 0..DESKS {
+            let d = s.people[i.to_u64()].desk_at
+            let p = s.papers_of(i)
+            assert std.f32.hypot(p.x - d.x, p.z - d.z) < 0.75
+        }
+    }
+}

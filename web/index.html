@@ -21,14 +21,18 @@
 <nav id="rack" aria-label="Your team"><ul id="cards"></ul></nav>
 
 <div id="bar" role="toolbar" aria-label="Office">
+  <button type="button" data-do="job"><svg viewBox="0 0 24 24"><use href="#i-edit"/></svg>Give a job</button>
   <button type="button" data-do="talk"><svg viewBox="0 0 24 24"><use href="#i-mic"/></svg>Talk</button>
   <button type="button" data-do="meet"><svg viewBox="0 0 24 24"><use href="#i-people"/></svg>Meeting room</button>
+  <button type="button" data-do="files"><svg viewBox="0 0 24 24"><use href="#i-files"/></svg>Filing cabinet</button>
+  <button type="button" id="more" aria-expanded="false" aria-controls="extras"><svg viewBox="0 0 24 24"><use href="#i-more"/></svg>More</button>
+  <div id="extras">
   <button type="button" data-do="hire"><svg viewBox="0 0 24 24"><use href="#i-plus"/></svg>Add a co-worker</button>
   <button type="button" data-do="decorate"><svg viewBox="0 0 24 24"><use href="#i-sofa"/></svg>Decorate</button>
   <button type="button" data-do="book"><svg viewBox="0 0 24 24"><use href="#i-book"/></svg>Handbook</button>
   <button type="button" data-do="board"><svg viewBox="0 0 24 24"><use href="#i-board"/></svg>Notice board</button>
-  <button type="button" data-do="folder"><svg viewBox="0 0 24 24"><use href="#i-folder"/></svg>Shared folder</button>
   <button type="button" data-do="settings"><svg viewBox="0 0 24 24"><use href="#i-dial"/></svg>Settings</button>
+  </div>
 </div>
 
 <section id="chat" aria-label="Chat" hidden></section>
@@ -52,6 +56,11 @@
   <symbol id="i-voice" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 010 6M18 6.5a8 8 0 010 11"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3M8.5 21h7"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19zM13.5 7l3.5 3.5"/></symbol>
+<symbol id="i-files" viewBox="0 0 24 24"><path d="M5 3.5h14v17H5zM5 9.2h14M5 14.8h14M10.3 6.3h3.4M10.3 12h3.4M10.3 17.7h3.4"/></symbol>
+<symbol id="i-clip" viewBox="0 0 24 24"><path d="M18.5 11l-7.2 7.2a4.4 4.4 0 01-6.2-6.2l7.9-7.9a3 3 0 014.2 4.2l-7.8 7.8a1.5 1.5 0 01-2.1-2.1l6.6-6.6"/></symbol>
+<symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V4h10v5M7 17H4V9.5h16V17h-3M7 14h10v6H7z"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 102.4-5.5M4.5 3.5v4h4M12 8v4.5l3 1.8"/></symbol>
+<symbol id="i-note" viewBox="0 0 24 24"><path d="M6 3.5h12.5v17H6zM3.8 7h3.6M3.8 12h3.6M3.8 17h3.6M10.5 8.5H15M10.5 12H15"/></symbol>
 <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5.5h16v10.5h-8.5L7 20v-4H4z"/></symbol>
 <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v10.5M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></symbol>
 <symbol id="i-box" viewBox="0 0 24 24"><path d="M4.5 10v9.5h15V10M2.5 6.5h19V10h-19zM10 13.5h4"/></symbol>

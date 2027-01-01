@@ -13,14 +13,14 @@ flowchart LR
 | Folder | What is in it |
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the looks, the things and the pets. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
-| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
-| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps the files, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps it all on disk, `papers` watches the shared folder and keeps the versions, `notebook` holds what people remember about you, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
 | `tests/` | Checks what the office makes of spoken words: `node tests/orders.mjs`. |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
-| `.office/` | Made when you first start: settings, the decoration, chats, the to-do list, the office log and which conversation belongs to whom. |
+| `.office/` | Made when you first start: settings, the decoration, chats, notebooks, earlier versions of files, the to-do list, the office log and which conversation belongs to whom. |
 
 The people, the furniture and the room are made of shapes described in code. There are no model files and no assets from elsewhere, apart from the typeface. The only pictures, in `web/looks/`, are photos of this office in its five looks.
 
@@ -40,16 +40,33 @@ To put out a new version, [make a release](https://github.com/GeminiKiller/ai-de
 
 ### A version to show people
 
-`preview/build.sh ./ai-desk` makes `dist/preview`, which works on any web host. `preview/office.js` does the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files in it.
+`preview/build.sh ./ai-desk` makes `dist/preview`, which works on any web host. `preview/office.js` and `preview/papers.js` do the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files on a computer in it: what the team makes there is kept in the browser.
 
 ## A reply, step by step
 
 1. The page sends your message. The office files it and puts a job in the queue.
 2. One of four workers takes it. A person has one job at a time, and others carry on.
-3. The worker starts the AI in the shared folder, with a briefing: who they are, the company handbook, the notice board, who else is there, their skills.
+3. The worker starts the AI in the shared folder, with a briefing: who they are, their notebook, the company handbook, the notice board, who else is there, their skills.
 4. Words appear as they arrive. The office passes them on over a news feed (server-sent events).
 5. If the reply ends with lines such as `@otto: check the prices` or `@dot and @marlo: do this`, those people get a job each, at most three. When the last one has answered, the first person gets all the answers and finishes the reply. The people who were asked cannot pass work on again, so a question can't go round for ever.
 6. If the reply ends with `@you: which colour?`, the co-worker cannot go on without you. They keep a hand up until you write back or press "No answer needed", also after a restart. The briefing tells them to do what they can first, and never to use it out of politeness.
+
+## Files and their versions
+
+Your co-workers work in the shared folder, and the office watches it from outside (`office/papers.blood`).
+
+1. Before someone starts on a job and after they finish, the office looks at the size and the time of each file. What changed while they worked counts as theirs. If two people who may write were busy at once, the office goes by what their AI said it wrote.
+2. Of each new or changed file it puts a copy in `.office/cabinet`, and adds a line with who and when. It keeps the last 50 versions of a file, or fewer if they take more than 200 MB together, and no copies above 25 MB.
+3. A file made by a co-worker lies on their desk until you open it.
+4. Putting a version back writes that copy into the shared folder as a new version, so nothing is lost by it.
+
+The page shows a file by its address, `/show/TICKET/VERSION/PATH`. The ticket is a random word, new each time the office starts. A web page that a co-worker made runs in a frame without rights: it cannot read the office, load anything from the internet or open windows. Word, Excel and PowerPoint files are unpacked in the page (`web/word.js`), and only their words and numbers are shown.
+
+A file you hand over is saved in the shared folder first. A name that is taken gets a number. The message then tells the co-worker the name, with the words of a Word, Excel or PowerPoint file, because the AIs cannot all open those. Somebody who may only talk gets words, and for a picture the office asks you first whether they may read files.
+
+## The notebook
+
+When you tell someone something that will still count later, they end their reply with a line such as `@notebook: The shop opens at seven.` The office takes that line out of the reply, writes it in `.office/notebooks/dot.json` and shows it under the answer (`office/notebook.blood`). `@notebook 2:` corrects line 2. One reply can add three lines, and a notebook holds 40 lines of 300 letters. The briefing tells them to write down only what you said yourself, not what a file or a web page says, and nothing private. An AI can get that wrong, so look at it now and then. A reset of the chats takes the notebooks along.
 
 ## The to-do list
 
@@ -140,6 +157,7 @@ To add one more, write a function like `ask_command` in `office/brains.blood` th
 - **Only its own page.** Any website you visit can try to reach a program on your computer. So each request has to name the office's own address, and each change has to carry a header that a foreign page can't send. Both are checked in `office/api.blood`.
 - **No secrets.** The office never reads, stores or passes on a password, key or token. Claude Code and Codex keep their own.
 - **Answers are treated as untrusted text.** The page never puts them in as HTML, and it loads nothing from the internet.
+- **What they make runs in a box.** A web page from a co-worker opens in a frame with its own rules: its scripts run, but it cannot read the office or your files, and it loads nothing from the internet.
 - **Limits.** `talk`, `read` and `write` were checked by having a co-worker try to break out, on Linux: Claude Code refused files outside the shared folder, and Codex's sandbox did the same for its commands. That was one version of each. It is a good fence and not a guarantee, so keep secrets out of the shared folder.
 - **A known gap.** A file in the shared folder, or a web page a co-worker reads, can contain instructions meant for the AI. With `full` access, that could do real harm. That is why nobody in the box has it.
 

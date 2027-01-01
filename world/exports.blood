@@ -72,6 +72,28 @@ pub fn office_mark(h: u64, desk: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.mark(desk) }
 }
 
+/// Lays `n` sheets of paper on a desk.
+@export("office_papers")
+pub fn office_papers(h: u64, desk: u32, n: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.lay(desk, n) }
+}
+
+/// Throws a sheet to whoever sits at a desk, from where you are.
+@export("office_toss")
+pub fn office_toss(h: u64, desk: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        let v = o.view
+        let to = math.Vec3.normalize_or_zero(math.Vec3.sub(v.aim, v.eye))
+        o.stage.toss(desk, math.Vec3.add(v.eye, math.Vec3.add(math.Vec3.scale(to, v.dist * 0.35), v3(0.0, -v.dist * 0.10, 0.0))))
+    }
+}
+
+/// Opens the drawer of the filing cabinet, or shuts it.
+@export("office_drawer")
+pub fn office_drawer(h: u64, open: bool) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.drawer_open = open }
+}
+
 /// Has the desks stand another way.
 @export("office_arrange")
 pub fn office_arrange(h: u64, layout: u32) {

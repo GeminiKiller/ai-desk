@@ -112,6 +112,9 @@ priv fn slug_cut(b: std.bytes.Bytes) -> str { b.view_of()[0..b.len() - 1].to_str
 /// One of `n` choices taken from the bits of `seed` above `shift`.
 priv fn pick(seed: u64, shift: u64, n: u64) -> u64 { (seed >> shift) % n }
 
+/// Whether they may make and change files.
+pub fn Coworker.can_write(c: Coworker) -> bool { c.access is "write" | "full" }
+
 pub fn Coworker.parse(id: str, text: str) -> Coworker {
     let f = Front.parse(text)
     let given = f.get("name")

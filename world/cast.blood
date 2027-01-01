@@ -177,6 +177,11 @@ pub struct Person {
     pub groove: bool,
     /// Seconds left of cheering.
     pub cheer: f32,
+    /// Sheets on their desk, and how far those have come down on it, 0 to 1.
+    pub papers: u32,
+    pub laid: f32,
+    /// Seconds left of catching something that was thrown to them.
+    pub catching: f32,
 }
 
 pub struct Stage {
@@ -206,6 +211,10 @@ pub struct Stage {
     pub petted: u32,
     pub toy: Toy,
     pub puffs: Vec<Puff>,
+    pub throws: Vec<Throw>,
+    /// How far the drawer of the filing cabinet is open, 0 to 1, and whether it should be.
+    pub drawer: f32,
+    pub drawer_open: bool,
     /// The way hearts and notes have to look so that you see them from the front.
     pub facing: f32,
     /// Where you look from. Whoever is right in front of that is not drawn while you are with a pet.
@@ -248,6 +257,9 @@ pub fn Stage.new() -> Stage {
         petted: NOBODY,
         toy: Toy { out: false, from: v3(0.0, 0.0, 0.0), to: Spot.new(0.0, 0.0), at: v3(0.0, 0.0, 0.0), age: 0.0, with: NOBODY, by: NOBODY },
         puffs: [],
+        throws: [],
+        drawer: 0.0,
+        drawer_open: false,
         facing: 0.0,
         lens: Spot.new(0.0, 30.0),
         meeting: false,
@@ -318,6 +330,9 @@ priv fn Person.new(desk: u32, home: Place, move look: Look) -> Person {
         beat: 0.0,
         groove: false,
         cheer: 0.0,
+        papers: 0,
+        laid: 0.0,
+        catching: 0.0,
     }
 }
 
@@ -561,6 +576,7 @@ pub fn Stage.step(mut s: Stage, dt: f32, eye: Spot) {
     s.door = ease(s.door, if gathered { 0.0 } else { 1.0 }, 2.6, dt)
     s.step_pets(dt, eye)
     s.step_puffs(dt)
+    s.step_papers(dt)
 }
 
 /// Hearts, notes and steam come from whatever is going on.
@@ -1059,6 +1075,7 @@ priv fn Person.target_pose(p: Person, gaze: Option<Spot>) -> Pose {
         let off = std.f32.clamp(turn_between(p.yaw, yaw_to(p.at, g)), -1.1, 1.1)
         pose.head = v3(pose.head.x * 0.4 - 0.10, off + pose.head.y * 0.25, pose.head.z)
     }
+    p.catch_pose(mut pose)
     pose
 }
 

@@ -10,7 +10,7 @@ pub struct Handoff { pub to: str, pub ask: str }
 
 /// The system prompt for `c`: who they are, how the office works, the company handbook, who else is
 /// there, their skills.
-pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str) -> str {
+pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str, notebook: str = "") -> str {
     let person = if boss.is_empty() { "the person who runs the office" } else { boss }
     let out = "You are ${c.name}, ${c.role} in a small office. ${c.persona}\n\n# How this office works\n\n"
     out = "${out}You are talking with $person, who sees you at your desk in a 3D office and reads your replies in a chat panel. "
@@ -22,6 +22,7 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str
     out = "$out${handbook_text(c, team, about, sops, person)}"
     if !notice.trim().is_empty() { out = "${out}\n# On the notice board\n\n$person wrote this for the whole team. Keep to it.\n\n${notice.trim()}\n" }
     if !notes.is_empty() { out = "${out}\n# Notes from the last meeting\n\nThe team decided this. Keep to it, unless $person says something else now.\n\n$notes\n" }
+    out = "$out$notebook"
     let others: Vec<str> = []
     for t in team { if t.id != c.id && t.desk < DESKS { others.push("- @${t.id}: ${t.name}, ${t.role}. ${t.about}") } }
     if others.len() > 0 {
@@ -40,13 +41,16 @@ priv fn first_other(c: Coworker, team: Vec<Coworker>) -> str {
     "name"
 }
 
+/// Where finished work goes, and which kinds of file the office can show.
+priv const SAVING: str = "When you make something to keep, print or use, save it as a file there, because it then lies on your desk and opens with one click. These open best: .html for anything to look at or print, .csv for a table, .md for plain text. Pages are shown without the internet, so keep styles in the page itself and use pictures from the folder. The office keeps every earlier version, so change a file instead of making a second one."
+
 /// What the co-worker can touch, in words that match what the server lets through.
 priv fn reach(c: Coworker) -> str {
     let web = if c.web { " You can search the web. Give the link for anything you found there." } else { "" }
     let files = match c.access {
         "talk" => "You cannot open files. Ask for the text if you need to see something.",
-        "write" => "The current folder is the office's shared folder. You can read it, and create and change files in it. Say which files you touched.",
-        "full" => "The current folder is the office's shared folder. You can read and change files in it and run commands. Say what you changed and what you ran.",
+        "write" => "The current folder is the office's shared folder. You can read it, and create and change files in it. $SAVING Say which files you touched.",
+        "full" => "The current folder is the office's shared folder. You can read and change files in it and run commands. $SAVING Say what you changed and what you ran.",
         _ => "The current folder is the office's shared folder. You can read what is in it, but not change it.",
     }
     "$files$web"
@@ -132,6 +136,15 @@ pub fn handoff_text(from: Coworker, ask: str) -> str {
 pub fn todo_text(text: str, from: str, boss: str) -> str {
     let origin = if from.is_empty() { "$boss put this job on the to-do list for you" } else { "This is your job from the meeting about \"$from\"" }
     "$origin:\n\n$text\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only $boss can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end."
+}
+
+/// A message that came with files. `words` is what the page could read out of the documents, for an
+/// AI that cannot open them itself.
+pub fn given_text(text: str, files: Vec<str>, words: str, reads: bool) -> str {
+    let out = text.clone()
+    if reads { out = "$out\n\n(With this message come files, which are in the shared folder: ${std.text.join(files, ", ")}. Open them before you answer${if words.is_empty() { "" } else { ", except where their text is below" }}.)" } else { out = "$out\n\n(With this message came: ${std.text.join(files, ", ")}. You cannot open files, but this is the text in them.)" }
+    if !words.is_empty() { out = "$out\n\n${words.trim()}" }
+    out
 }
 
 /// A message that was spoken. The answer is read aloud, and some words may have been misheard.

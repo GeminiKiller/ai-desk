@@ -61,7 +61,7 @@ pub const PART_TANK_GLASS: u64 = 59
 pub const PART_GONG: u64 = 60
 /// The things people can put in the office run from here, in the order of `world/things.blood`.
 pub const PART_THING: u64 = 61
-pub const PART_COUNT: u64 = 79
+pub const PART_COUNT: u64 = 81
 
 /// Where one part sits in the shared index buffer.
 @derive(Copy, Eq)
@@ -136,6 +136,8 @@ priv fn draw_part(mut m: Mesh, part: u64) {
         59 => tank_glass(mut m)
         60 => gong_disc(mut m)
         61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 => thing_part(mut m, (part - PART_THING).to_u32())
+        79 => sheet_part(mut m)
+        80 => drawer_part(mut m)
         _ => keepsake(mut m, part - PART_KEEPSAKE)
     }
 }

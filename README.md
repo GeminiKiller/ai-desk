@@ -33,15 +33,19 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 ## What you can do
 
 - **Start with a whole company.** Pick a trading desk, a social media studio, a training company, an online shop, an app studio, or the small office. Each brings its own people, skills and SOPs, and a short text about the company where you fill in the blanks. Change company in Settings, and undo it on the notice board.
+- **Give a job.** Press "Give a job", write what you need, and pick who does it. Not sure who? Marlo, the office manager, passes the parts to the right people and brings the results back.
+- **Look at finished work in the office.** What someone makes lands as paper on their desk, and in the chat. Click it to read it, print it, save a copy or ask for a change. Web pages, pictures, tables, texts, Word, Excel and PowerPoint files open right there. Of Word, Excel and PowerPoint files you see the words and numbers, not the layout. A PDF opens in its own program.
+- **Go back to an earlier version.** The filing cabinet keeps a copy each time a file changes. Look at an older one and put it back with one click. What was there before is kept as well.
+- **Hand over a photo or a document.** Drop it on someone in the office and they catch it, drop it on their chat, or press the paperclip.
+- **They remember you.** Each person has a notebook for what you tell them about yourself and how you like things done. It stays when you start a new chat. You can read it, correct it, cross lines out, or tell everyone.
 - **Talk to one person.** Click them, or pick them from the list.
 - **Speak instead of typing.** Press "Talk" and say "Marlo, what should we do first?", "Call a meeting about our prices", "Show me Dot's screen", "Open the handbook", "Make the office modern" or "Play some music". Each chat has a microphone too. You see your words before they go out, and people read their answer aloud when you asked by voice. Your voice can't fire anyone, or reset or clear anything, because computers mishear.
-- **Give the team a job.** Ask Marlo, the office manager. Marlo passes the parts to the right people and brings the results back.
 - **Call a meeting.** Pick who comes in and say what it is about. They walk into the meeting room, sit down and talk it through: they react to each other, and whoever is asked something goes next. You can speak up while they talk. At the end one of them writes down what was decided and who does what, and the whole team remembers it. For something small, choose "One answer each".
 - **Follow the work.** What a meeting decided lands on the to-do list by itself, with a name on each job. Start one, start all of them, or write your own. You see what is being done and what waits for you, and only you tick a job off. If you want, the work starts as soon as a meeting ends.
 - **See who needs you.** A co-worker who cannot go on without your answer waves, and gets a red "Needs you" on their card. Settings can also send you a message on your computer when you are looking at something else. What a meeting could not answer without you is on the to-do list: your answer reaches the whole team and takes nothing from your AI plan.
 - **Look back.** Every meeting and every chat is kept. Open "Past meetings" or "Earlier chats" at the top of the panel, read what was said, or go on with an old chat. "Start a new chat" gives someone a clean page.
 - **Tell them how your company works.** The handbook says what the company does and holds your SOPs (standard operating procedures: one job, step by step). The team reads it before each answer, follows the steps, and tells you when a request goes against them. An SOP can be for everyone or for the people you pick. Paste it, bring in a Word file, or let Marlo ask you questions and write it. On the wall, every SOP is a binder on the shelf.
-- **Share files.** Put them in the shared folder. You choose, for each person, whether they may read or change what is in it.
+- **Share files.** Everything in the filing cabinet is in one folder on your computer, the shared folder. You choose, for each person, whether they may read or change what is in it.
 - **Add co-workers.** Five are ready to start, any one person from another company can join, or make your own, looks included. You can also write new skills.
 - **Watch their screens.** Click a laptop to see someone's work appear while they write it, with the steps they took. "All screens" shows everyone at once, and on the trading floor that is a whole wall. It is their real work and nothing else: the wall has no live prices.
 - **Choose your kind of office.** A trading floor with standing desks before a wall of screens. A content studio with a film set, a sofa, beanbags and a high table. Or an ordinary office with the desks in groups, in a horseshoe, at one long table, scattered, or in rows. Settings shows a small floor plan of each, and the trading and social media companies bring their own room.
@@ -52,6 +56,10 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Pin up a notice.** Everyone reads the notice board before each answer, so it is the place for what matters this week. The office log hangs there as well.
 - **Keep what is useful.** Copy a reply, or save a whole chat as a file.
 - **Start over, carefully.** Settings has "Reset the office". You choose what goes back to the first day, you have to type the word *reset*, and you can undo it. It never touches your shared folder.
+
+| Finished work opens in the office | Drop a file on someone, and they catch it |
+| --- | --- |
+| ![A price list in large letters that Bex made, with buttons to print it, save a copy, or ask for a change](docs/pictures/work.jpg) | ![Dot looks up with open hands as a sheet of paper flies over the desk](docs/pictures/catch.jpg) |
 
 ![Marlo at a desk, passing parts of a job to Dot and Iqbal](docs/pictures/talk.jpg)
 
@@ -112,7 +120,9 @@ Each co-worker is one text file, so you can send a friend yours. See [Making co-
 
 **An SOP is an instruction, not a lock.** An AI can skip a step or read it wrong. Each SOP has a "Test" button that asks someone to walk you through it: use it, and keep a person on anything about money, safety or the law.
 
-**The handbook leaves your computer.** It goes along with every answer to the AI you chose, like your messages do. Keep passwords and private details of customers or staff out of it.
+**The handbook, the notebooks and what you hand over leave your computer.** The handbook and a person's notebook go along with each of their answers to the AI you chose, like your messages do. So do the files you hand over, and the files in the shared folder that they open for a job. Keep passwords and private details of customers or staff out of them.
+
+**The filing cabinet is not a backup.** It is on the same computer as the files. Of each file it keeps the last 50 versions, or fewer if they take more than 200 MB together, and no copies of files over 25 MB (`MAX_VERSIONS`, `MAX_COPIES` and `MAX_COPY` in `office/papers.blood`). A change that you make yourself is seen when someone starts a job or when you open the cabinet, so two quick changes of your own can count as one.
 
 **Your voice may leave your computer.** The browser turns speech into text, and AI Desk only gets the text. The office asks you to choose before it listens for the first time:
 
@@ -141,7 +151,7 @@ So do not put AI Desk on a server for other people, or sell access to it, with e
 
 If your version of Claude Code or Codex is too old to keep to these limits, the office gives them no files (Claude) or sends nothing (ChatGPT), and tells you. "Another program" has no such limits: it can do whatever that command can do.
 
-**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, and a meeting left its jobs and questions on the list), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, the check of the set-up notices an AI program that is not there, and people answer in practice mode, meet, finish a job from the list, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. The jukebox and the gong were checked by measuring the sound, and nobody has listened to them yet. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
+**What has been tested.** By hand: Linux on ordinary PCs, with real Claude answers (a co-worker who needed a date and an address asked for them, a meeting left its jobs and questions on the list, and another made a price list, put a picture in it and noted that the owner wants large letters), and with the real Codex program against a stand-in model. By machine, on [every change](https://github.com/GeminiKiller/ai-desk/actions): the program starts on Mac, Windows and two kinds of Linux, the check of the set-up notices an AI program that is not there, a file is handed over, changed and put back, and people answer in practice mode, meet, finish a job from the list, get hired and fired, and survive a reset. Speaking was tested with a stand-in for the browser's speech service, not with a real microphone. The jukebox and the gong were checked by measuring the sound, and nobody has listened to them yet. Nobody has yet tried a signed-in ChatGPT account, or used the office on a Mac or Windows computer of their own. If you do, please [say how it went](https://github.com/GeminiKiller/ai-desk/issues).
 
 ## For developers
 

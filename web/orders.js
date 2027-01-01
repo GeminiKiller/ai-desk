@@ -44,7 +44,8 @@ const THINGS = [
   [/^(?:new|add) (?:sop|s o p|procedure)$/, 'sop'],
   [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'], [/^(?:re)?decorat(?:e|ing|ions?)(?: (?:the|our|my) office)?$/, 'decorate'],
   [/^(?:to[ -]?dos?(?:[ -]?list)?|action plan|job list|list of jobs|tasks?(?: list)?)$/, 'plan'],
-  [/^(?:all )?(?:the )?(?:screens?|monitors?)(?: wall)?$|^wall of screens$|^every(?:one|body)s screens?$/, 'screens'], [/^(?:shared )?(?:folder|files)$/, 'folder'], [/^(?:meeting ?room|meeting)$/, 'meet'],
+  [/^(?:all )?(?:the )?(?:screens?|monitors?)(?: wall)?$|^wall of screens$|^every(?:one|body)s screens?$/, 'screens'], [/^(?:shared )?folder$/, 'folder'], [/^(?:all )?(?:shared )?(?:files|papers|documents)$|^(?:filing ?|file )?cabinet$/, 'files'],
+  [/^(?:new )?job$/, 'job'], [/^(?:meeting ?room|meeting)$/, 'meet'],
 ];
 
 // "Make the office modern", "switch to the neon look".

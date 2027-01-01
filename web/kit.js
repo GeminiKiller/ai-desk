@@ -58,6 +58,8 @@ export function handoff(line) {
 export const forYou = (names, boss) => names.some((n) => ['you', 'boss', 'the boss'].includes(n) || n === boss?.toLowerCase());
 export const questionIn = (text, boss) => text.split('\n').map(handoff).filter((h) => h && forYou(h.names, boss)).at(-1)?.job ?? '';
 export const handsOver = (text, boss) => text.split('\n').map(handoff).some((h) => h && !forYou(h.names, boss));
+// A line for their own notebook, which the office takes out of a finished reply.
+export const withoutNotes = (text) => text.split('\n').filter((l) => !/^[\s*`-]*@notebook\b/i.test(l)).join('\n');
 // What is left to read when the lines for teammates are gone. A question for you stays.
 export const withoutHandoffs = (text, boss) => text.split('\n').flatMap((l) => { const h = handoff(l); return !h ? [l] : forYou(h.names, boss) ? [h.job] : []; }).join('\n');
 

@@ -1,0 +1,467 @@
+/// The shared folder as the office knows it: which files are in it, who made them, and every
+/// earlier version, so that a change never loses what was there before.
+///
+/// The office looks at the folder before someone who may change files starts, and again when they
+/// have finished. What is new or different since the last look is written down with a copy of it.
+/// The copies are in `.office/cabinet`, each under its own number.
+namespace office
+
+/// A file that goes with something said in a chat.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Doc {
+    pub path: str,
+    /// `made`, `changed`, `given`, `back`, `gone`, or `found` for what was there before the office.
+    pub act: str,
+}
+
+@derive(std.Json)
+pub struct Version {
+    /// The number of this version, and the name of its copy.
+    pub id: u64,
+    pub at: u64,
+    /// A co-worker's id, `you`, or nothing if nobody knows.
+    pub who: str,
+    pub act: str,
+    pub size: u64,
+    /// Whether there is a copy. Very large files have none.
+    pub kept: bool,
+    /// When the file was last written, in nanoseconds, to see quickly that it is still the same.
+    pub stamp: i64,
+}
+
+@derive(std.Json)
+pub struct Paper {
+    /// From the shared folder, with `/` between the parts.
+    pub path: str,
+    /// Oldest first.
+    pub all: Vec<Version>,
+    /// A co-worker finished it and you have not looked yet, so it lies on their desk.
+    pub fresh: bool = false,
+}
+
+/// What the page gets to hear about each file.
+@derive(std.Json)
+priv struct Card { path: str, id: u64, at: u64, who: str, act: str, size: u64, kept: bool, fresh: bool, n: u64 }
+
+pub struct Cabinet {
+    /// The shared folder this is about, or nothing before the first look.
+    folder: str,
+    papers: Vec<Paper>,
+    at: Map<str, u64>,
+    /// The highest number given out.
+    last: u64,
+    dirty: bool,
+}
+
+/// Who is behind the changes that a look finds.
+pub struct Looker {
+    pub who: str,
+    /// The files that their AI said it wrote.
+    pub touched: Vec<str> = [],
+    /// Their AI names every file it writes, so the rest was done by somebody else.
+    pub sure: bool = false,
+    /// Somebody else is writing files at this moment.
+    pub others: bool = false,
+    pub at: u64,
+}
+
+/// No copies of files over this size, and no more than this much for one file.
+pub const MAX_COPY: u64 = 25_000_000
+priv const MAX_COPIES: u64 = 200_000_000
+priv const MAX_VERSIONS: u64 = 50
+/// More files than this are not followed.
+pub const MAX_FILES: u64 = 2000
+/// The page gets the newest ones. The cabinet window asks for the rest.
+priv const SHOWN: u64 = 300
+
+pub fn Cabinet.new() -> Cabinet { Cabinet { folder: "", papers: [], at: Map.new<str, u64>(), last: 0, dirty: false } }
+
+/// Names that nobody means as a document: hidden files, and what Word and the system leave about.
+priv fn ignored(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    name.starts_with(".") || name.starts_with("~$") || low.ends_with(".tmp") || (low is "thumbs.db" | "desktop.ini" | "node_modules")
+}
+
+/// The files in the shared folder, or nothing if the folder is not there, as with a disk that was
+/// pulled out.
+pub fn files_in(folder: str) -> Option<Vec<(str, std.sys.Stat)>> needs { std.sys.Fs } {
+    let top: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(folder)
+    if top is .None { return .None }
+    let out: Vec<(str, std.sys.Stat)> = []
+    walk(folder, "", 0, mut out)
+    .Some(out)
+}
+
+priv fn walk(folder: str, under: str, deep: u32, mut out: Vec<(str, std.sys.Stat)>) needs { std.sys.Fs } {
+    let inside: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(if under.is_empty() { folder.clone() } else { "$folder/$under" })
+    for e in inside ?? [] {
+        if out.len() >= MAX_FILES { return () }
+        if ignored(e.name) || e.hidden { continue }
+        let path = if under.is_empty() { e.name.clone() } else { "$under/${e.name}" }
+        let st: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$path")
+        let s = st ?? continue
+        if s.kind is .Dir { if deep < 8 { walk(folder, path, deep + 1, mut out) } } else if s.kind is .File { out.push((path, s)) }
+    }
+}
+
+/// The name of the list for `folder`, so that each shared folder keeps its own.
+priv fn list_name(folder: str) -> str {
+    if folder == "shared" { return "papers.json" }
+    let h: u64 = 5381
+    for b in std.bytes.of_str(folder) { h = (h * 33 + b.to_u64()) % 1_000_000_007 }
+    "papers-$h.json"
+}
+
+/// Opens the list for a shared folder. `key` is its name for the office: `shared`, or the whole path.
+pub fn open_cabinet(home: str, key: str) -> Cabinet needs { std.sys.Fs } {
+    let c = Cabinet.new()
+    c.folder = key.clone()
+    let text: Option<str> = try std.sys.Fs.read_text(std.path.join(home, list_name(key)))
+    let papers: Option<Vec<Paper>> = try std.json.decode<Vec<Paper>>(text ?? "[]")
+    c.papers = papers ?? []
+    for i in 0..c.papers.len() {
+        c.at.insert(c.papers[i].path.clone(), i)
+        for v in c.papers[i].all { if v.id > c.last { c.last = v.id } }
+    }
+    c
+}
+
+/// Whether nobody has looked at this folder before.
+pub fn Cabinet.is_new(mut c: Cabinet, home: str) -> bool needs { std.sys.Fs } {
+    if c.papers.len() > 0 || (std.sys.Fs.exists(std.path.join(home, list_name(c.folder))) ?? true) { return false }
+    c.dirty = true
+    true
+}
+
+pub fn Cabinet.save(mut c: Cabinet, home: str) needs { std.sys.Fs } {
+    if !c.dirty { return () }
+    let done: Option<()> = try std.sys.write_text(std.path.join(home, list_name(c.folder)), std.json.encode<Vec<Paper>>(c.papers))
+    if done is .Some(_) { c.dirty = false }
+}
+
+pub fn Cabinet.find(c: Cabinet, path: str) -> Option<u64> { c.at.lookup(path) }
+
+priv fn Cabinet.newest(c: Cabinet, i: u64) -> Option<Version> {
+    let n = c.papers[i].all.len()
+    if n == 0 { .None } else { .Some(c.papers[i].all[n - 1].clone()) }
+}
+
+/// Numbers come from the clock, so that two lists never hand out the same one.
+priv fn Cabinet.number(mut c: Cabinet, at: u64) -> u64 {
+    c.last = if at > c.last { at } else { c.last + 1 }
+    c.last
+}
+
+/// Writes down a version, and throws out the oldest ones when there are too many.
+priv fn Cabinet.add(mut c: Cabinet, home: str, path: str, v: Version) needs { std.sys.Fs } {
+    let i = c.find(path) ?? c.papers.len()
+    if i == c.papers.len() {
+        c.papers.push(Paper { path: path.clone(), all: [] })
+        c.at.insert(path.clone(), i)
+    }
+    c.papers[i].all.push(v.clone())
+    c.papers[i].fresh = !v.who.is_empty() && v.who != "you" && v.act != "gone"
+    c.dirty = true
+    loop {
+        let n = c.papers[i].all.len()
+        let whole: u64 = 0
+        for x in c.papers[i].all { if x.kept { whole += x.size } }
+        if n <= 2 || (n <= MAX_VERSIONS && whole <= MAX_COPIES) { break }
+        let old: Option<Version> = try c.papers[i].all.remove(0)
+        if old is .Some(x) { if x.kept { let _: Option<()> = try std.sys.Fs.remove(std.path.join(home, "${x.id}")) } }
+    }
+}
+
+/// Looks at one file. Returns what happened to it since the last time, if anything did.
+pub fn Cabinet.compare(mut c: Cabinet, home: str, folder: str, path: str, st: std.sys.Stat, by: Looker, first: bool) -> Option<Doc> needs { std.sys.Fs } {
+    let i = c.find(path)
+    let was: Option<Version> = if i is .Some(at) { c.newest(at) } else { .None }
+    let theirs = by.touched.contains(path)
+    let there_before = was is .Some(v) && v.act != "gone"
+    if was is .Some(v) { if there_before && !theirs && v.stamp == st.modified.ns && v.size == st.len { return .None } }
+    let who = if first { "" } else if theirs { by.who.clone() } else if by.others { return .None } else if by.sure { "you" } else { by.who.clone() }
+    let bytes: Vec<u8> = []
+    let kept = st.len <= MAX_COPY
+    if kept {
+        let got: Option<Vec<u8>> = try std.sys.Fs.read("$folder/$path")
+        bytes = got ?? return .None
+    }
+    if was is .Some(v) {
+        if there_before && v.size == st.len && v.kept {
+            let copy: Option<Vec<u8>> = try std.sys.Fs.read(std.path.join(home, "${v.id}"))
+            // Saved again with nothing changed.
+            if copy is .Some(old) { if old == bytes {
+                if i is .Some(at) { let n = c.papers[at].all.len() - 1; c.papers[at].all[n].stamp = st.modified.ns; c.dirty = true }
+                return .None
+            } }
+        }
+    }
+    let id = c.number(by.at)
+    if kept { let done: Option<()> = try std.sys.Fs.write(std.path.join(home, "$id"), bytes); kept = done is .Some(_) }
+    let act = if first { "found" } else if there_before { "changed" } else { "made" }
+    c.add(home, path, Version { id, at: by.at, who: who.clone(), act: act.clone(), size: st.len, kept, stamp: st.modified.ns })
+    // Only what the one who just finished did is news for their chat.
+    if who == by.who { .Some(Doc { path: path.clone(), act }) } else { .None }
+}
+
+/// Writes down which files have gone.
+pub fn Cabinet.miss(mut c: Cabinet, home: str, here: Set<str>, by: Looker) -> Vec<Doc> needs { std.sys.Fs } {
+    let gone: Vec<str> = []
+    if by.others { return [] }
+    for i in 0..c.papers.len() {
+        if here.contains(c.papers[i].path) { continue }
+        if c.newest(i) is .Some(v) { if v.act != "gone" { gone.push(c.papers[i].path.clone()) } }
+    }
+    let who = if by.sure { "you" } else { by.who.clone() }
+    let out: Vec<Doc> = []
+    for path in gone {
+        let id = c.number(by.at)
+        c.add(home, path, Version { id, at: by.at, who: who.clone(), act: "gone", size: 0, kept: false, stamp: 0 })
+        if who == by.who { out.push(Doc { path: path.clone(), act: "gone" }) }
+    }
+    out
+}
+
+/// What the page shows without being asked: the newest files, newest first, as JSON.
+pub fn Cabinet.cards(c: Cabinet) -> str {
+    let out: Vec<Card> = []
+    for i in 0..c.papers.len() {
+        let p = c.papers[i]
+        let v = c.newest(i) ?? continue
+        out.push(Card { path: p.path.clone(), id: v.id, at: v.at, who: v.who.clone(), act: v.act.clone(), size: v.size, kept: v.kept, fresh: p.fresh, n: p.all.len() })
+    }
+    out.sort_by(|a, b| if a.id > b.id { std.Ordering.Less } else if a.id < b.id { std.Ordering.Greater } else { std.Ordering.Equal })
+    std.json.encode<Vec<Card>>(if out.len() > SHOWN { out.slice(0, SHOWN) } else { out })
+}
+
+/// Everything in the cabinet, as JSON.
+pub fn Cabinet.whole(c: Cabinet) -> str { std.json.encode<Vec<Paper>>(c.papers) }
+
+/// Takes the files off the desks that you have looked at.
+pub fn Cabinet.looked(mut c: Cabinet, paths: Vec<str>) -> bool {
+    let any = false
+    for p in paths { if c.find(p) is .Some(i) { if c.papers[i].fresh { c.papers[i].fresh = false; c.dirty = true; any = true } } }
+    any
+}
+
+/// The copy of version `id`, if that is a version of `path`.
+pub fn Cabinet.copy_of(c: Cabinet, home: str, path: str, id: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let i = c.find(path) ?? return .None
+    for v in c.papers[i].all { if v.id == id && v.kept { return try std.sys.Fs.read(std.path.join(home, "$id")) } }
+    .None
+}
+
+/// Puts version `id` of a file back in the shared folder. What was there is a version itself by
+/// then. Returns what went wrong, or nothing.
+pub fn Cabinet.put_back(mut c: Cabinet, home: str, folder: str, path: str, id: u64, at: u64) -> str needs { std.sys.Fs } {
+    let bytes = c.copy_of(home, path, id) ?? return "That version is not in the cabinet any more."
+    let now: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$path")
+    if now is .Some(st) { let _ = c.compare(home, folder, path, st, Looker { who: "you", at }, false) }
+    if !c.write(home, folder, path, bytes, "back", at) { return "Could not put $path back. Close it in any other program first, then try again." }
+    ""
+}
+
+/// Takes in a file from you. Returns what went wrong, and what the file is called in the shared
+/// folder.
+pub fn Cabinet.give(mut c: Cabinet, home: str, folder: str, name: str, bytes: Vec<u8>, at: u64) -> (str, str) needs { std.sys.Fs } {
+    let clean = file_name(name)
+    let (stem, end) = halves(clean)
+    for n in 1u32..1000 {
+        let path = if n == 1 { clean.clone() } else { "$stem $n$end" }
+        let st: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$path")
+        if st is .Some(there) {
+            if there.len != bytes.len() { continue }
+            let same: Option<Vec<u8>> = try std.sys.Fs.read("$folder/$path")
+            if same is .Some(old) { if old == bytes { return ("", path) } }
+            continue
+        }
+        if !c.write(home, folder, path, bytes, "given", at) { return ("Could not save $path in the shared folder. Check that the folder can be written to.", "") }
+        return ("", path)
+    }
+    ("There are too many files called $clean already.", "")
+}
+
+priv fn Cabinet.write(mut c: Cabinet, home: str, folder: str, path: str, bytes: Vec<u8>, act: str, at: u64) -> bool needs { std.sys.Fs } {
+    let slash: Option<u64> = try path.rfind("/")
+    if slash is .Some(cut) { let _: Option<()> = try std.sys.Fs.make_dir_all("$folder/${path[0..cut]}") }
+    let done: Option<()> = try std.sys.Fs.write("$folder/$path", bytes)
+    if done is .None { return false }
+    let st: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$path")
+    let stamp: i64 = if st is .Some(s) { s.modified.ns } else { 0 }
+    let id = c.number(at)
+    let kept = bytes.len() <= MAX_COPY
+    if kept { let copied: Option<()> = try std.sys.Fs.write(std.path.join(home, "$id"), bytes); kept = copied is .Some(_) }
+    c.add(home, path, Version { id, at, who: "you", act: act.clone(), size: bytes.len(), kept, stamp })
+    true
+}
+
+/// `menu.pdf` as `menu` and `.pdf`.
+priv fn halves(name: str) -> (str, str) {
+    let dot = name.rfind(".") ?? return (name.clone(), "")
+    if dot == 0 || name.len() - dot > 12 || name[dot..name.len()].contains("/") { (name.clone(), "") } else { (name[0..dot].clone(), name[dot..name.len()].clone()) }
+}
+
+/// The ending of a file's name in small letters, without the dot.
+pub fn ending(path: str) -> str {
+    let (_, end) = halves(path)
+    if end.len() < 2 { "" } else { std.text.ascii_lower_str(end[1..end.len()].clone()) }
+}
+
+/// A name from another computer, made into one that works on any of them.
+pub fn file_name(raw: str) -> str {
+    let last = raw.clone()
+    for part in raw.replace("\\", "/").split("/") { if !part.trim().is_empty() { last = part.clone() } }
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(last) {
+        // < > : " | ? * and everything unprintable
+        out.push_byte(if b < 32 || b == 127 || b == 60 || b == 62 || b == 58 || b == 34 || b == 47 || b == 92 || b == 124 || b == 63 || b == 42 { 45 } else { b })
+    }
+    let name = (out.to_str() ?? "").trim().clone()
+    while name.starts_with(".") || name.starts_with("~") { name = name[1..name.len()].trim().clone() }
+    while name.ends_with(".") || name.ends_with(" ") { name = name[0..name.len() - 1].clone() }
+    let (stem, end) = halves(name)
+    if stem.len() > 100 { stem = stem[0..stem.floor_char_boundary(100)].trim().clone() }
+    let low = std.text.ascii_lower_str(stem)
+    let device = low is "con" | "prn" | "aux" | "nul" || (low.len() == 4 && (low.starts_with("com") || low.starts_with("lpt")))
+    if stem.is_empty() || device { stem = "file $stem".trim().clone() }
+    "$stem$end"
+}
+
+/// A path that an AI named, seen from the shared folder. Nothing if it is somewhere else.
+pub fn seen_from(folder: str, whole: str, path: str) -> str {
+    let p = path.replace("\\", "/")
+    let low = std.text.ascii_lower_str(p)
+    for top in [folder.replace("\\", "/"), whole.replace("\\", "/")] {
+        if top.is_empty() { continue }
+        let root = if top.ends_with("/") { top.clone() } else { "$top/" }
+        if low.starts_with(std.text.ascii_lower_str(root)) { return p[root.len()..p.len()].clone() }
+    }
+    if p.starts_with("/") || p.contains(":") || p.starts_with("..") { "" } else if p.starts_with("./") { p[2..p.len()].clone() } else { p }
+}
+
+/// The kinds of file that open in a program for reading or writing. Anything that could run by
+/// itself is left out.
+pub fn safe_to_open(path: str) -> bool {
+    ending(path) is "html" | "htm" | "pdf" | "txt" | "md" | "csv" | "tsv" | "json" | "xml" | "docx" | "xlsx" | "pptx" | "doc" | "xls" | "ppt" | "odt" | "ods" | "odp" | "rtf" | "pages" | "numbers" | "key" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "heic" | "bmp" | "tif" | "tiff" | "mp3" | "wav" | "m4a" | "mp4" | "mov"
+}
+
+/// What a browser should take a file for.
+pub fn kind_of_file(path: str) -> str {
+    match ending(path) {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "txt" | "md" | "csv" | "tsv" => "text/plain; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+priv fn look_once(mut c: Cabinet, by: Looker, first: bool) -> Vec<Doc> needs { std.sys.Fs } {
+    let out: Vec<Doc> = []
+    let here = Set.new<str>()
+    for (path, st) in files_in("/shared") ?? [] {
+        let _ = here.insert(path.clone())
+        if c.compare("/cabinet", "/shared", path, st, by, first) is .Some(d) { out.push(d) }
+    }
+    for d in c.miss("/cabinet", here, by) { out.push(d.clone()) }
+    out
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } { let _: Option<()> = try std.sys.write_text(path, text) }
+
+test "every version of a file is kept, and can be put back" {
+    provide { std.sys.MemFs } {
+        let _: Option<()> = try std.sys.Fs.make_dir_all("/shared")
+        let _: Option<()> = try std.sys.Fs.make_dir_all("/cabinet")
+        let c = open_cabinet("/cabinet", "shared")
+        put("/shared/old.txt", "here before")
+        assert look_once(mut c, Looker { who: "", at: 1 }, true) == [Doc { path: "old.txt", act: "found" }]
+        put("/shared/menu.html", "one")
+        assert look_once(mut c, Looker { who: "faye", touched: ["menu.html"], sure: true, at: 2 }, false) == [Doc { path: "menu.html", act: "made" }]
+        assert c.papers[1].fresh && c.cards().contains("\"menu.html\"")
+        assert look_once(mut c, Looker { who: "faye", at: 3 }, false).len() == 0
+        put("/shared/menu.html", "two")
+        assert look_once(mut c, Looker { who: "faye", touched: ["menu.html"], sure: true, at: 4 }, false) == [Doc { path: "menu.html", act: "changed" }]
+        let first = c.papers[1].all[0].id
+        assert c.looked(["menu.html"]) && !c.papers[1].fresh
+        // A change nobody has looked at yet is kept as well.
+        put("/shared/menu.html", "three")
+        assert c.put_back("/cabinet", "/shared", "menu.html", first, 5) == ""
+        assert (std.sys.Fs.read_text("/shared/menu.html") ?? "") == "one"
+        assert c.papers[1].all.len() == 4 && c.papers[1].all[2].who == "you" && c.papers[1].all[3].act == "back"
+        let three = c.copy_of("/cabinet", "menu.html", c.papers[1].all[2].id) ?? []
+        assert (std.bytes.to_str(three) ?? "") == "three"
+        // A copy is only given for the file it belongs to.
+        assert c.copy_of("/cabinet", "old.txt", first) is .None && c.copy_of("/cabinet", "../settings.json", first) is .None
+        // Gone, and back again.
+        let _: Option<()> = try std.sys.Fs.remove("/shared/menu.html")
+        assert look_once(mut c, Looker { who: "you", sure: true, at: 6 }, false) == [Doc { path: "menu.html", act: "gone" }]
+        assert c.put_back("/cabinet", "/shared", "menu.html", first, 7) == ""
+        c.save("/cabinet")
+        let again = open_cabinet("/cabinet", "shared")
+        assert again.papers.len() == 2 && again.last == c.last && again.find("menu.html") == Option.Some(1)
+    }
+}
+
+test "changes go to whoever made them, and are left alone while someone else is writing" {
+    provide { std.sys.MemFs } {
+        let _: Option<()> = try std.sys.Fs.make_dir_all("/shared")
+        let _: Option<()> = try std.sys.Fs.make_dir_all("/cabinet")
+        let c = open_cabinet("/cabinet", "shared")
+        put("/shared/a.txt", "a")
+        put("/shared/b.txt", "b")
+        put("/shared/.hidden", "no")
+        let got = look_once(mut c, Looker { who: "faye", touched: ["a.txt"], sure: true, others: true, at: 2 }, false)
+        assert got == [Doc { path: "a.txt", act: "made" }]
+        let _ = look_once(mut c, Looker { who: "faye", touched: ["a.txt"], sure: true, at: 3 }, false)
+        let b = c.find("b.txt") ?? 9
+        assert c.papers.len() == 2 && c.papers[b].all[0].who == "you"
+        put("/shared/b.txt", "bb")
+        let _ = look_once(mut c, Looker { who: "bex", at: 4 }, false)
+        assert c.papers[b].all[1].who == "bex"
+    }
+}
+
+test "only so many versions are kept" {
+    provide { std.sys.MemFs } {
+        let _: Option<()> = try std.sys.Fs.make_dir_all("/shared")
+        let _: Option<()> = try std.sys.Fs.make_dir_all("/cabinet")
+        let c = open_cabinet("/cabinet", "shared")
+        for i in 1u64..70 {
+            put("/shared/a.txt", "version $i")
+            let _ = look_once(mut c, Looker { who: "faye", touched: ["a.txt"], at: i }, false)
+        }
+        assert c.papers[0].all.len() == MAX_VERSIONS && c.papers[0].all[0].id == 20
+        assert !(std.sys.Fs.exists("/cabinet/19") ?? true) && (std.sys.Fs.exists("/cabinet/20") ?? false)
+    }
+}
+
+test "a file you hand over gets a name that works, and never replaces another" {
+    provide { std.sys.MemFs } {
+        let _: Option<()> = try std.sys.Fs.make_dir_all("/shared")
+        let _: Option<()> = try std.sys.Fs.make_dir_all("/cabinet")
+        let c = open_cabinet("/cabinet", "shared")
+        assert c.give("/cabinet", "/shared", "C:\\Photos\\shop front.jpg", std.bytes.of_str("one"), 1) == ("", "shop front.jpg")
+        assert c.give("/cabinet", "/shared", "shop front.jpg", std.bytes.of_str("two"), 2) == ("", "shop front 2.jpg")
+        assert c.give("/cabinet", "/shared", "shop front.jpg", std.bytes.of_str("two"), 3) == ("", "shop front 2.jpg")
+        assert c.papers.len() == 2 && c.papers[0].all[0].act == "given"
+    }
+    assert file_name("../../etc/passwd") == "passwd" && file_name("..") == "file" && file_name("a:b*?.txt") == "a-b--.txt"
+    assert file_name("con.txt") == "file con.txt" && file_name(".env") == "env" && file_name("  ") == "file"
+    assert file_name("menu.pdf. ") == "menu.pdf" && file_name("價目表.docx") == "價目表.docx"
+    assert ending("a/b.HTML") == "html" && ending("a.b/c") == ""
+}
+
+test "a path is only known if it is in the shared folder" {
+    assert seen_from("/office/shared", "/private/office/shared", "/private/office/shared/a/b.html") == "a/b.html"
+    assert seen_from("C:\\Desk\\shared", "", "c:\\desk\\shared\\a\\b.html") == "a/b.html"
+    assert seen_from("/office/shared", "", "/office/shared-too/a.txt") == "" && seen_from("/office/shared", "", "../x") == ""
+    assert seen_from("/office/shared", "", "./a.txt") == "a.txt" && seen_from("/office/shared", "", "a.txt") == "a.txt"
+    assert safe_to_open("a.html") && !safe_to_open("a.exe") && !safe_to_open("a.bat") && !safe_to_open("a") && !safe_to_open("a.command")
+}

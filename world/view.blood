@@ -209,6 +209,9 @@ pub const HIT_SHELF: u32 = 203
 /// The wall of screens, between the pictures, and the to-do list in its middle.
 pub const HIT_WALL: u32 = 204
 pub const HIT_PLAN: u32 = 205
+pub const HIT_CABINET: u32 = 206
+/// The papers on someone's desk.
+pub const HIT_PAPER: u32 = 500
 /// Someone's own screen. After the twelve of those come their pictures on the wall.
 pub const HIT_SCREEN: u32 = 120
 
@@ -242,19 +245,8 @@ priv fn hit_thing(from: math.Vec3, dir: math.Vec3, t: Thing, up: f32) -> f32 {
     let l: [f32; 3] = [dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c]
     let low: [f32; 3] = [-w - 0.04, 0.0, -d - 0.04]
     let high: [f32; 3] = [w + 0.04, height_of(t.kind), d + 0.04]
-    let near: f32 = 0.0
-    let far = std.f32.MAX
-    for k in 0..3u64 {
-        if std.f32.abs(l[k]) < 0.00001 {
-            if o[k] < low[k] || o[k] > high[k] { return std.f32.MAX }
-            continue
-        }
-        let a = (low[k] - o[k]) / l[k]
-        let b = (high[k] - o[k]) / l[k]
-        near = std.f32.max(near, std.f32.min(a, b))
-        far = std.f32.min(far, std.f32.max(a, b))
-    }
-    if near > far { return std.f32.MAX }
+    let near = hit_box(o, l, low, high)
+    if near == std.f32.MAX { return near }
     // A rug is round and lies under everything else.
     if t.kind == IS_RUG { let x = o[0] + l[0] * near; let z = o[2] + l[2] * near; if x * x + z * z > w * w { return std.f32.MAX }; return near + 0.5 }
     near
@@ -289,6 +281,15 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
         let l = hit_ball(v.eye, dir, s.screen_at(p.desk), size)
         if l < best { best = l; hit = HIT_SCREEN + p.desk }
     }
+    for i in 0..DESKS {
+        let p = s.people[i.to_u64()]
+        if !p.here || p.papers == 0 { continue }
+        let t = hit_ball(v.eye, dir, s.papers_of(i), if v.dist > 20.0 { 0.24 } else { 0.18 })
+        if t < best { best = t; hit = HIT_PAPER + i }
+    }
+    let (mid, half) = cabinets()
+    let boxed = hit_box([v.eye.x - mid.x, v.eye.y - mid.y, v.eye.z - mid.z], [dir.x, dir.y, dir.z], [-half.x, -half.y, -half.z], [half.x, half.y, half.z])
+    if boxed < best { best = boxed; hit = HIT_CABINET }
     if s.set == TRADING && s.rise > 0.9 {
         for i in 0..DESKS {
             let t = hit_tile(v.eye, dir, wall_tile(i), 0.02)
