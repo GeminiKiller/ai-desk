@@ -1,5 +1,6 @@
 // The company handbook: what the company does, and how it does things. Everyone on the team reads it
 // before each answer.
+import { notebookDialog } from './notebook.js';
 import { el, icon } from './kit.js';
 import { readText } from './word.js';
 import { blanks, fillIn } from './companies.js';
@@ -63,6 +64,7 @@ export function handbookDialog(app) {
       : el('div', { class: 'first' },
         el('p', {}, 'An SOP (standard operating procedure) is one job, written down step by step. The team follows the steps in order, and tells you when one does not fit.'),
         el('button', { type: 'button', class: 'main', on: { click: () => open() } }, icon('plus'), 'Add your first SOP')),
+    el('p', { class: 'which' }, el('b', {}, 'What the team learned from you'), el('button', { type: 'button', class: 'plain', on: { click: async () => { if (await keep()) notebookDialog(app, 'all'); } } }, 'Open the team’s notebook')),
     helper && el('p', { class: 'ask' }, app.face(helper, 96), el('span', {}, el('b', {}, 'Rather talk than type?'), ` ${helper.name} asks you a few questions and writes the SOP. `,
       el('button', { type: 'button', class: 'link', on: { click: async () => {
         if (!await keep()) return;

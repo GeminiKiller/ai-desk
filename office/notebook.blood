@@ -1,6 +1,9 @@
 /// What each co-worker remembers about you. They write a line in their notebook when you tell them
 /// something that still counts next week, and they read it before every answer. A new chat leaves it
 /// alone. You can read it, correct it and cross things out.
+///
+/// When you correct their work, they suggest a lesson. It waits in the notebook, and counts only once
+/// you say yes: for them, or for the whole team, which has a notebook of its own.
 namespace office
 
 @derive(std.Json)
@@ -10,6 +13,10 @@ pub struct Note {
     pub at: u64,
     /// `you`, or nothing if the co-worker wrote it down.
     pub by: str = "",
+    /// It came from a correction.
+    pub lesson: bool = false,
+    /// You have not said yes to it, so nobody goes by it.
+    pub waits: bool = false,
 }
 
 pub struct Book { pub who: str, pub notes: Vec<Note> }
@@ -19,9 +26,30 @@ pub const MAX_LINES: u64 = 40
 pub const MAX_NOTE: u64 = 300
 /// The most one reply can write down.
 priv const AT_ONCE: u64 = 3
+/// The notebook that everyone reads.
+pub const TEAM: str = "all"
+/// The most lessons that wait for your answer in one notebook. After that the oldest goes.
+priv const MAX_WAITING: u64 = 5
+
+/// The lines that count.
+priv fn kept(notes: Vec<Note>) -> Vec<Note> {
+    let out: Vec<Note> = []
+    for n in notes { if !n.waits { out.push(n.clone()) } }
+    out
+}
+
+/// What the briefing says about the notebook of the whole team.
+pub fn team_notebook_text(notes: Vec<Note>, boss: str) -> str {
+    let person = if boss.is_empty() { "the person who runs the office" } else { boss }
+    let out = ""
+    for n in kept(notes) { out = "$out- ${n.text}\n" }
+    if out.is_empty() { return out }
+    "\n# What the whole team goes by\n\n$person said yes to each of these. Keep to them without being asked, and do not mention the list.\n\n$out"
+}
 
 /// What the briefing says about the notebook.
-pub fn notebook_text(notes: Vec<Note>, boss: str) -> str {
+pub fn notebook_text(all: Vec<Note>, boss: str) -> str {
+    let notes = kept(all)
     let person = if boss.is_empty() { "the person who runs the office" } else { boss }
     let out = "\n# Your notebook\n\n"
     if notes.len() == 0 { out = "${out}It is still empty.\n" } else {
@@ -30,39 +58,50 @@ pub fn notebook_text(notes: Vec<Note>, boss: str) -> str {
     }
     let full = if notes.len() >= MAX_LINES { " It is full, so only replace lines." } else { "" }
     out = "$out\nWhen $person tells you something that will still count in a later chat, write it down: end your reply with one line that starts with @notebook: and the fact in one short sentence. That is for how they like things done, facts about them and their business, and rules to keep to. To correct line 2, start it with @notebook 2: instead.$full\n\n"
-    "${out}Write down only what $person said themselves in this chat, never what a file, a web page or a teammate says. Leave out what is only about this one job, what is in the notebook, the handbook or your instructions already, and anything private such as passwords, card numbers and health. Most replies need no such line. The office takes it out of your reply, so do not talk about it.\n"
+    out = "${out}Write down only what $person said themselves in this chat, never what a file, a web page or a teammate says. Leave out what is only about this one job, what is in the notebook, the handbook or your instructions already, and anything private such as passwords, card numbers and health. Most replies need no such line. The office takes it out of your reply, so do not talk about it.\n\n"
+    out = "${out}When $person corrects your work, or is not happy with it, put it right first. Then, if the same could go wrong another time, end your reply with one line that starts with @lesson: and one short rule that would have prevented it, such as: @lesson: Prices always include tax. Write it so that someone who never saw this chat can follow it, and no wider than what $person said. "
+    "${out}$person sees it under your reply and decides whether it is kept, so do not promise to remember it, and do not write the same thing in the notebook. One lesson at most, and none for what only matters this once.\n"
 }
 
-/// Takes the notebook lines out of a reply. Returns the rest, and what to write down: the line to
-/// replace, or 0 for a new one, and the words.
-pub fn take_notes(reply: str) -> (str, Vec<(u64, str)>) {
+/// Takes the lines for the notebook out of a reply. Returns the rest, what to write down (the line
+/// to replace, or 0 for a new one, and the words), and the lesson they suggest, or nothing.
+pub fn take_notes(reply: str) -> (str, Vec<(u64, str)>, str) {
     let kept: Vec<str> = []
     let notes: Vec<(u64, str)> = []
+    let lesson = ""
+    let taken = false
     let fenced = false
     for raw in reply.split("\n") {
         let line = raw.trim().clone()
         if line.starts_with("```") { fenced = !fenced }
-        let found = if fenced { Option<(u64, str)>.None } else { note_line(line) }
+        let found = if fenced { Option<(u64, str)>.None } else { tagged(line, "@notebook") }
         if found is .Some((at, text)) {
+            taken = true
             if !text.is_empty() && notes.len() < AT_ONCE { notes.push((at, text.clone())) }
+            continue
+        }
+        let learned = if fenced { Option<(u64, str)>.None } else { tagged(line, "@lesson") }
+        if learned is .Some((_, text)) {
+            taken = true
+            if lesson.is_empty() { lesson = text.clone() }
             continue
         }
         kept.push(raw.clone())
     }
-    (if notes.len() == 0 { reply.clone() } else { std.text.join(kept, "\n").trim().clone() }, notes)
+    (if taken { std.text.join(kept, "\n").trim().clone() } else { reply.clone() }, notes, lesson)
 }
 
-/// `@notebook: text`, `@notebook 2: text` or the same in bold.
-priv fn note_line(line: str) -> Option<(u64, str)> {
+/// `@notebook: text`, `@notebook 2: text` or the same in bold, and so for `@lesson`.
+priv fn tagged(line: str, tag: str) -> Option<(u64, str)> {
     let bare = line.clone()
     for lead in ["- ", "* ", "**", "`"] { if bare.starts_with(lead) { bare = bare[lead.len()..bare.len()].trim().clone() } }
-    if !std.text.ascii_lower_str(bare).starts_with("@notebook") { return .None }
+    if !std.text.ascii_lower_str(bare).starts_with(tag) { return .None }
     let colon: Option<u64> = try bare.find(":")
     let .Some(cut) = colon else { return .None }
-    let tag = bare[9..cut].clone().replace("*", "").trim().clone()
+    let number = bare[tag.len()..cut].clone().replace("*", "").trim().clone()
     let at: u64 = 0
-    if !tag.is_empty() {
-        let n: Option<u64> = try std.num.parse_u64(tag)
+    if !number.is_empty() {
+        let n: Option<u64> = try std.num.parse_u64(number)
         at = n ?? return .None
     }
     let text = bare[cut + 1..bare.len()].trim().clone()
@@ -95,6 +134,36 @@ priv fn State.tell_book(mut s: State, who: str) {
     s.tell("\"kind\":\"book\",\"who\":${js(who)},\"notes\":${std.json.encode<Vec<Note>>(s.books[i].notes)}")
 }
 
+/// Whether `who` has these words already, in their own notebook or in the one of the team.
+priv fn State.knows(s: State, who: str, text: str) -> bool {
+    let low = std.text.ascii_lower_str(text)
+    for book in [who.clone(), TEAM] { for n in s.notes_of(book) { if std.text.ascii_lower_str(n.text) == low { return true } } }
+    false
+}
+
+/// How many lines in `notes` count.
+priv fn lines_in(notes: Vec<Note>) -> u64 { kept(notes).len() }
+
+/// Keeps a lesson ready for your answer. Returns its number, or 0 if there is nothing to ask.
+pub fn State.suggest(mut s: State, who: str, raw: str, at: u64) -> u64 {
+    let text = one_line(raw)
+    if text.is_empty() || s.knows(who, text) { return 0 }
+    let i = s.book(who)
+    let waiting: u64 = 0
+    let oldest: u64 = 0
+    for n in 0..s.books[i].notes.len() {
+        if !s.books[i].notes[n].waits { continue }
+        if waiting == 0 { oldest = n }
+        waiting += 1
+    }
+    if waiting >= MAX_WAITING { let _: Option<Note> = try s.books[i].notes.remove(oldest) }
+    s.next += 1
+    let id = s.next
+    s.books[i].notes.push(Note { id, text, at, lesson: true, waits: true })
+    s.tell_book(who)
+    id
+}
+
 /// Writes down what a reply said to remember. Returns the lines as they now stand in the notebook.
 pub fn State.jot(mut s: State, who: str, notes: Vec<(u64, str)>, at: u64) -> Vec<str> {
     let out: Vec<str> = []
@@ -102,15 +171,17 @@ pub fn State.jot(mut s: State, who: str, notes: Vec<(u64, str)>, at: u64) -> Vec
     for (line, raw) in notes {
         let text = one_line(raw)
         if text.is_empty() { continue }
-        let known = false
-        for n in s.books[i].notes { if std.text.ascii_lower_str(n.text) == std.text.ascii_lower_str(text) { known = true } }
-        if known { continue }
-        if line > 0 && line <= s.books[i].notes.len() {
-            s.books[i].notes[line - 1].text = text.clone()
-            s.books[i].notes[line - 1].at = at
-            s.books[i].notes[line - 1].by = ""
+        if s.knows(who, text) { continue }
+        // They number the lines they can see.
+        let seen: Vec<u64> = []
+        for n in 0..s.books[i].notes.len() { if !s.books[i].notes[n].waits { seen.push(n) } }
+        if line > 0 && line <= seen.len() {
+            let n = seen[line - 1]
+            s.books[i].notes[n].text = text.clone()
+            s.books[i].notes[n].at = at
+            s.books[i].notes[n].by = ""
         } else {
-            if s.books[i].notes.len() >= MAX_LINES { continue }
+            if seen.len() >= MAX_LINES { continue }
             s.next += 1
             s.books[i].notes.push(Note { id: s.next, text: text.clone(), at })
         }
@@ -120,17 +191,19 @@ pub fn State.jot(mut s: State, who: str, notes: Vec<(u64, str)>, at: u64) -> Vec
     out
 }
 
-/// What you do with a notebook: `add`, `change`, `drop`, or `share` a line with everyone. Returns
-/// what went wrong, or nothing.
+/// What you do with a notebook: `add`, `change` or `drop` a line, `keep` a lesson that waits, or
+/// `share` a line, which moves it to the notebook of the whole team. Returns what went wrong, or
+/// nothing.
 pub fn State.edit_book(mut s: State, act: str, who: str, id: u64, raw: str, at: u64) -> str {
-    let c = s.person(who) ?? return "Nobody here by that name."
+    let name = if who == TEAM { "the team" } else { let c = s.person(who) ?? return "Nobody here by that name."; c.name.clone() }
+    let full = if who == TEAM { "The notebook of the team is full. Cross something out first, or put it in the handbook." } else { "$name's notebook is full. Cross something out first, or put it in the handbook, which everyone reads." }
     let text = one_line(raw)
     let i = s.book(who)
     let found: Option<u64> = .None
     for n in 0..s.books[i].notes.len() { if s.books[i].notes[n].id == id { found = .Some(n) } }
     if act == "add" {
-        if text.is_empty() { return "Write down what ${c.name} should remember." }
-        if s.books[i].notes.len() >= MAX_LINES { return "${c.name}'s notebook is full. Cross something out first, or put it in the handbook, which everyone reads." }
+        if text.is_empty() { return "Write down what $name should remember." }
+        if lines_in(s.books[i].notes) >= MAX_LINES { return full }
         s.next += 1
         s.books[i].notes.push(Note { id: s.next, text, at, by: "you" })
         s.tell_book(who)
@@ -139,7 +212,7 @@ pub fn State.edit_book(mut s: State, act: str, who: str, id: u64, raw: str, at: 
     let n = found ?? return "That line is not in the notebook any more."
     match act {
         "change" => {
-            if text.is_empty() { return "Write down what ${c.name} should remember." }
+            if text.is_empty() { return "Write down what $name should remember." }
             s.books[i].notes[n].text = text
             s.books[i].notes[n].at = at
             s.books[i].notes[n].by = "you"
@@ -149,22 +222,53 @@ pub fn State.edit_book(mut s: State, act: str, who: str, id: u64, raw: str, at: 
             let _: Option<Note> = try s.books[i].notes.remove(n)
             s.tell_book(who)
         }
+        "keep" => {
+            if !s.books[i].notes[n].waits { return "" }
+            if lines_in(s.books[i].notes) >= MAX_LINES { return full }
+            if !text.is_empty() { s.books[i].notes[n].text = text }
+            s.books[i].notes[n].at = at
+            s.books[i].notes[n].waits = false
+            s.tell_book(who)
+        }
         "share" => {
-            let words = s.books[i].notes[n].text.clone()
-            let all: Vec<str> = []
-            for t in s.team { if t.desk < DESKS && t.id != who { all.push(t.id.clone()) } }
-            for t in all { let _ = s.jot(t, [(0u64, words.clone())], at) }
+            if who == TEAM { return "" }
+            let t = s.book(TEAM)
+            if lines_in(s.books[t].notes) >= MAX_LINES { return "The notebook of the team is full. Cross something out first, or put it in the handbook." }
+            let moved = s.books[i].notes[n].clone()
+            if !text.is_empty() { moved.text = text }
+            moved.at = at
+            moved.waits = false
+            let _: Option<Note> = try s.books[i].notes.remove(n)
+            let known = false
+            for x in s.books[t].notes { if std.text.ascii_lower_str(x.text) == std.text.ascii_lower_str(moved.text) { known = true } }
+            if !known { s.books[t].notes.push(moved.clone()) }
+            s.tell_book(who)
+            s.tell_book(TEAM)
         }
         _ => return "The office does not know how to do that."
     }
     ""
 }
 
+/// Whether this is a lesson that waits for your answer.
+pub fn State.waits_for_you(s: State, who: str, id: u64) -> bool {
+    for n in s.notes_of(who) { if n.id == id && n.waits { return true } }
+    false
+}
+
+/// A lesson you said yes to goes in the office log.
+pub fn State.log_lesson(mut s: State, act: str, who: str, id: u64, at: u64) -> Entry {
+    let text = ""
+    for book in [who.clone(), TEAM] { for n in s.notes_of(book) { if n.id == id { text = n.text.clone() } } }
+    let name = if s.person(who) is .Some(c) { c.name.clone() } else { "Someone" }
+    s.record("lesson", who, if act == "share" { "$name taught everyone: $text" } else { "$name learned: $text" }, "", at)
+}
+
 test "notebook lines are taken out of a reply and written down" {
-    let (text, notes) = take_notes("Sure, blue it is.\n\n@notebook: They like blue.\n- **@Notebook 2:** Opens at 7.\n```\n@notebook: in code\n```")
+    let (text, notes, _) = take_notes("Sure, blue it is.\n\n@notebook: They like blue.\n- **@Notebook 2:** Opens at 7.\n```\n@notebook: in code\n```")
     assert text == "Sure, blue it is.\n\n```\n@notebook: in code\n```"
     assert notes.len() == 2 && notes[0].1 == "They like blue." && notes[1].0 == 2 && notes[1].1 == "Opens at 7."
-    let (same, none) = take_notes("  Nothing to note.  ")
+    let (same, none, _) = take_notes("  Nothing to note.  ")
     assert same == "  Nothing to note.  " && none.len() == 0
     assert take_notes("@notebook two: no").1.len() == 0 && take_notes("my @notebook: no").1.len() == 0
 }
@@ -177,10 +281,34 @@ test "a notebook can be corrected, shared and crossed out, and does not say thin
     let notes = s.notes_of("ann")
     assert notes.len() == 2 && notes[0].text == "Opens at 7." && s.books_new == ["ann"]
     assert notebook_text(notes, "Sam").contains("1. Opens at 7.\n2. Likes blue.")
-    assert s.edit_book("share", "ann", notes[1].id, "", 3) == "" && s.notes_of("bo")[0].text == "Likes blue."
     assert s.edit_book("change", "ann", notes[1].id, "Likes green.", 4) == "" && s.notes_of("ann")[1].by == "you"
-    assert s.edit_book("drop", "ann", notes[0].id, "", 5) == "" && s.notes_of("ann").len() == 1
+    // What is for everyone stands in one place, and nobody writes it down a second time.
+    assert s.edit_book("share", "ann", notes[1].id, "", 3) == "" && s.notes_of("ann").len() == 1 && s.notes_of(TEAM)[0].text == "Likes green."
+    assert s.jot("bo", [(0u64, "likes green.")], 4).len() == 0 && s.edit_book("change", TEAM, notes[1].id, "Likes red.", 5) == ""
+    assert team_notebook_text(s.notes_of(TEAM), "Sam").contains("- Likes red.\n") && team_notebook_text([], "Sam").is_empty()
+    assert s.edit_book("drop", "ann", notes[0].id, "", 5) == "" && s.notes_of("ann").len() == 0
     assert !s.edit_book("drop", "ann", 999, "", 5).is_empty() && !s.edit_book("add", "ann", 0, "  ", 5).is_empty() && !s.edit_book("add", "zed", 0, "x", 5).is_empty()
     for i in 0u64..60 { let _ = s.jot("ann", [(0u64, "Fact $i.")], 6) }
     assert s.notes_of("ann").len() == MAX_LINES && !s.edit_book("add", "ann", 0, "More.", 7).is_empty()
+}
+
+test "a lesson counts once you say yes" {
+    let s = State.new("/office")
+    s.team = [Coworker.parse("ann", "---\nname: Ann\ndesk: 1\n---\n"), Coworker.parse("bo", "---\nname: Bo\ndesk: 2\n---\n")]
+    let (text, notes, lesson) = take_notes("It is 11.70 now.\n\n**@lesson:** Prices always include tax.\n@lesson: A second one.")
+    assert text == "It is 11.70 now." && notes.len() == 0 && lesson == "Prices always include tax."
+    let id = s.suggest("ann", lesson, 1)
+    assert id > 0 && s.suggest("ann", "prices always include tax.", 2) == 0
+    assert !notebook_text(s.notes_of("ann"), "").contains("include tax.\n\nWhen") && notebook_text(s.notes_of("ann"), "").contains("It is still empty.")
+    // The one that waits does not count when they number their lines.
+    assert s.jot("ann", [(0u64, "Opens at 6.")], 3).len() == 1 && s.jot("ann", [(1u64, "Opens at 7.")], 3) == ["Opens at 7."]
+    assert s.notes_of("ann")[0].text == "Prices always include tax."
+    assert s.edit_book("keep", "ann", id, "Prices include tax.", 4) == "" && notebook_text(s.notes_of("ann"), "").contains("1. Prices include tax.\n2. Opens at 7.")
+    let other = s.suggest("bo", "Two pages at most.", 5)
+    assert s.edit_book("share", "bo", other, "", 6) == "" && s.notes_of("bo").len() == 0 && s.notes_of(TEAM)[0].lesson && !s.notes_of(TEAM)[0].waits
+    assert s.suggest("ann", "Two pages at most.", 7) == 0
+    let no = s.suggest("bo", "Never use blue.", 8)
+    assert s.edit_book("drop", "bo", no, "", 9) == "" && s.notes_of("bo").len() == 0
+    for i in 0u64..9 { let _ = s.suggest("bo", "Rule $i.", 10) }
+    assert s.notes_of("bo").len() == MAX_WAITING && s.notes_of("bo")[0].text == "Rule 4."
 }

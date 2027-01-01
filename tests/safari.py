@@ -111,6 +111,18 @@ try:
     until("Nina is Tina", lambda: find("#chat h2", "Tina"))
     click('#chat header button[aria-label^="Close"]')
 
+    # A correction, and the lesson that comes out of it. In practice mode they say your words back.
+    click('#cards [data-id="dot"] button')
+    for words in ("What does the cake cost?", "Prices include tax."):
+        write("#chat .write textarea", words)
+        click("#chat .send")
+        until("Dot has answered", lambda: run("return [...document.querySelectorAll('#chat .take')].some((e) => e.textContent === 'Not right?') && !document.querySelector('#chat .send.stop')"), 20)
+        if words.endswith("?"):
+            click("#chat .take", "Not right?")
+    click(".lesson.open button", "Keep for everyone")
+    until("everyone goes by it", lambda: find("#chat .lesson", "Everyone goes by this now"))
+    click('#chat header button[aria-label^="Close"]')
+
     # The names in one window, and what is along the bottom.
     click("#called")
     write('.names input[aria-label="Name of: The office"]', "Crumb Bakery")

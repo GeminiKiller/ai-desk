@@ -70,6 +70,16 @@ A file you hand over is saved in the shared folder first. A name that is taken g
 
 When you tell someone something that will still count later, they end their reply with a line such as `@notebook: The shop opens at seven.` The office takes that line out of the reply, writes it in `.office/notebooks/dot.json` and shows it under the answer (`office/notebook.blood`). `@notebook 2:` corrects line 2. One reply can add three lines, and a notebook holds 40 lines of 300 letters. The briefing tells them to write down only what you said yourself, not what a file or a web page says, and nothing private. An AI can get that wrong, so look at it now and then. A reset of the chats takes the notebooks along.
 
+The whole team has one as well, `.office/notebooks/all.json`. "For everyone" moves a line there. Everybody gets it with each answer, in a meeting too, and so does whoever joins later.
+
+### Lessons
+
+1. "Not right?" under an answer sends what you write as a correction of that answer (`fix_text` in `office/prompt.blood`). Correcting someone in an ordinary message works too, because the briefing says what to do then.
+2. They do the work again and may end with a line such as `@lesson: Prices always include tax.` The office takes it out of the reply and puts it in their notebook as a line that waits (`State.suggest` in `office/notebook.blood`). Lines that wait are in no briefing.
+3. You answer under the reply, or in the notebook: "Keep for Dot", "Keep for everyone", other words, or no. Only then it counts, and the office log gets a line.
+
+A lesson that says what a notebook says already is not asked again. At most five wait in one notebook, and then the oldest goes. Lessons from work for a teammate, from a meeting, or from an answer that failed are left out.
+
 ## The to-do list
 
 A job is `todo`, `doing`, `asks` (they wait for your answer), `ready` (they say it is finished) or `done`. Only you can make it `done` (`office/plan.blood`).

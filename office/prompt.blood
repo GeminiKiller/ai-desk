@@ -152,6 +152,11 @@ pub fn given_text(text: str, files: Vec<str>, words: str, reads: bool) -> str {
     out
 }
 
+/// A message that corrects an answer. `about` says which one.
+pub fn fix_text(text: str, about: str, writes: bool) -> str {
+    "$text\n\n(This is a correction of $about. Do it again so that it is right, and give the whole result, not only what changed.${if writes { " If the result is a file, change that file." } else { "" }} Do not defend the old one, and do not say sorry more than once. If what I say is mistaken, tell me so in one sentence and why. If the same could go wrong another time, suggest a lesson with one line that starts with @lesson: at the very end.)"
+}
+
 /// A message that was spoken. The answer is read aloud, and some words may have been misheard.
 pub fn spoken_text(text: str) -> str {
     "$text\n\n(I said this aloud, and your answer is read out to me. So talk: a few short sentences, without lists, headings or links. If I ask for something to keep, such as a letter, write that out in full as usual. A computer wrote down my words and may have misheard some. If something makes no sense, say what you took it to mean.)"

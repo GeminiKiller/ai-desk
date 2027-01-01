@@ -9,7 +9,7 @@ pub shareable service Room {
     /// The office as JSON.
     fn view() -> str;
     /// Files a message from the person at the page. Returns what went wrong, or nothing.
-    fn say(to: str, text: str, spoken: bool, files: Vec<str>, words: str) -> str;
+    fn say(to: str, text: str, spoken: bool, files: Vec<str>, words: str, fixes: u64) -> str;
     /// Calls people to the meeting room to answer or to discuss. Returns what went wrong, or nothing.
     fn meet(text: str, who: Vec<str>, rounds: u64) -> str;
     /// Changes the to-do list. Returns what went wrong, or nothing.
@@ -99,7 +99,7 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
 
     fn view() -> str { state.with { mut s => s.view() } }
 
-    fn say(to: str, text: str, spoken: bool, files: Vec<str>, words: str) -> str {
+    fn say(to: str, text: str, spoken: bool, files: Vec<str>, words: str, fixes: u64) -> str {
         let message = text.trim().clone()
         if message.is_empty() && files.len() == 0 { return "Write something first." }
         if message.is_empty() { message = if files.len() == 1 { "Here is a file for you." } else { "Here are some files for you." } }
@@ -110,7 +110,7 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
         }
         if message.len() > MAX_TEXT || words.len() > MAX_TEXT { return "That message is too long. Put it in a file in the shared folder instead." }
         let at = now_ms()
-        let (trouble, lines) = state.with { mut s => s.take_message(to, message, spoken, at, files, words) }
+        let (trouble, lines) = state.with { mut s => s.take_message(to, message, spoken, at, files, words, fixes) }
         save_books(state, dir)
         file_lines(dir, lines)
         publish(state)
@@ -582,8 +582,14 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
 
     fn edit_book(act: str, who: str, id: u64, text: str) -> str {
         let at = now_ms()
-        let wrong = state.with { mut s => s.edit_book(act, who, id, text, at) }
+        let (wrong, entry) = state.with { mut s =>
+            let learns = (act is "keep" | "share") && s.waits_for_you(who, id)
+            let wrong = s.edit_book(act, who, id, text, at)
+            let entry: Option<Entry> = if learns && wrong.is_empty() { .Some(s.log_lesson(act, who, id, at)) } else { .None }
+            (wrong, entry)
+        }
         save_books(state, dir)
+        if entry is .Some(e) { file_entry(dir, e) }
         publish(state)
         wrong
     }
@@ -981,7 +987,7 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
 }
 
 /// Files a message and queues the replies it needs.
-pub fn State.take_message(mut s: State, to: str, text: str, spoken: bool, at: u64, files: Vec<str> = [], words: str = "") -> (str, Vec<(str, Line)>) {
+pub fn State.take_message(mut s: State, to: str, text: str, spoken: bool, at: u64, files: Vec<str> = [], words: str = "", fixes: u64 = 0) -> (str, Vec<(str, Line)>) {
     let lines: Vec<(str, Line)> = []
     let docs: Vec<Doc> = []
     for f in files { docs.push(Doc { path: f.clone(), act: "given" }) }
@@ -994,14 +1000,32 @@ pub fn State.take_message(mut s: State, to: str, text: str, spoken: bool, at: u6
     let c = s.person(to) ?? return ("Nobody here by that name.", lines)
     if files.len() > 0 && c.access == "talk" && words.is_empty() { return ("${c.name} can only talk, so they cannot open files. Give the file to someone else, or let ${c.name} read files: choose Change ${c.name} behind the three dots in their chat.", lines) }
     if !s.fits(if s.costs(c) { 1 } else { 0 }, at) { return (s.over_limit(), lines) }
+    let about = s.answer_named(to, fixes)
     lines.push((to.clone(), s.say(to, "you", text, "say", at, docs)))
     // An answer to their question goes on with the job it was about.
     let todo = s.asked_about(to)
     if todo != 0 { s.mark_todo(todo, "doing") }
     let ask = if files.len() > 0 { given_text(text, files, words, c.access != "talk") } else { text.clone() }
+    if !about.is_empty() { ask = fix_text(ask, about, c.access is "write" | "full") }
     let _ = s.queue(to, if spoken { spoken_text(ask) } else { ask }, .Ask, todo)
     s.waiting[s.waiting.len() - 1].files = files.clone()
+    if !about.is_empty() { s.waiting[s.waiting.len() - 1].wrong = text.clone() }
     ("", lines)
+}
+
+/// How to call the answer that a correction is about, or nothing if it is not there any more.
+priv fn State.answer_named(s: State, who: str, id: u64) -> str {
+    let out = ""
+    for c in s.chats {
+        if c.who != who { continue }
+        for l in c.lines {
+            if l.who != who || l.kind != "say" { continue }
+            if l.id == id { out = "your last answer" } else if !out.is_empty() {
+                for x in c.lines { if x.id == id { return "the answer of yours that begins with: ${first_words(x.text)}" } }
+            }
+        }
+    }
+    out
 }
 
 /// Drops what you asked `who` that is still waiting, and asks the reply under way to stop. What

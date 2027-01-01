@@ -22,7 +22,7 @@ priv const R_SHOW: u32 = 9
 priv const PAGE_RULES: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 priv const SHOWN_RULES: str = "sandbox allow-scripts allow-modals; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 
-@derive(std.Json) priv struct Say { to: str, text: str, spoken: bool = false, files: Vec<str> = [], words: str = "" }
+@derive(std.Json) priv struct Say { to: str, text: str, spoken: bool = false, files: Vec<str> = [], words: str = "", fixes: u64 = 0 }
 @derive(std.Json) priv struct Back { path: str, version: u64 }
 @derive(std.Json) priv struct Paths { paths: Vec<str> }
 @derive(std.Json) priv struct Page { who: str, act: str, id: u64 = 0, text: str = "" }
@@ -165,7 +165,7 @@ priv fn call(name: str, body: [u8], dir: str) -> str needs { Room, std.sys.Env, 
     match name {
         "say" => {
             let m = std.json.decode_bytes<Say>(body) ?? return bad
-            Room.say(m.to, m.text, m.spoken, m.files, m.words)
+            Room.say(m.to, m.text, m.spoken, m.files, m.words, m.fixes)
         }
         "meet" => { let m = std.json.decode_bytes<Meet>(body) ?? return bad; Room.meet(m.text, m.who, m.rounds) }
         "todo" => { let m = std.json.decode_bytes<Jobs>(body) ?? return bad; Room.todo(m.act, m.ids, m.who, m.text) }

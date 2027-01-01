@@ -332,7 +332,9 @@ pub fn practice(job: Job, c: Coworker, team: Vec<Coworker>, script: str) -> Answ
         "Hi, ${c.name} here. My role: ${std.text.ascii_lower_str(c.role)}. What I do: ${std.text.ascii_lower_str(c.about)}"
     }
     let text = "$opener\n\nThis is practice mode: I'm following a script, not thinking. Connect Claude or ChatGPT in Settings and I'll answer properly."
-    if job.kind is .Ask && c.id == "marlo" && team.len() > 1 {
+    if !job.wrong.is_empty() {
+        text = "Thanks for telling me. An AI would do it again now, the way you want it. I can only show you what comes after that: a lesson for next time, if you say yes to it.\n\nThis is practice mode: I'm following a script, not thinking. Connect Claude or ChatGPT in Settings and I'll answer properly.\n\n@lesson: ${job.wrong.replace("\n", " ")}"
+    } else if job.kind is .Ask && c.id == "marlo" && team.len() > 1 {
         for t in team { if t.id != c.id && t.desk < DESKS { text = "$text\n\nHere's how passing work along looks.\n\n@${t.id}: say hello and tell us what you do."; break } }
     }
     if !script.is_empty() { text = script.clone() }

@@ -11,7 +11,7 @@ import { answerBox, jobStrip } from './plan.js';
 import { screenDialog } from './screens.js';
 import { fileCards, linkFiles, cabinetDialog } from './files.js';
 import { proposed, words } from './dates.js';
-import { notebookDialog, notesOf } from './notebook.js';
+import { notebookDialog, lessonCard } from './notebook.js';
 import { wordsIn, droppedFiles } from './hand.js';
 import { did } from './job.js';
 
@@ -34,6 +34,9 @@ const WAYS = [
 // A click next to an open menu closes it.
 document.addEventListener('pointerdown', (e) => { for (const m of document.querySelectorAll('.menu[open]')) if (!m.contains(e.target)) m.open = false; }, true);
 
+// What people say most when something is not right.
+const WRONG = ['Too long.', 'Not what I asked for.', 'Wrong tone.', 'This is not true: '];
+
 export class Chat {
   constructor(app, root) {
     this.app = app;
@@ -41,6 +44,8 @@ export class Chat {
     this.typed = new Map();
     // Files that go along with the next message, by who it is for.
     this.held = new Map();
+    // The answer you are correcting, by who gave it.
+    this.fixes = new Map();
     // Who stays at their desk, and how the next meeting goes.
     this.away = new Set();
     this.way = Number(localStorage.getItem('way')) || 2;
@@ -154,9 +159,27 @@ export class Chat {
   }
 
   #hands() {
-    const to = this.app.open, files = this.held.get(to) ?? [];
-    this.hands.replaceChildren(...files.map((f) => el('span', {}, icon('clip'), el('b', {}, f.name), el('button', { type: 'button', 'aria-label': `Leave out ${f.name}`, on: { click: () => { this.held.set(to, files.filter((x) => x !== f)); this.#hands(); this.busy(to); } } }, icon('close')))));
-    this.hands.hidden = !files.length;
+    const to = this.app.open, files = this.held.get(to) ?? [], wrong = this.fixes.get(to);
+    this.box.placeholder = wrong ? 'What was not right?' : `Write to ${to === 'all' ? 'the meeting room' : this.person.name}`;
+    this.hands.replaceChildren(...(wrong ? [this.#fixing(wrong)] : []), ...files.map((f) => el('span', {}, icon('clip'), el('b', {}, f.name), el('button', { type: 'button', 'aria-label': `Leave out ${f.name}`, on: { click: () => { this.held.set(to, files.filter((x) => x !== f)); this.#hands(); this.busy(to); } } }, icon('close')))));
+    this.hands.hidden = !files.length && !wrong;
+  }
+
+  // You say in the box what was not right about answer `l`, or with nothing, you let it be.
+  #fix(l) {
+    const to = this.app.open;
+    if (l) this.fixes.set(to, l); else this.fixes.delete(to);
+    this.#hands();
+    this.busy(to);
+    this.box.focus({ preventScroll: true });
+  }
+
+  #fixing(l) {
+    const add = (words) => { this.box.value = `${this.box.value.trim()} ${words}`.trimStart(); this.typed.set(this.app.open, this.box.value); this.#grow(); this.busy(this.app.open); this.box.focus({ preventScroll: true }); };
+    return el('div', { class: 'fixing' },
+      el('div', {}, el('b', {}, 'What was not right?'), el('i', {}, plain(l.text))),
+      el('button', { type: 'button', 'aria-label': 'Let it be', on: { click: () => this.#fix(null) } }, icon('close')),
+      el('p', {}, WRONG.map((w) => el('button', { type: 'button', on: { click: () => add(w) } }, w.replace(/[.: ]+$/, '')))));
   }
 
   // Listens, and puts what you say in the box. `again` is for when it goes on by itself.
@@ -301,6 +324,7 @@ export class Chat {
   #roomMenu() {
     const { app } = this;
     return this.#more('the meeting room', (item) => [
+      item('note', 'The team’s notebook', () => notebookDialog(app, 'all')),
       !app.state.preview && item('save', 'Save this meeting as a file', () => this.#save()),
       item('close', 'Clear the meeting room', () => this.#ask('Clear the meeting room?', 'The team forgets the notes. You can still read the meeting under "Past meetings", and the to-do list stays.', 'Clear it', () => app.quiet('fresh', { who: 'all' }))),
     ]);
@@ -395,7 +419,7 @@ export class Chat {
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': `Copy what ${from?.name ?? l.who} said`, on: { click: () => copyReply(room ? this.names(l.text) : l.text, body, copy) } }, 'Copy');
     if (!room) {
       const sop = sopIn(l.text);
-      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), this.#noted(l), copy, sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'));
+      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), this.#noted(l), l.lesson ? lessonCard(app, l) : null, copy, !this.old && el('button', { type: 'button', class: 'take', 'aria-label': `Say what was not right about this answer`, on: { click: () => this.#fix(l) } }, 'Not right?'), sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'));
     }
     return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, fileCards(app, l.files, false, l.text), copy));
   }
@@ -606,7 +630,8 @@ export class Chat {
 
   async #send() {
     const { app } = this, text = this.box.value.trim(), to = app.open, files = this.held.get(to) ?? [];
-    if (!text && !files.length) { this.box.focus(); return; }
+    const wrong = this.fixes.get(to);
+    if (!text && (wrong || !files.length)) { this.box.focus(); return; }
     if (this.sending) return;
     if (to === 'all' && !text) { app.note('Say what the meeting is about as well.'); this.box.focus(); return; }
     if (to === 'all' && !app.state.meeting && !this.guests.length) { app.note('Choose who comes in first.'); return; }
@@ -618,6 +643,7 @@ export class Chat {
     this.box.value = '';
     this.typed.delete(to);
     this.held.delete(to);
+    this.fixes.delete(to);
     this.#hands();
     this.#grow();
     hush();
@@ -625,14 +651,16 @@ export class Chat {
     // Once people are in the room, what they say matters more than who was called.
     if (call) this.planning = undefined;
     const meet = call && { who: this.guests.map((p) => p.id), rounds: this.guests.length < 2 ? 1 : this.way };
-    if (await this.give(to, text, files, { spoken, meet })) return;
+    if (await this.give(to, text, files, { spoken, meet, fixes: wrong?.id })) return;
     if (app.open === to && !this.box.value) { this.box.value = text; this.#grow(); }
     this.typed.set(to, text);
-    if (files.length) { this.held.set(to, files); if (app.open === to) { this.#hands(); this.busy(to); } }
+    if (files.length) this.held.set(to, files);
+    if (wrong) this.fixes.set(to, wrong);
+    if (app.open === to) { this.#hands(); this.busy(to); }
   }
 
   // Hands over files and a message. Says whether it went out. `meet` starts a meeting with it.
-  async give(to, text, files = [], { spoken = false, meet = null } = {}) {
+  async give(to, text, files = [], { spoken = false, meet = null, fixes = 0 } = {}) {
     const { app } = this, p = app.person(to), talks = p?.access === 'talk';
     this.sending = true;
     try {
@@ -648,7 +676,7 @@ export class Chat {
       const names = [];
       for (const f of files) { const name = await app.put(f); if (!name) return false; names.push(name); }
       if (to === 'all' && names.length) text = `${text}\n\n${names.length === 1 ? 'The file is' : 'The files are'} in the shared folder: ${names.map((n) => `\`${n}\``).join(', ')}`;
-      if (meet) await app.call('meet', { ...meet, text }); else await app.call('say', { to, text, spoken, files: to === 'all' ? [] : names, words });
+      if (meet) await app.call('meet', { ...meet, text }); else await app.call('say', { to, text, spoken, files: to === 'all' ? [] : names, words, fixes });
       if (names.length) app.caught?.(to);
       did(app, 'gave');
       return true;
