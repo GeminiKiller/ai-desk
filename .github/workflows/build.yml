@@ -57,6 +57,10 @@ jobs:
           blood build office.main -o ai-desk --release --target "${{ matrix.target }}"
       - name: Try it out
         run: install/smoke.sh ./ai-desk
+      # Safari handles a click on a button differently from the others, so it has to be the real one.
+      - name: Click through the office in Safari
+        if: matrix.kind == 'mac'
+        run: sudo safaridriver --enable && python3 tests/safari.py ./ai-desk
       - name: Check that the preview still builds
         if: matrix.kind == 'linux-x64'
         run: preview/build.sh ./ai-desk && rm -r dist/preview

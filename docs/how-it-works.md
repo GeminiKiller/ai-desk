@@ -18,7 +18,7 @@ flowchart LR
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
-| `tests/` | Checks what the office makes of spoken words (`node tests/orders.mjs`), and when jobs from the calendar are due in five time zones (`node tests/dates.mjs`). |
+| `tests/` | Checks what the office makes of spoken words (`node tests/orders.mjs`), and when jobs from the calendar are due in five time zones (`node tests/dates.mjs`). On a Mac, `python3 tests/safari.py ./ai-desk` clicks through the office in the real Safari. |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
 | `.office/` | Made when you first start: settings, the decoration, chats, notebooks, earlier versions of files, the to-do list, the calendar, the office log and which conversation belongs to whom. |
 

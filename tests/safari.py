@@ -1,0 +1,134 @@
+"""Clicks through the office in the real Safari, as a person would. Only on a Mac.
+Safari is not like the others in one way: a button that is clicked does not get the focus.
+usage: python3 tests/safari.py PROGRAM"""
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
+
+PORT, DRIVER = 4788, "http://127.0.0.1:4789"
+program = os.path.abspath(sys.argv[1])
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+bad = 0
+
+
+def ask(method, path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with direct.open(urllib.request.Request(DRIVER + path, data, {"Content-Type": "application/json"}, method=method), timeout=60) as reply:
+            return json.load(reply)["value"]
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(json.load(e)["value"]["message"][:300]) from None
+
+
+def until(what, look, seconds=15):
+    """Waits for something to be true, and says if it never was."""
+    global bad
+    end = time.time() + seconds
+    while time.time() < end:
+        got = look()
+        if got:
+            print("ok   ", what)
+            return got
+        time.sleep(0.2)
+    bad += 1
+    print("FAULT", what)
+    return None
+
+
+place = tempfile.mkdtemp()
+for name in ("web", "team", "bench", "skills", "companies", "shared"):
+    shutil.copytree(name, os.path.join(place, name))
+os.mkdir(os.path.join(place, ".office"))
+with open(os.path.join(place, ".office/settings.json"), "w") as f:
+    f.write('{"brain":"practice","welcomed":true}')
+office = subprocess.Popen([program, "--dir", place, "--no-open", "--port", str(PORT)], stderr=subprocess.DEVNULL)
+driver = subprocess.Popen(["safaridriver", "-p", DRIVER.rsplit(":", 1)[1]])
+session = None
+try:
+    for turn in range(10):
+        time.sleep(1.5)
+        try:
+            session = "/session/" + ask("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}})["sessionId"]
+            break
+        except (OSError, RuntimeError) as e:
+            print("Safari is not ready:", e)
+    if not session:
+        sys.exit("Safari did not start.")
+
+    def run(script, *args):
+        return ask("POST", session + "/execute/sync", {"script": script, "args": list(args)})
+
+    def find(css, text=""):
+        """The first thing that can be seen, with these words in it."""
+        return run("return [...document.querySelectorAll(arguments[0])].find((e) => e.getClientRects().length && e.textContent.includes(arguments[1])) ?? null", css, text)
+
+    def click(css, text=""):
+        e = until(f"there is: {text or css}", lambda: find(css, text))
+        if e:
+            ask("POST", f"{session}/element/{next(iter(e.values()))}/click", {})
+
+    def write(css, words):
+        e = until(f"there is: {css}", lambda: find(css))
+        if e:
+            e = next(iter(e.values()))
+            ask("POST", f"{session}/element/{e}/clear", {})
+            ask("POST", f"{session}/element/{e}/value", {"text": words})
+
+    window = lambda words: until(f"a window says: {words}", lambda: find("dialog[open]", words))
+
+    def shut():
+        run("document.querySelector('dialog').close()")
+
+    ask("POST", session + "/window/rect", {"width": 1280, "height": 860})
+    ask("POST", session + "/url", {"url": f"http://127.0.0.1:{PORT}"})
+    until("the team is there", lambda: run("return document.querySelectorAll('#cards li').length") > 5)
+    print(run("return navigator.userAgent"), "| without 3D" if run("return document.body.classList.contains('flat')") else "| with 3D")
+    run("localStorage.setItem('steps', '{\"hidden\":true}')")
+
+    click('#cards [data-id="bex"] button')
+
+    # What went wrong once, put back for one click: a menu that closes as soon as the focus is gone.
+    # It only says what this browser does, so that we know the clicks below are worth something.
+    click("#chat .menu summary")
+    run("const m = document.querySelector('#chat .menu'); window.once = (e) => { if (!m.contains(e.relatedTarget)) m.open = false; }; m.addEventListener('focusout', once)")
+    click("#chat .menu button", "Change name, job or look")
+    time.sleep(1)
+    print("with the old rule, the click", "arrives" if find("dialog[open]") else "gets lost")
+    run("document.querySelector('dialog').close(); document.querySelector('#chat .menu').removeEventListener('focusout', once); document.querySelector('#chat .menu').open = false")
+
+    # The menu beside a name. Each line has to do something.
+    for line, words in (("screen", "Bex"), ("notebook", "notebook"), ("What Bex made", ""), ("Fire Bex", "Fire Bex"), ("Change name, job or look", "Change Bex")):
+        click("#chat .menu summary")
+        click("#chat .menu button", line)
+        window(words)
+        if not line.startswith("Change"):
+            shut()
+    write('dialog input[maxlength="40"]', "Nina")
+    click("dialog button", "Save changes")
+    until("Bex is Nina", lambda: find("#chat h2", "Nina") and not find("dialog[open]"))
+    click("#chat .pen")
+    write(".rename input", "Tina")
+    click(".rename button", "Save")
+    until("Nina is Tina", lambda: find("#chat h2", "Tina"))
+    click('#chat header button[aria-label^="Close"]')
+
+    # The names in one window, and what is along the bottom.
+    click("#called")
+    write('.names input[aria-label="Name of: The office"]', "Crumb Bakery")
+    click("dialog button", "Save the names")
+    until("the office has its name", lambda: find("#called", "Crumb Bakery"))
+    for what in ("job", "files", "hire", "calendar", "book", "board", "settings"):
+        if not find(f'#bar [data-do="{what}"]'):
+            click("#more")
+        click(f'#bar [data-do="{what}"]')
+        window("")
+        shut()
+    print(f"{bad} faults" if bad else "Safari can do all of it.")
+finally:
+    if session:
+        try:
+            ask("DELETE", session)
+        except (OSError, RuntimeError):
+            pass
+    driver.terminate()
+    office.terminate()
+sys.exit(1 if bad else 0)

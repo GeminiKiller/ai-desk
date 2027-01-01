@@ -31,6 +31,9 @@ const WAYS = [
   { rounds: 3, name: 'Discuss longer', about: 'The same, with one more round for things people do not agree on.' },
 ];
 
+// A click next to an open menu closes it.
+document.addEventListener('pointerdown', (e) => { for (const m of document.querySelectorAll('.menu[open]')) if (!m.contains(e.target)) m.open = false; }, true);
+
 export class Chat {
   constructor(app, root) {
     this.app = app;
@@ -307,7 +310,13 @@ export class Chat {
   #more(about, items) {
     const shut = () => { menu.open = false; };
     const item = (sign, text, fn, kind) => el('button', { type: 'button', class: kind, on: { click: () => { shut(); fn(); } } }, icon(sign), text);
-    const menu = el('details', { class: 'menu', on: { focusout: (e) => { if (!menu.contains(e.relatedTarget)) shut(); } } },
+    // It closes with a click next to it, when the focus goes elsewhere, or with Escape. In Safari a
+    // button that is clicked does not get the focus, so a focus that goes nowhere means nothing:
+    // closing then would take the button away before the click arrives.
+    const menu = el('details', { class: 'menu', on: {
+      focusout: (e) => { if (e.relatedTarget && !menu.contains(e.relatedTarget)) shut(); },
+      keydown: (e) => { if (e.key === 'Escape' && menu.open) { e.stopPropagation(); shut(); menu.querySelector('summary').focus(); } },
+    } },
       el('summary', { class: 'round', 'aria-label': `More about ${about}` }, icon('more')),
       el('div', {}, items(item)));
     return menu;
