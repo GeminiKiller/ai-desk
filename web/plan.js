@@ -67,7 +67,7 @@ export function planDialog(app) {
       el('div', {},
         el('b', {}, you ? `A question for you${by ? `, from ${by}` : ''}` : `${p?.name ?? t.who}${here ? '' : ' has left'}`,
           t.state === 'asks' && !you && el('em', {}, 'needs your answer'), t.state === 'ready' && el('em', { class: 'good' }, 'has finished')),
-        prose(app.chat.names(t.text)), asks && el('p', { class: 'asks' }, asks), t.from && el('i', {}, `From the meeting: ${t.from}`),
+        prose(app.chat.names(t.text)), asks && el('p', { class: 'asks' }, asks), t.from && el('i', {}, `From the meeting: ${t.from}`), t.cal > 0 && el('i', {}, 'From the calendar'),
         you && t.state === 'asks' && answerBox(app, t)),
       el('div', { class: 'acts' }, buttons));
   }
@@ -112,7 +112,7 @@ export function planDialog(app) {
   app.dialog((close) => {
     shut = close;
     paint();
-    return el('div', { class: 'sheet todo' }, el('h2', {}, 'To do'), add, list,
+    return el('div', { class: 'sheet todo' }, el('h2', {}, 'To do'), add, el('button', { type: 'button', class: 'link lone', on: { click: () => app.go('calendar') } }, icon('date'), 'Something for every week, or for later? Put it on the calendar'), list,
       el('label', { class: 'tick' }, el('input', { type: 'checkbox', checked: s().settings.auto, on: { change: (e) => app.quiet('settings', { ...s().settings, auto: e.target.checked }) } }),
         el('span', {}, el('b', {}, 'Start the work from a meeting by itself'), 'Off, the jobs wait here until you start them. On, the team begins as soon as the notes are written, which uses up your AI plan faster. The daily limit in Settings still counts.')));
   }, { wide: true });

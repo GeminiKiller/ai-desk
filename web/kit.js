@@ -66,7 +66,9 @@ export function handoff(line) {
 // Lines that start with `@you:` are questions for the person who runs the office.
 export const forYou = (names, boss) => names.some((n) => ['you', 'boss', 'the boss'].includes(n) || n === boss?.toLowerCase());
 export const questionIn = (text, boss) => text.split('\n').map(handoff).filter((h) => h && forYou(h.names, boss)).at(-1)?.job ?? '';
-export const handsOver = (text, boss) => text.split('\n').map(handoff).some((h) => h && !forYou(h.names, boss));
+export const handsOver = (text, boss) => text.split('\n').map(handoff).some((h) => h && !forYou(h.names, boss) && !forLater(h.names));
+// What someone wants to put on the calendar. Only you can do that.
+export const forLater = (names) => names.length === 1 && names[0] === 'calendar';
 // A line for their own notebook, which the office takes out of a finished reply.
 export const withoutNotes = (text) => text.split('\n').filter((l) => !/^[\s*`-]*@notebook\b/i.test(l)).join('\n');
 // What is left to read when the lines for teammates are gone. A question for you stays.

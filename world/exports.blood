@@ -88,6 +88,12 @@ pub fn office_toss(h: u64, desk: u32) {
     }
 }
 
+/// A job from the calendar is due: its page flies to whoever does it.
+@export("office_due")
+pub fn office_due(h: u64, desk: u32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.toss(desk, math.Vec3.add(page().at, v3(0.12, 0.0, 0.0))) }
+}
+
 /// Opens the drawer of the filing cabinet, or shuts it.
 @export("office_drawer")
 pub fn office_drawer(h: u64, open: bool) {

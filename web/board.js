@@ -66,7 +66,7 @@ export function resetDialog(app) {
   } } },
     el('h2', {}, 'Reset the office'),
     el('fieldset', { class: 'picks' }, el('legend', {}, 'What goes back to how it was on the first day?'),
-      part('chats', 'Chats, notebooks and the to-do list', `Everyone forgets what was said and what they wrote down about you, meetings are gone, and the list is empty. There ${said === 1 ? 'is 1 message' : `are ${said} messages`} now, and ${s.plan.length === 1 ? '1 job' : `${s.plan.length} jobs`}.`),
+      part('chats', 'Chats, notebooks, to-do list and calendar', `Everyone forgets what was said and what they wrote down about you, meetings are gone, and the to-do list and the calendar are empty. There ${said === 1 ? 'is 1 message' : `are ${said} messages`} now, and ${s.plan.length === 1 ? '1 job' : `${s.plan.length} jobs`}${s.calendar.jobs.length ? `, and ${s.calendar.jobs.length} on the calendar` : ''}.`),
       part('team', 'Team and skills', 'The first team comes back. People and skills you added, changed or fired go back too.'),
       part('company', 'Company handbook', 'What the company does, and every SOP you wrote.'),
       part('decor', 'Decoration and pets', 'The first look, the first things and Kopi the cat come back.'),

@@ -56,6 +56,7 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
         s.add(PART_FAN, mul(move_to(fan_spot(i)), spin(stage.time * (3.4 + 0.3 * i.to_f32()))), 0xffffff, 0.0)
     }
     s.clock(hour)
+    s.panel(still, page(), PAGE_TILE, 1.0, 0xffffff)
     s.meeting_room(stage)
     s.shelf(stage.binders)
     s.set(stage)

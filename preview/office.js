@@ -4,9 +4,9 @@
 // team follows a script.
 (() => {
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
-  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes', 'notebooks'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], decor: ['decor'], settings: ['settings'] };
-  const WORDS = { chats: 'chats and notebooks', team: 'team and skills', company: 'handbook', decor: 'decoration and pets', settings: 'settings and notice' };
-  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', notebooks: {}, about: '', sops: [], company: '', decor: { set: false }, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false } });
+  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes', 'notebooks', 'calendar'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], decor: ['decor'], settings: ['settings'] };
+  const WORDS = { chats: 'chats, notebooks and calendar', team: 'team and skills', company: 'handbook', decor: 'decoration and pets', settings: 'settings and notice' };
+  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', notebooks: {}, calendar: { zone: [], jobs: [] }, about: '', sops: [], company: '', decor: { set: false }, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false } });
   const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
   const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5, ASKS = 6;
   const system = /Win/.test(navigator.userAgent) ? 'windows' : /Mac/.test(navigator.userAgent) ? 'mac' : 'linux';
@@ -16,11 +16,12 @@
   const waiting = [], rounds = [], running = new Map();
 
   // What is kept in this browser between visits.
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, calendar: s.calendar, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next })); } catch { /* private window */ } };
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
   const opened = (async () => {
     const box = await (await web('office.json')).json();
+    days = await import('./dates.js');
     // Nobody here can reach files, so nobody claims to.
     firms = box.companies ?? []; pool = box.pool ?? []; delete box.companies; delete box.pool;
     for (const p of [...box.team, ...box.bench, ...firms.flatMap((c) => c.team)]) p.access = 'talk';
@@ -116,12 +117,88 @@
     if (!fits(ready.reduce((n, t) => n + costs(t.who), 0))) return overLimit();
     const name = s.settings.boss || 'the person who runs the office';
     for (const t of ready) {
-      say(t.who, 'you', t.from ? `From the meeting about "${t.from}":\n\n${t.text}` : t.text, 'say');
-      queue(t.who, `${t.from ? `This is your job from the meeting about "${t.from}"` : `${name} put this job on the to-do list for you`}:\n\n${t.text}\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only ${name} can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end.`, 'ask', t.id);
+      say(t.who, 'you', t.cal ? `From the calendar:\n\n${t.text}` : t.from ? `From the meeting about "${t.from}":\n\n${t.text}` : t.text, 'say');
+      queue(t.who, `${t.cal ? `Today is ${days.longDay(days.dayOf(Date.now()))}, and it is time for this job. ${name} put it on the office calendar, so it may come back. If you did it before, build on the last time, and say what is new or different` : t.from ? `This is your job from the meeting about "${t.from}"` : `${name} put this job on the to-do list for you`}:\n\n${t.text}\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only ${name} can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end.`, 'ask', t.id);
       mark(t.id, 'doing');
     }
     return '';
   }
+
+  // The calendar, as in office/calendar.blood. Here it goes on only while this page is open.
+
+  let days = null, turnAt = 0;
+  const tellCalendar = () => { tell({ kind: 'calendar', calendar: s.calendar }); keep(); };
+  const sawWork = (who) => { const mine = s.calendar.jobs.filter((r) => r.who === who && r.unseen); for (const r of mine) r.unseen = 0; if (mine.length) tellCalendar(); };
+  const isOver = (r) => r.every === 'once' && days.momentOf(r.days[0], r.at) <= Date.now();
+
+  function startRepeat(r, asked) {
+    const c = person(r.who), old = s.plan.find((t) => t.id === r.todo);
+    let trouble = r.who === 'all' ? (s.team.length ? '' : 'Nobody works here.')
+      : !c ? `${s.bench.find((p) => p.id === r.who)?.name ?? 'Whoever did this'} does not work here any more. Choose somebody else.`
+        : old?.state === 'asks' ? `Not started, because ${c.name} still waits for your answer about the last time.`
+          : old?.state === 'doing' ? `Not started, because ${c.name} was still busy with the last time.` : '';
+    if (!trouble && !asked && r.unseen >= 5) { trouble = `Paused, because nobody looked at the last ${r.unseen} times.`; r.on = false; }
+    if (!trouble && r.who === 'all') trouble = callMeeting(r.text, s.team.map((p) => p.id), 1);
+    else if (!trouble) {
+      if (old?.state === 'ready') old.state = 'done';
+      if (old?.state === 'todo') s.plan = s.plan.filter((t) => t !== old);
+      r.todo = addTodo(r.who, r.text);
+      s.plan.at(-1).cal = r.id;
+      trouble = startTodos([r.todo]);
+      if (trouble) trouble += ' The job waits on the to-do list.';
+      tellPlan();
+    }
+    r.note = trouble;
+    if (!trouble) {
+      Object.assign(r, { last: Date.now(), missed: 0, unseen: asked ? 0 : r.unseen + 1 });
+      tell({ kind: 'due', who: r.who });
+      if (r.every === 'once') s.calendar.jobs = s.calendar.jobs.filter((x) => x !== r);
+    }
+    tellCalendar();
+    return trouble;
+  }
+
+  function turnPage() {
+    if (!s || !days || !looked || !s.calendar.zone.length || Date.now() < turnAt) return;
+    turnAt = Date.now() + 15000;
+    for (const r of s.calendar.jobs.filter((x) => x.on)) {
+      const due = days.lastDue(r);
+      if (!due) continue;
+      r.settled = due;
+      if (Date.now() - due <= days.LATE) { startRepeat(r, false); continue; }
+      r.missed = due;
+      if (r.every === 'once') r.on = false;
+      tellCalendar();
+    }
+  }
+
+  function changeCalendar({ act, job }) {
+    const now = Date.now(), { jobs } = s.calendar, r = jobs.find((x) => x.id === job.id);
+    if (act === 'put') {
+      const text = job.text.trim();
+      if (!text) return 'Write down what has to be done.';
+      if (job.who !== 'all' && !person(job.who)) return 'Choose who does it.';
+      if (!job.days.length) return 'Choose at least one day.';
+      const one = { last: 0, todo: 0, ...r, id: r ? r.id : ++next, who: job.who, text, every: job.every, days: job.days, at: job.at, on: true, settled: now, missed: 0, unseen: 0, note: '' };
+      if (isOver(one)) return 'That moment is over already. Choose a later one.';
+      if (!r && jobs.length >= 50) return 'The calendar is full. Take something off it first.';
+      s.calendar.jobs = r ? jobs.map((x) => (x === r ? one : x)) : [...jobs, one];
+      record('calendar', '', `On the calendar: ${firstWords(text)}`);
+      tellCalendar();
+      return '';
+    }
+    if (!r) return 'That is not on the calendar any more.';
+    if (act === 'now') return startRepeat(r, true);
+    if (act === 'on' && isOver(r)) return 'That moment is over already. Choose a later one.';
+    if (act === 'on') Object.assign(r, { on: true, settled: now, unseen: 0, note: '' });
+    if (act === 'off') r.on = false;
+    if (act === 'skip') Object.assign(r, { missed: 0, note: '' });
+    if (act === 'drop' || (act === 'skip' && isOver(r))) s.calendar.jobs = jobs.filter((x) => x !== r);
+    tellCalendar();
+    return '';
+  }
+
+  const datesFor = (who, boss) => `# Later, and again\n\nYou work only when somebody writes to you, or when a job from the office calendar is due. You cannot start by yourself later, and nothing reminds you, so never promise that. When ${boss} wants something again and again, or on a later day, end your reply with one line like one of these:\n\n@calendar: every monday, thursday 09:00: what you will do then, with all you need to know\n@calendar: every day 08:30: ...\n@calendar: every month on day 1 10:00: ...\n@calendar: on 2027-02-15 14:00: ...\n\n${boss} then sees a button that puts it on the calendar. Until they press it, nothing is planned, so say that in a few words. Use the line only when they asked for something later or repeated. Today is ${days.longDay(days.dayOf(Date.now()))} ${new Date().getFullYear()}.${s.calendar.jobs.filter((r) => r.who === who && r.on).map((r) => `\n\nOn the calendar for you already: ${days.words(r)}: ${firstWords(r.text)}`).join('')}`;
 
   function changeTodos({ act, ids = [], who = '', text = '' }) {
     if (act === 'start') return startTodos(ids);
@@ -151,7 +228,7 @@
     for (const t of mine) {
       if (t.state === 'asks' && t.who !== 'you') { say(t.who, 'you', 'No answer needed.', 'end'); handDown(t.who); }
       if (act === 'drop') s.plan = s.plan.filter((x) => x !== t);
-      if (act === 'done') t.state = 'done';
+      if (act === 'done') { t.state = 'done'; sawWork(t.who); }
       if (act === 'open') t.state = t.who === 'you' ? 'asks' : 'todo';
       if (act === 'give') { t.who = who; t.state = 'todo'; }
     }
@@ -260,7 +337,7 @@
       `You are ${p.name}, ${p.role} in a small office. ${p.persona}`,
       `# How this office works\n\nYou are talking with ${boss}, who sees you at your desk in a 3D office and reads your replies in a chat panel. Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. Stay in character without acting it out. No stage directions. If you are unsure, say so. Never say you did, read or tested something unless you did.\n\nWhen you cannot go on until ${boss} decides or tells you something, do what you can first. Then end your reply with one line that starts with @you: and your question. That raises your hand in the office, so do it only when you are really waiting for the answer. Never do it to be polite, or to offer more help.`,
       `You cannot open files on a computer. Ask for the text if you need to see something.${p.web && search ? ' You can search the web.' : ''}`,
-      ...(inRoom(job.kind) ? [] : papers.briefing(p, boss, job.text)),
+      ...(inRoom(job.kind) ? [] : [...papers.briefing(p, boss, job.text), ...(job.kind === 'handoff' ? [] : [datesFor(p.id, boss)])]),
       ...handbook(p, boss),
       s.settings.notice && `# On the notice board\n\n${boss} wrote this for the whole team. Keep to it.\n\n${s.settings.notice}`,
       lastNotes() && `# Notes from the last meeting\n\nThe team decided this. Keep to it, unless ${boss} says something else now.\n\n${lastNotes()}`,
@@ -611,7 +688,9 @@
       return changed();
     },
     todo: changeTodos,
-    seen({ who }) { if ([READY, STUCK].includes(status(who).doing)) doing(who, IDLE); return ''; },
+    calendar: changeCalendar,
+    zone({ zone }) { s.calendar.zone = zone; tellCalendar(); return ''; },
+    seen({ who }) { sawWork(who); if ([READY, STUCK].includes(status(who).doing)) doing(who, IDLE); return ''; },
     hire({ person: p, replacing }) {
       const id = replacing ? p.id : slug(p.name) || `mate-${Date.now() % 1e6}`;
       if (!p.name.trim()) return 'Give them a name.';
@@ -743,5 +822,6 @@
     const wrong = calls[name] ? calls[name](JSON.parse(options?.body || '{}')) : 'That is only in the version you download.';
     return new Response(wrong || null, { status: wrong ? 400 : 204 });
   };
+  setInterval(turnPage, 3000);
   window.EventSource = class { constructor() { feeds.add(this); opened.then(() => this.onopen?.()); } close() { feeds.delete(this); } };
 })();

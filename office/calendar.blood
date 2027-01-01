@@ -1,0 +1,507 @@
+/// The calendar on the wall: jobs that come back every week or every month, or that wait for one
+/// day.
+///
+/// This program knows only the time of the world, so the page tells it how far the computer's clock
+/// is from that, and when that changes next, as with summer time. With those the office finds each
+/// moment by itself, also while no page is open.
+///
+/// A moment that went by while the office was closed starts nothing. It waits for you to say
+/// whether it is still wanted.
+namespace office
+
+/// From the moment `from` on, the clock of this computer is `minutes` ahead of the world's.
+@derive(std.Json)
+pub struct Shift { pub from: u64, pub minutes: i64 }
+
+@derive(std.Json)
+pub struct Repeat {
+    pub id: u64 = 0,
+    /// A co-worker, or `all` for a quick round in the meeting room.
+    pub who: str,
+    pub text: str,
+    /// `week`, `month` or `once`.
+    pub every: str = "week",
+    /// For `week` 1 (Monday) to 7, for `month` 1 to 31, for `once` the day counted from 1970.
+    pub days: Vec<u64> = [],
+    /// Minutes after midnight.
+    pub at: u64 = 540,
+    pub on: bool = true,
+    /// Every moment up to this one has been dealt with. Milliseconds since 1970, as the next two.
+    pub settled: u64 = 0,
+    /// The last moment that went by while the office was closed, until you deal with it.
+    pub missed: u64 = 0,
+    pub last: u64 = 0,
+    /// How often it was done since you last looked at their work.
+    pub unseen: u64 = 0,
+    /// Why it did not start the last time, or why it is paused.
+    pub note: str = "",
+    /// The job on the to-do list that it made last.
+    pub todo: u64 = 0,
+}
+
+/// What `.office/calendar.json` holds.
+@derive(std.Json)
+pub struct Calendar { pub zone: Vec<Shift> = [], pub jobs: Vec<Repeat> = [] }
+
+pub const MAX_REPEATS: u64 = 50
+/// How often a job is done while nobody looks at the work. After that it waits for you.
+pub const MAX_UNSEEN: u64 = 5
+/// A moment counts as missed when the office is this late for it.
+priv const LATE_MS: u64 = 600_000
+/// How far back the office looks for a moment it missed.
+priv const LOOK_BACK: u64 = 62
+pub const MINUTE_MS: u64 = 60_000
+
+/// How far the computer's clock is ahead at `at`, in milliseconds.
+priv fn ahead_at(zone: Vec<Shift>, at: i64) -> i64 {
+    let out: i64 = 0
+    for i in 0..zone.len() { if i == 0 || zone[i].from.to_i64() <= at { out = zone[i].minutes * 60_000 } }
+    out
+}
+
+/// The day that the clock on this computer shows at `at`, counted from 1970.
+pub fn day_of(zone: Vec<Shift>, at: u64) -> u64 { (std.num.max(0i64, at.to_i64() + ahead_at(zone, at.to_i64())) / DAY_MS.to_i64()).to_u64() }
+
+/// When the clock on this computer shows `minute` on `day`. An hour that summer time skips counts
+/// as the one after it.
+pub fn moment(zone: Vec<Shift>, day: u64, minute: u64) -> u64 {
+    let shown = (day * DAY_MS + minute * MINUTE_MS).to_i64()
+    let first = shown - ahead_at(zone, shown)
+    std.num.max(0i64, shown - ahead_at(zone, first)).to_u64()
+}
+
+priv fn date_of(day: u64) -> std.time.Date { std.time.civil_from_days(std.num.min(day, 1_000_000).to_i64()) }
+
+/// `Monday 4 January 2027`.
+pub fn date_words(day: u64) -> str {
+    let d = date_of(day)
+    let names: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    let months: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    "${names[(day + 3) % 7]} ${d.day.to_u64()} ${months[d.month.to_u64() - 1]} ${d.year}"
+}
+
+/// `every Monday, Thursday at 09:00`.
+pub fn Repeat.words(r: Repeat) -> str {
+    let names: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    let days: Vec<str> = []
+    for d in r.days {
+        days.push(match r.every {
+            "week" => if d >= 1 && d <= 7 { names[d - 1].clone() } else { "" }
+            "month" => if d >= 29 { "$d, or the last day" } else { "$d" }
+            _ => date_words(d),
+        })
+    }
+    let when = match r.every { "week" => if r.days.len() == 7 { "every day" } else { "every ${std.text.join(days, ", ")}" }, "month" => "every month on day ${std.text.join(days, ", ")}", _ => "on ${std.text.join(days, ", ")}" }
+    "$when at ${two(r.at / 60)}:${two(r.at % 60)}"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// What the briefing says about the calendar: how to ask for a place on it, and what is there for
+/// `who` already.
+pub fn State.dates_for(s: State, who: str) -> str {
+    let boss = s.boss_name()
+    let out = "\n# Later, and again\n\nYou work only when somebody writes to you, or when a job from the office calendar is due. You cannot start by yourself later, and nothing reminds you, so never promise that. When $boss wants something again and again, or on a later day, end your reply with one line like one of these:\n\n@calendar: every monday, thursday 09:00: what you will do then, with all you need to know\n@calendar: every day 08:30: ...\n@calendar: every month on day 1 10:00: ...\n@calendar: on 2027-02-15 14:00: ...\n\n$boss then sees a button that puts it on the calendar. Until they press it, nothing is planned, so say that in a few words. Use the line only when they asked for something later or repeated.\n"
+    if !s.today.is_empty() { out = "${out}\nToday is ${s.today}.\n" }
+    let mine: Vec<str> = []
+    for r in s.calendar.jobs { if r.who == who && r.on { mine.push("- ${r.words()}: ${first_words(r.text)}") } }
+    if mine.len() > 0 { out = "${out}\nOn the calendar for you already:\n\n${std.text.join(mine, "\n")}\n\nTo change or stop one of these, $boss clicks the calendar on the wall.\n" }
+    out
+}
+
+/// Whether the job is due on `day`. The 31st is the last day of every month.
+pub fn Repeat.falls_on(r: Repeat, day: u64) -> bool {
+    if r.every == "once" { return r.days.contains(day) }
+    if r.every == "week" { return r.days.contains((day + 3) % 7 + 1) }
+    let d = date_of(day)
+    let today = d.day.to_u64()
+    let end = std.time.days_in_month(d.year, d.month).to_u64()
+    for x in r.days { if x == today || (x > end && today == end) { return true } }
+    false
+}
+
+/// The last moment the job was due, up to `now`, and after all that was dealt with, or 0.
+pub fn Repeat.last_due(r: Repeat, zone: Vec<Shift>, now: u64) -> u64 {
+    let today = day_of(zone, now)
+    for back in 0..LOOK_BACK {
+        if back > today { break }
+        if !r.falls_on(today - back) { continue }
+        let t = moment(zone, today - back, r.at)
+        if t > now { continue }
+        return if t > r.settled { t } else { 0 }
+    }
+    0
+}
+
+pub fn State.tell_calendar(mut s: State) {
+    s.calendar_new = true
+    s.tell("\"kind\":\"calendar\",\"calendar\":${std.json.encode<Calendar>(s.calendar)}")
+}
+
+/// Takes over how this computer's clock runs. Returns what went wrong, or nothing.
+pub fn State.set_zone(mut s: State, zone: Vec<Shift>, at: u64) -> str {
+    if zone.len() == 0 || zone.len() > 12 { return "The page sent a clock that the office could not read." }
+    for z in zone { if z.minutes > 900 || z.minutes < -900 { return "The page sent a clock that the office could not read." } }
+    // After a journey, nine o'clock is another moment. Only what comes next counts.
+    let now = at.to_i64()
+    if s.calendar.zone.len() > 0 && ahead_at(s.calendar.zone, now) != ahead_at(zone, now) {
+        for i in 0..s.calendar.jobs.len() { s.calendar.jobs[i].settled = std.num.max(s.calendar.jobs[i].settled, at) }
+    }
+    s.calendar.zone = zone.clone()
+    s.tell_calendar()
+    ""
+}
+
+/// Starts what is due, and marks what went by while the office was closed. Returns the lines to
+/// file.
+pub fn State.turn_page(mut s: State, at: u64) -> Vec<(str, Line)> {
+    let out: Vec<(str, Line)> = []
+    if s.calendar.zone.len() == 0 { return out }
+    s.today = date_words(day_of(s.calendar.zone, at))
+    let ids: Vec<u64> = []
+    for r in s.calendar.jobs { if r.on { ids.push(r.id) } }
+    for id in ids {
+        let i = s.repeat_at(id) ?? continue
+        let due = s.calendar.jobs[i].last_due(s.calendar.zone, at)
+        if due == 0 { continue }
+        s.calendar.jobs[i].settled = due
+        if at - due > LATE_MS {
+            s.calendar.jobs[i].missed = due
+            if s.calendar.jobs[i].every == "once" { s.calendar.jobs[i].on = false }
+            s.tell_calendar()
+            continue
+        }
+        let (_, lines) = s.start_repeat(id, at, false)
+        for l in lines { out.push(l.clone()) }
+    }
+    out
+}
+
+priv fn State.repeat_at(s: State, id: u64) -> Option<u64> {
+    for i in 0..s.calendar.jobs.len() { if s.calendar.jobs[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Starts one job from the calendar. `asked` says that you want it done now. Returns what went
+/// wrong, or nothing, and the lines to file.
+priv fn State.start_repeat(mut s: State, id: u64, at: u64, asked: bool) -> (str, Vec<(str, Line)>) {
+    let none: Vec<(str, Line)> = []
+    let i = s.repeat_at(id) ?? return ("That is not on the calendar any more.", none)
+    let r = s.calendar.jobs[i].clone()
+    let why = s.in_the_way(r)
+    if why.is_empty() && !asked && r.unseen >= MAX_UNSEEN {
+        why = "Paused, because nobody looked at the last ${r.unseen} times."
+        s.calendar.jobs[i].on = false
+    }
+    if !why.is_empty() {
+        s.calendar.jobs[i].note = why.clone()
+        s.tell_calendar()
+        return (why, none)
+    }
+    let (trouble, lines) = if r.who == "all" {
+        let everyone: Vec<str> = []
+        for c in s.team { everyone.push(c.id.clone()) }
+        s.call_meeting(r.text, everyone, 1, at)
+    } else {
+        // What they finished last time is in their chat. Only one of them stays on the list.
+        if s.todo(r.todo) is .Some(old) {
+            if old.state == "ready" { s.mark_todo(old.id, "done") }
+            if old.state == "todo" { s.forget_todo(old.id) }
+        }
+        let job = s.add_todo(r.who, r.text, "", "", at)
+        s.plan[s.plan.len() - 1].cal = id
+        s.calendar.jobs[i].todo = job
+        let (trouble, lines) = s.start_todos([job], at)
+        s.tell_plan()
+        (if trouble.is_empty() { "" } else { "$trouble The job waits on the to-do list." }, lines)
+    }
+    s.calendar.jobs[i].note = trouble.clone()
+    if trouble.is_empty() {
+        s.calendar.jobs[i].last = at
+        s.calendar.jobs[i].missed = 0
+        s.calendar.jobs[i].unseen = if asked { 0 } else { r.unseen + 1 }
+        s.tell("\"kind\":\"due\",\"who\":${js(r.who)}")
+        if r.every == "once" { let _: Option<Repeat> = try s.calendar.jobs.remove(i) }
+    }
+    s.tell_calendar()
+    (trouble, lines)
+}
+
+/// Why a job from the calendar cannot start now, or nothing.
+priv fn State.in_the_way(s: State, r: Repeat) -> str {
+    if r.who == "all" { return if s.team.len() == 0 { "Nobody works here." } else { "" } }
+    let c = s.person(r.who) ?? return "${s.name_of(r.who)} does not work here any more. Choose somebody else."
+    let old = s.todo(r.todo) ?? return ""
+    match old.state {
+        "asks" => "Not started, because ${c.name} still waits for your answer about the last time.",
+        "doing" => "Not started, because ${c.name} was still busy with the last time.",
+        _ => "",
+    }
+}
+
+priv fn State.name_of(s: State, who: str) -> str {
+    for c in s.bench { if c.id == who { return c.name.clone() } }
+    "Whoever did this"
+}
+
+/// You have looked at the work of `who`.
+pub fn State.saw(mut s: State, who: str) {
+    let some = false
+    for i in 0..s.calendar.jobs.len() {
+        if s.calendar.jobs[i].who != who || s.calendar.jobs[i].unseen == 0 { continue }
+        s.calendar.jobs[i].unseen = 0
+        some = true
+    }
+    if some { s.tell_calendar() }
+}
+
+/// What you do with the calendar: `put` a job on it or change one, `drop` it, turn it `on` or `off`,
+/// do it `now`, or `skip` what was missed or went wrong. Returns what went wrong, or nothing, and the lines to
+/// file.
+pub fn State.change_calendar(mut s: State, act: str, r: Repeat, at: u64) -> (str, Vec<(str, Line)>) {
+    let none: Vec<(str, Line)> = []
+    if act == "put" { return (s.put_repeat(r, at), none) }
+    let i = s.repeat_at(r.id) ?? return ("That is not on the calendar any more.", none)
+    match act {
+        "now" => return s.start_repeat(r.id, at, true),
+        "drop" => { let _: Option<Repeat> = try s.calendar.jobs.remove(i) }
+        "off" => s.calendar.jobs[i].on = false,
+        "on" => {
+            if over(s.calendar.jobs[i], s.calendar.zone, at) { return ("That moment is over already. Choose a later one.", none) }
+            // What went by while it was off is over.
+            s.calendar.jobs[i].settled = at
+            s.calendar.jobs[i].unseen = 0
+            s.calendar.jobs[i].note = ""
+            s.calendar.jobs[i].on = true
+        }
+        "skip" => {
+            s.calendar.jobs[i].missed = 0
+            s.calendar.jobs[i].note = ""
+            if over(s.calendar.jobs[i], s.calendar.zone, at) { let _: Option<Repeat> = try s.calendar.jobs.remove(i) }
+        }
+        _ => return ("The office does not know how to do that.", none),
+    }
+    s.tell_calendar()
+    ("", none)
+}
+
+/// Whether it was for one day, and that is past.
+priv fn over(r: Repeat, zone: Vec<Shift>, at: u64) -> bool { r.every == "once" && r.days.len() > 0 && moment(zone, r.days[0], r.at) <= at }
+
+priv fn State.put_repeat(mut s: State, r: Repeat, at: u64) -> str {
+    let x = r.clone()
+    x.text = r.text.trim().clone()
+    if x.text.is_empty() { return "Write down what has to be done." }
+    if x.text.len() > MAX_NOTICE { return "That is too long for the calendar. Put it in a file in the shared folder, and say its name." }
+    if x.who != "all" && s.person(x.who) is .None { return "Choose who does it." }
+    let most: u64 = match x.every { "week" => 7, "month" => 31, "once" => 1_000_000, _ => return "Choose how often." }
+    if x.days.len() == 0 { return "Choose at least one day." }
+    if x.days.len() > 31 || (x.every == "once" && x.days.len() > 1) { return "That is too many days." }
+    for d in x.days { if d == 0 || d > most { return "There is no such day." } }
+    if x.at >= 1440 { return "There is no such time." }
+    if s.calendar.zone.len() == 0 { return "The office does not know this computer's time yet. Reload the page." }
+    if x.every == "once" && moment(s.calendar.zone, x.days[0], x.at) <= at { return "That moment is over already. Choose a later one." }
+    // Nothing starts at once because of a time that is over today.
+    x.settled = at
+    x.missed = 0
+    x.unseen = 0
+    x.note = ""
+    x.on = true
+    if s.repeat_at(x.id) is .Some(i) {
+        x.last = s.calendar.jobs[i].last
+        x.todo = s.calendar.jobs[i].todo
+        s.calendar.jobs[i] = x
+    } else {
+        if s.calendar.jobs.len() >= MAX_REPEATS { return "The calendar is full. Take something off it first." }
+        s.next += 1
+        x.id = s.next
+        x.last = 0
+        x.todo = 0
+        s.calendar.jobs.push(x)
+    }
+    s.tell_calendar()
+    ""
+}
+
+/// The calendar as it was saved.
+pub fn load_calendar(text: str) -> Calendar {
+    let saved: Option<Calendar> = try std.json.decode<Calendar>(text.clone())
+    saved ?? Calendar {}
+}
+
+// Monday 4 January 2027 is day 20822. Kuala Lumpur is 480 minutes ahead all year.
+priv const A_MONDAY: u64 = 20_822
+priv fn east() -> Vec<Shift> { [Shift { from: 0, minutes: 480 }] }
+
+priv fn dated() -> State {
+    let s = State.new("/office")
+    s.team = [Coworker.parse("dot", "---\nname: Dot\nrole: Writer\ndesk: 1\n---\n"), Coworker.parse("iqbal", "---\nname: Iqbal\nrole: Numbers\ndesk: 2\n---\n")]
+    s.calendar.zone = east()
+    s
+}
+
+test "a moment is where the clock on this computer shows it, also when summer time starts" {
+    assert date_words(A_MONDAY) == "Monday 4 January 2027"
+    let nine = moment(east(), A_MONDAY, 540)
+    assert nine == A_MONDAY * DAY_MS + 3_600_000
+    assert day_of(east(), nine) == A_MONDAY
+    // Half past midnight in Kuala Lumpur is still the day before for the rest of the world.
+    assert day_of(east(), moment(east(), A_MONDAY, 30)) == A_MONDAY && moment(east(), A_MONDAY, 30) / DAY_MS == A_MONDAY - 1
+    // Berlin in 2027: one hour ahead, and two from 28 March, 01:00 world time.
+    let spring: u64 = 20_905 * DAY_MS + 3_600_000
+    let berlin: Vec<Shift> = [Shift { from: 0, minutes: 60 }, Shift { from: spring, minutes: 120 }]
+    assert date_words(20_905) == "Sunday 28 March 2027"
+    assert moment(berlin, 20_904, 540) == 20_904 * DAY_MS + 8 * 3_600_000
+    assert moment(berlin, 20_905, 540) == 20_905 * DAY_MS + 7 * 3_600_000
+    // Half past two does not exist that night.
+    assert moment(berlin, 20_905, 150) == spring + 1_800_000
+    // West of Greenwich.
+    let york: Vec<Shift> = [Shift { from: 0, minutes: -300 }]
+    assert moment(york, A_MONDAY, 1_380) == (A_MONDAY + 1) * DAY_MS + 4 * 3_600_000
+    assert day_of(york, moment(york, A_MONDAY, 1_380)) == A_MONDAY
+}
+
+test "days of the week, of the month, and its last day" {
+    let r = Repeat { who: "dot", text: "x", days: [1, 5] }
+    assert r.falls_on(A_MONDAY) && !r.falls_on(A_MONDAY + 1) && r.falls_on(A_MONDAY + 4)
+    r.every = "month"
+    r.days = [31]
+    // 31 January, 28 February and 30 April 2027.
+    assert r.falls_on(A_MONDAY + 27) && !r.falls_on(A_MONDAY + 26) && r.falls_on(A_MONDAY + 55) && !r.falls_on(A_MONDAY + 54)
+    assert r.falls_on(A_MONDAY + 116) && !r.falls_on(A_MONDAY + 115)
+    r.every = "once"
+    r.days = [A_MONDAY + 2]
+    assert r.falls_on(A_MONDAY + 2) && !r.falls_on(A_MONDAY + 9)
+}
+
+test "a job starts at its time, once, and goes to the right person" {
+    let s = dated()
+    let sunday = moment(east(), A_MONDAY - 1, 720)
+    let (wrong, _) = s.change_calendar("put", Repeat { who: "iqbal", text: "Add up the week.", days: [1] }, sunday)
+    assert wrong == "" && s.calendar.jobs.len() == 1
+    let nine = moment(east(), A_MONDAY, 540)
+    assert s.turn_page(nine - 1000).len() == 0 && s.plan.len() == 0
+    let lines = s.turn_page(nine + 5000)
+    assert lines.len() == 1 && s.plan.len() == 1 && s.plan[0].state == "doing" && s.plan[0].cal == s.calendar.jobs[0].id
+    let (to, line) = lines[0]
+    assert to == "iqbal" && line.text == "From the calendar:\n\nAdd up the week."
+    assert s.waiting.len() == 1 && s.waiting[0].text.contains("Monday 4 January 2027") && s.waiting[0].text.contains("Add up the week.")
+    assert s.turn_page(nine + 20_000).len() == 0 && s.waiting.len() == 1
+    // A week later it is done again. What was finished before makes room.
+    s.waiting.clear()
+    s.mark_todo(s.plan[0].id, "ready")
+    assert s.turn_page(nine + 7 * DAY_MS).len() == 1
+    assert s.plan.len() == 2 && s.plan[0].state == "done" && s.plan[1].state == "doing"
+}
+
+test "what went by while the office was closed waits for you" {
+    let s = dated()
+    let sunday = moment(east(), A_MONDAY - 1, 720)
+    let _ = s.change_calendar("put", Repeat { who: "dot", text: "News", days: [1, 2, 3, 4, 5] }, sunday)
+    let id = s.calendar.jobs[0].id
+    // Opened on Wednesday at ten: three moments went by, and one question comes of it.
+    let wednesday = moment(east(), A_MONDAY + 2, 600)
+    assert s.turn_page(wednesday).len() == 0 && s.waiting.len() == 0
+    assert s.calendar.jobs[0].missed == moment(east(), A_MONDAY + 2, 540) && s.calendar.jobs[0].on
+    let (_, lines) = s.change_calendar("now", Repeat { id, who: "", text: "" }, wednesday)
+    assert lines.len() == 1 && s.calendar.jobs[0].missed == 0
+    // For one day only: once skipped, it is gone.
+    let _ = s.change_calendar("put", Repeat { who: "dot", text: "Call the bank", every: "once", days: [A_MONDAY + 3], at: 600 }, wednesday)
+    assert s.calendar.jobs.len() == 2
+    let _ = s.turn_page(moment(east(), A_MONDAY + 4, 480))
+    let friday = moment(east(), A_MONDAY + 4, 485)
+    assert s.calendar.jobs[1].missed > 0 && !s.calendar.jobs[1].on
+    let (wrong, _) = s.change_calendar("on", s.calendar.jobs[1].clone(), friday)
+    assert wrong.contains("over already")
+    let _ = s.change_calendar("skip", s.calendar.jobs[1].clone(), friday)
+    assert s.calendar.jobs.len() == 1
+}
+
+test "nothing piles up while nobody looks, and nothing starts over a question" {
+    let s = dated()
+    let sunday = moment(east(), A_MONDAY - 1, 720)
+    let _ = s.change_calendar("put", Repeat { who: "dot", text: "News", days: [1, 2, 3, 4, 5, 6, 7] }, sunday)
+    for day in 0..8u64 {
+        let _ = s.turn_page(moment(east(), A_MONDAY + day, 541))
+        s.waiting.clear()
+        if s.plan.len() > 0 { s.mark_todo(s.plan[s.plan.len() - 1].id, "ready") }
+    }
+    assert s.plan.len() == MAX_UNSEEN && !s.calendar.jobs[0].on && s.calendar.jobs[0].note.starts_with("Paused")
+    // Turned on again, it goes on with the next day.
+    let _ = s.change_calendar("on", s.calendar.jobs[0].clone(), moment(east(), A_MONDAY + 7, 700))
+    s.mark_todo(s.plan[s.plan.len() - 1].id, "asks")
+    assert s.turn_page(moment(east(), A_MONDAY + 8, 541)).len() == 0
+    assert s.calendar.jobs[0].note.contains("waits for your answer") && s.plan.len() == MAX_UNSEEN
+    s.mark_todo(s.plan[s.plan.len() - 1].id, "done")
+    assert s.turn_page(moment(east(), A_MONDAY + 9, 541)).len() == 1 && s.calendar.jobs[0].note == "" && s.calendar.jobs[0].unseen == 1
+    s.saw("dot")
+    assert s.calendar.jobs[0].unseen == 0
+}
+
+test "over the daily limit it waits on the list, once" {
+    let s = dated()
+    s.settings.brain = "claude"
+    s.tools.claude = "/bin/claude"
+    s.settings.limit = 1
+    let sunday = moment(east(), A_MONDAY - 1, 720)
+    let _ = s.change_calendar("put", Repeat { who: "dot", text: "News", days: [1, 2, 3, 4, 5, 6, 7] }, sunday)
+    s.spent = [moment(east(), A_MONDAY, 500)]
+    assert s.turn_page(moment(east(), A_MONDAY, 541)).len() == 0
+    assert s.calendar.jobs[0].note.contains("waits on the to-do list") && s.plan.len() == 1 && s.plan[0].state == "todo"
+    s.spent = [moment(east(), A_MONDAY + 1, 500)]
+    assert s.turn_page(moment(east(), A_MONDAY + 1, 541)).len() == 0 && s.plan.len() == 1
+}
+
+test "the calendar says what is wrong with a job" {
+    let s = dated()
+    let now = moment(east(), A_MONDAY, 720)
+    let put = Repeat { who: "dot", text: "News", days: [1] }
+    for (change, says) in [("text", "Write down"), ("who", "Choose who"), ("days", "at least one day"), ("day", "no such day"), ("at", "no such time"), ("past", "over already")] {
+        let x = put.clone()
+        match change { "text" => x.text = " ", "who" => x.who = "marlo", "days" => x.days = [], "day" => x.days = [8], "at" => x.at = 1440, _ => { x.every = "once"; x.days = [A_MONDAY] } }
+        let (wrong, _) = s.change_calendar("put", x, now)
+        assert wrong.contains(says)
+    }
+    // Someone who was fired does nothing any more.
+    let _ = s.change_calendar("put", put, now)
+    s.team = [s.team[1].clone()]
+    assert s.turn_page(moment(east(), A_MONDAY + 7, 541)).len() == 0 && s.calendar.jobs[0].note.contains("does not work here any more")
+    // The whole team at once, for a quick round.
+    let _ = s.change_calendar("put", Repeat { who: "all", text: "What is on today?", days: [2] }, now)
+    assert s.turn_page(moment(east(), A_MONDAY + 8, 541)).len() == 1 && s.meet is .Some(_)
+}
+
+test "what is saved comes back, and damage leaves an empty calendar" {
+    let c = Calendar { zone: east(), jobs: [Repeat { id: 4, who: "dot", text: "News", days: [1] }] }
+    let back = load_calendar(std.json.encode<Calendar>(c))
+    assert back.jobs.len() == 1 && back.jobs[0].at == 540 && back.zone[0].minutes == 480
+    assert load_calendar("{\"jobs\":[{\"who\":\"dot\",\"text\":\"News\"}]}").jobs[0].every == "week"
+    assert load_calendar("nonsense").jobs.len() == 0
+}
+
+test "after a journey, a time that is over there does not count as missed" {
+    let s = dated()
+    let _ = s.change_calendar("put", Repeat { who: "dot", text: "News", days: [1, 2, 3] }, moment(east(), A_MONDAY - 1, 720))
+    assert s.turn_page(moment(east(), A_MONDAY, 541)).len() == 1
+    s.waiting.clear()
+    s.mark_todo(s.plan[0].id, "done")
+    // Lunch in Kuala Lumpur, and in London it is five in the morning. Nine comes again there.
+    let lunch = moment(east(), A_MONDAY, 780)
+    assert s.set_zone([Shift { from: 0, minutes: 0 }], lunch) == ""
+    assert s.turn_page(lunch + 1000).len() == 0 && s.calendar.jobs[0].missed == 0
+    // The other way round, nine is over.
+    assert s.set_zone([Shift { from: 0, minutes: 780 }], lunch) == ""
+    assert s.turn_page(lunch + 1000).len() == 0 && s.calendar.jobs[0].missed == 0
+    assert s.set_zone([], lunch) != "" && s.set_zone([Shift { from: 0, minutes: 9_000 }], lunch) != ""
+}
+
+test "co-workers know what is planned for them" {
+    let s = dated()
+    let now = moment(east(), A_MONDAY, 720)
+    let _ = s.change_calendar("put", Repeat { who: "dot", text: "Write the news.", days: [1, 4], at: 545 }, now)
+    let _ = s.change_calendar("put", Repeat { who: "iqbal", text: "Close the books.", every: "month", days: [31], at: 1020 }, now)
+    let _ = s.turn_page(now)
+    assert s.dates_for("dot").contains("Today is Monday 4 January 2027.")
+    assert s.dates_for("dot").contains("- every Monday, Thursday at 09:05: Write the news.") && !s.dates_for("dot").contains("books")
+    assert s.dates_for("iqbal").contains("- every month on day 31, or the last day at 17:00: Close the books.")
+}

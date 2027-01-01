@@ -6,8 +6,9 @@ import { INSTANCE_FLOATS } from './world.js';
 // Parts from world/parts.blood: the roof only casts shadows, and glass is drawn over the rest.
 const PART_ROOF = 1;
 const GLASS = new Set([42, 44, 46, 59]);
-// The pictures on the screens, which web/screens.js paints: four across and four down.
-export const SHOT = { w: 512, h: 320, across: 4 };
+// The pictures on the screens, which web/screens.js paints: four across and five down. The first
+// one in the last row is the page of the calendar.
+export const SHOT = { w: 512, h: 320, across: 4, down: 5 };
 
 const VERT = `#version 300 es
 precision highp float;
@@ -204,8 +205,8 @@ vec3 tone(vec3 x) { x *= 0.86; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43
 
 // One of the painted pictures. uv runs from its lower left corner, and dx and dy say how fast.
 vec3 shot(float id, vec2 uv, vec2 dx, vec2 dy) {
-  vec2 cell = vec2(mod(id, 4.0), floor(id / 4.0)), q = clamp(uv, 0.004, 0.996), k = vec2(0.25, -0.25);
-  return pow(textureGrad(uScreens, (cell + vec2(q.x, 1.0 - q.y)) * 0.25, dx * k, dy * k).rgb, vec3(2.2));
+  vec2 cell = vec2(mod(id, 4.0), floor(id / 4.0)), q = clamp(uv, 0.004, 0.996), k = vec2(0.25, -0.2);
+  return pow(textureGrad(uScreens, (cell + vec2(q.x, 1.0 - q.y)) * vec2(0.25, 0.2), dx * k, dy * k).rgb, vec3(2.2));
 }
 
 // A laptop's screen, with a lit badge on the back of its lid.
@@ -227,8 +228,8 @@ vec3 panel(vec2 l, vec2 dx, vec2 dy, float extra) {
   if (id < 13.5) return shot(id, uv, dx, dy) * (0.35 + 0.65 * on);
   vec2 part = pow(vInk.rg, vec2(1.0 / 2.2));
   float x = fract(part.x + uv.x * part.y + uTime * 0.012) * 4.0, strip = floor(x);
-  vec2 q = vec2(0.5 + fract(x) * 0.5, 0.75 + (strip + 1.0 - clamp(uv.y, 0.04, 0.96)) * 0.0625);
-  vec3 c = pow(textureGrad(uScreens, q, vec2(dx.x * part.y * 2.0, dx.y * 0.0625), vec2(dy.x * part.y * 2.0, dy.y * 0.0625)).rgb, vec3(2.2));
+  vec2 q = vec2(0.5 + fract(x) * 0.5, 0.6 + (strip + 1.0 - clamp(uv.y, 0.04, 0.96)) * 0.05);
+  vec3 c = pow(textureGrad(uScreens, q, vec2(dx.x * part.y * 2.0, dx.y * 0.05), vec2(dy.x * part.y * 2.0, dy.y * 0.05)).rgb, vec3(2.2));
   return c * 1.5 + vec3(0.004, 0.012, 0.012);
 }
 
@@ -321,6 +322,7 @@ void main() {
   }
   else if (vMat == 4) glow = vInk * (vExtra < 0.0 ? 0.03 : vExtra > 0.0 ? 0.35 + vExtra * 1.9 : 0.25 + uLamps * 3.4);
   else if (vMat == 7) { glow = screen(vLocal, dx, dy, vExtra) * 1.35; base = vec3(0.01); gloss = 0.3; }
+  else if (vMat == 11 && vExtra > 32.0) { base = shot(16.0, vLocal.xy + 0.5, dx, dy); gloss = 0.05; }
   else if (vMat == 11) { glow = panel(vLocal.xy, dx, dy, vExtra) * 1.35; base = vec3(0.01); gloss = 0.12; }
 
   float ao = texture(uAo, gl_FragCoord.xy / uSize).r;
@@ -425,7 +427,7 @@ export class Renderer {
     // Dark until something is painted.
     this.shots = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shots);
-    const side = this.size ? [1, 1] : [SHOT.w * SHOT.across, SHOT.h * SHOT.across];
+    const side = this.size ? [1, 1] : [SHOT.w * SHOT.across, SHOT.h * SHOT.down];
     gl.texStorage2D(gl.TEXTURE_2D, this.size ? 1 : 1 + Math.floor(Math.log2(side[0])), gl.RGBA8, ...side);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, this.size ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR);
     const sharp = gl.getExtension('EXT_texture_filter_anisotropic');

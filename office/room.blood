@@ -44,7 +44,7 @@ pub struct Settings {
 @derive(std.Json)
 pub struct Entry {
     pub at: u64,
-    /// `hired`, `changed`, `fired`, `skill`, `handbook`, `notice`, `meeting`, `reset`, `moved` or `undo`.
+    /// `hired`, `changed`, `fired`, `skill`, `handbook`, `notice`, `meeting`, `calendar`, `reset`, `moved` or `undo`.
     pub kind: str,
     /// The co-worker it is about, if any.
     pub who: str,
@@ -171,6 +171,15 @@ pub struct State {
     /// The to-do list, and whether it has changed since it was last saved.
     plan: Vec<Todo>,
     plan_new: bool,
+    /// The calendar, whether it has changed since it was last saved, and when to look at it next.
+    calendar: Calendar,
+    calendar_new: bool,
+    page_turn: u64,
+    /// The day on the wall, as `Monday 4 January 2027`.
+    today: str,
+    /// The office has looked for the AI programs on this computer. Before that, nobody knows who can
+    /// answer.
+    looked: bool,
     /// Finished chats and meetings, oldest first, and those whose files have yet to move.
     past: Vec<Past>,
     moves: Vec<Move>,
@@ -344,7 +353,7 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
             command: s.settings.command.clone(),
             // Someone who may only talk works in an empty room.
             folder: if c.access == "talk" { std.path.join(s.dir, ".office/empty") } else { s.folder() },
-            briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes(), notebook_text(s.notes_of(c.id), s.settings.boss)),
+            briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes(), "${notebook_text(s.notes_of(c.id), s.settings.boss)}${if job.kind is .Ask | .WrapUp { s.dates_for(c.id) } else { "" }}"),
             paper: std.path.join(s.dir, ".office/briefings/${c.id}.md"),
             session,
             retell,
@@ -547,7 +556,7 @@ priv fn test_state() -> State {
 pub fn State.new(dir: str) -> State {
     State {
         dir: dir.clone(), settings: Settings {}, decor: Decor {}, team: [], bench: [], skills: [], about: "", sops: [], kind: "", tools: Tools {}, chats: [], status: [], sessions: [],
-        waiting: [], rounds: [], checks: true, signin: false, signing: false, trial: Trial {}, trying: false, meet: .None, plan: [], plan_new: false, past: [], moves: [], notes: "", standing: [], log: [], books: [], books_new: [], papers: "[]", looks: true, ticket: "", spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
+        waiting: [], rounds: [], checks: true, signin: false, signing: false, trial: Trial {}, trying: false, meet: .None, plan: [], plan_new: false, calendar: Calendar {}, calendar_new: false, page_turn: 0, today: "", looked: false, past: [], moves: [], notes: "", standing: [], log: [], books: [], books_new: [], papers: "[]", looks: true, ticket: "", spent: [], undo: .None, next: 0, seq: 0, closing: false, news: [],
     }
 }
 
@@ -718,5 +727,5 @@ pub fn State.view(s: State) -> str {
     let system = system_name()
     let nobody = Coworker.parse("nobody", "")
     let undo = if s.undo is .Some(u) { std.json.encode<Undo>(u) } else { "null" }
-    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"decor\":${std.json.encode<Decor>(s.decor)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"trial\":${std.json.encode<Trial>(s.trial)},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"ticket\":${js(s.ticket)},\"papers\":${s.papers},\"notebooks\":{${std.text.join(books, ",")}},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
+    "{\"seq\":${s.seq},\"system\":\"$system\",\"folder\":${js(s.folder())},\"office\":${js(s.dir)},\"settings\":${std.json.encode<Settings>(s.settings)},\"decor\":${std.json.encode<Decor>(s.decor)},\"using\":${js(s.brain_for(nobody))},\"tools\":${std.json.encode<Tools>(s.tools)},\"signing_in\":${s.signin},\"trial\":${std.json.encode<Trial>(s.trial)},\"meeting\":${s.meeting_json()},\"plan\":${std.json.encode<Vec<Todo>>(s.plan)},\"calendar\":${std.json.encode<Calendar>(s.calendar)},\"past\":${std.json.encode<Vec<Past>>(s.past)},\"log\":${std.json.encode<Vec<Entry>>(s.log)},\"spent\":${std.json.encode<Vec<u64>>(s.spent)},\"undo\":$undo,\"team\":${std.json.encode<Vec<Coworker>>(s.team)},\"bench\":${std.json.encode<Vec<Coworker>>(s.bench)},\"skills\":${std.json.encode<Vec<Skill>>(s.skills)},\"company\":${js(s.kind)},\"about\":${js(s.about)},\"sops\":${std.json.encode<Vec<Sop>>(s.sops)},\"ticket\":${js(s.ticket)},\"papers\":${s.papers},\"notebooks\":{${std.text.join(books, ",")}},\"brains\":{${std.text.join(brains, ",")}},\"status\":{${std.text.join(status, ",")}},\"chats\":{${std.text.join(chats, ",")}}}"
 }

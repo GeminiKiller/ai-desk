@@ -14,6 +14,10 @@ pub shareable service Room {
     fn meet(text: str, who: Vec<str>, rounds: u64) -> str;
     /// Changes the to-do list. Returns what went wrong, or nothing.
     fn todo(act: str, ids: Vec<u64>, who: str, text: str) -> str;
+    /// Changes the calendar. Returns what went wrong, or nothing.
+    fn calendar(act: str, r: Repeat) -> str;
+    /// Says how this computer's clock runs.
+    fn zone(zone: Vec<Shift>) -> str;
     /// What was said in a finished chat or meeting, as JSON.
     fn past(who: str, at: u64) -> str;
     /// Goes on with a finished chat. The one that is open now takes its place on the shelf.
@@ -137,6 +141,30 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
         trouble
     }
 
+    fn calendar(act: str, r: Repeat) -> str {
+        let at = now_ms()
+        let (trouble, lines, entry) = state.with { mut s =>
+            let (trouble, lines) = s.change_calendar(act, r, at)
+            let entry: Option<Entry> = if trouble.is_empty() && act == "put" { .Some(s.record("calendar", "", "On the calendar: ${first_words(r.text)}", "", at)) } else { .None }
+            (trouble, lines, entry)
+        }
+        move_past(state, dir)
+        file_lines(dir, lines)
+        if entry is .Some(e) { file_entry(dir, e) }
+        save_plan(state, dir)
+        save_calendar(state, dir)
+        publish(state)
+        trouble
+    }
+
+    fn zone(zone: Vec<Shift>) -> str {
+        let at = now_ms()
+        let trouble = state.with { mut s => s.set_zone(zone, at) }
+        save_calendar(state, dir)
+        publish(state)
+        trouble
+    }
+
     fn past(who: str, at: u64) -> str {
         if slug(who) != who { return "[]" }
         std.json.encode<Vec<Line>>(read_lines(std.path.join(dir, ".office/chats/$who.$at.old.jsonl")))
@@ -215,9 +243,12 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn seen(who: str) {
         state.with { mut s =>
+            if who == "all" { s.saw(who); return () }
             let i = s.slot(who)
             if s.status[i].doing == READY || s.status[i].doing == STUCK { s.set_doing(who, IDLE, "") }
+            s.saw(who)
         }
+        save_calendar(state, dir)
         publish(state)
     }
 
@@ -498,8 +529,10 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
     }
 
     fn looked(paths: Vec<str>) {
-        let any = cabinet.with { mut c => c.looked(paths) }
-        if !any { return () }
+        let (any, makers) = cabinet.with { mut c => (c.looked(paths), c.makers(paths)) }
+        state.with { mut s => for who in makers { s.saw(who) } }
+        save_calendar(state, dir)
+        if !any { publish(state); return () }
         show_papers(state, cabinet, dir)
         publish(state)
     }
@@ -533,6 +566,18 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
 
     fn next() -> Option<Work> {
         let at = now_ms()
+        // Four times a minute, one of the workers looks at the calendar.
+        let due: Option<Vec<(str, Line)>> = state.with { mut s =>
+            if s.closing || !s.looked || at < s.page_turn { return .None }
+            s.page_turn = at + 15_000
+            .Some(s.turn_page(at))
+        }
+        if due is .Some(lines) {
+            save_calendar(state, dir)
+            move_past(state, dir)
+            file_lines(dir, lines)
+            save_plan(state, dir)
+        }
         let spent: Option<Vec<u64>> = .None
         let work: Option<Work> = state.with { mut s =>
             if s.closing { return .None }
@@ -593,7 +638,7 @@ pub layer Room.Live(dir: str): Room needs { http.SseHub, std.sys.Clock, std.sys.
     }
 
     fn found(tools: Tools) {
-        state.with { mut s => s.tools = tools.clone(); s.tell("\"kind\":\"team\"") }
+        state.with { mut s => s.tools = tools.clone(); s.looked = true; s.tell("\"kind\":\"team\"") }
         publish(state)
     }
 
@@ -704,6 +749,16 @@ priv fn save_plan(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
     if plan is .Some(text) { let _ = save(std.path.join(dir, ".office/chats/plan.json"), text) }
 }
 
+/// Saves the calendar if it has changed.
+priv fn save_calendar(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
+    let text: Option<str> = state.with { mut s =>
+        if !s.calendar_new { return .None }
+        s.calendar_new = false
+        .Some(std.json.encode<Calendar>(s.calendar))
+    }
+    if text is .Some(t) { let _ = save(std.path.join(dir, ".office/calendar.json"), t) }
+}
+
 /// Moves the files of talks that were put on the shelf.
 priv fn move_past(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
     let moves = state.with { mut s =>
@@ -792,6 +847,7 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
         for c in now.chats { chats.push(c.clone()) }
         s.chats = chats
         s.plan = now.plan.clone()
+        s.calendar = now.calendar.clone()
         s.past = now.past.clone()
         s.notes = now.notes.clone()
         let books: Vec<Book> = []
@@ -872,6 +928,9 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
         // Whoever was busy with it when the office closed is not any more.
         if s.plan[i].state == "doing" { s.plan[i].state = "todo" }
     }
+    let pages: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/calendar.json"))
+    s.calendar = load_calendar(pages ?? "{}")
+    for r in s.calendar.jobs { if r.id > s.next { s.next = r.id } }
     let notes: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/chats/notes.md"))
     s.notes = if notes is .Some(text) { text.clone() } else { notes_in(s.chats) }
     s.raise_hands()

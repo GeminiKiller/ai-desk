@@ -18,9 +18,9 @@ flowchart LR
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
-| `tests/` | Checks what the office makes of spoken words: `node tests/orders.mjs`. |
+| `tests/` | Checks what the office makes of spoken words (`node tests/orders.mjs`), and when jobs from the calendar are due in five time zones (`node tests/dates.mjs`). |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
-| `.office/` | Made when you first start: settings, the decoration, chats, notebooks, earlier versions of files, the to-do list, the office log and which conversation belongs to whom. |
+| `.office/` | Made when you first start: settings, the decoration, chats, notebooks, earlier versions of files, the to-do list, the calendar, the office log and which conversation belongs to whom. |
 
 The people, the furniture and the room are made of shapes described in code. There are no model files and no assets from elsewhere, apart from the typeface. The only pictures, in `web/looks/`, are photos of this office in its five looks.
 
@@ -78,6 +78,20 @@ A job is `todo`, `doing`, `asks` (they wait for your answer), `ready` (they say 
 4. Your answer to a question from a meeting goes with the notes, so everyone reads it before their next reply. No AI is asked for that.
 
 The list is in `.office/chats/plan.json`, so a reset of the chats takes it along.
+
+## The calendar
+
+Each entry has days, a time, a text and a person, or `all` for a quick round in the meeting room (`office/calendar.blood`). It is `week` with days from 1 (Monday) to 7, `month` with days from 1 to 31, where 31 is the last day of every month, or `once`.
+
+1. The program itself knows only the time of the world. The page tells it how far this computer's clock is from that, and on which days summer time begins and ends, up to 400 days ahead (`shifts` in `web/dates.js`). The office keeps that, so it finds each moment without a page. If you travel, the page sends the new times, and what was over at home does not count as missed.
+2. Four times a minute the office looks for a moment that nobody has dealt with. Up to ten minutes late it starts the job: it puts it on the to-do list and sends it to that person, with the day of today. The moment is written down as dealt with before anything starts, so no job runs twice.
+3. Later than that, it marks the moment as missed and starts nothing. Of several missed moments of one job only the last counts. The page asks: "Do it now" or "Skip it".
+4. A job does not start while the same person is still busy with it, or waits for your answer about the last time. The calendar then says why. Over your daily limit it waits on the to-do list.
+5. Opening their chat, opening a file they made, or ticking the job off counts as looking. After five times without that, the job pauses (`MAX_UNSEEN`). A chat that stands open on a screen counts only if somebody has touched the mouse or the keyboard in the last ten minutes.
+
+The briefing tells co-workers that they cannot start by themselves later. To offer it, they end a reply with a line such as `@calendar: every monday 09:00: The numbers of the week.` The page shows that as a card with a button. Nothing is planned until you press it, and the window lets you change it first.
+
+The calendar is in `.office/calendar.json`, and a reset of the chats takes it along. It holds at most 50 entries.
 
 ## Earlier chats and meetings
 

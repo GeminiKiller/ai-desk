@@ -133,8 +133,8 @@ pub fn handoff_text(from: Coworker, ask: str) -> str {
 
 /// The message that goes with a job from the to-do list. Nobody watches while it is done, so it has
 /// to end in something finished, or in a question.
-pub fn todo_text(text: str, from: str, boss: str) -> str {
-    let origin = if from.is_empty() { "$boss put this job on the to-do list for you" } else { "This is your job from the meeting about \"$from\"" }
+pub fn todo_text(text: str, from: str, boss: str, day: str = "") -> str {
+    let origin = if !day.is_empty() { "Today is $day, and it is time for this job. $boss put it on the office calendar, so it may come back. If you did it before, build on the last time, and say what is new or different" } else if from.is_empty() { "$boss put this job on the to-do list for you" } else { "This is your job from the meeting about \"$from\"" }
     "$origin:\n\n$text\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only $boss can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end."
 }
 

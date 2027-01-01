@@ -18,6 +18,8 @@ pub struct Todo {
     /// Who wrote the notes with this question in it.
     pub by: str = "",
     pub at: u64 = 0,
+    /// The entry on the calendar that it came from, or 0.
+    pub cal: u64 = 0,
 }
 
 /// A chat or a meeting that is over. What was said is in `.office/chats/WHO.AT.old.jsonl`.
@@ -38,6 +40,12 @@ pub fn State.tell_plan(mut s: State) {
 pub fn State.todo(s: State, id: u64) -> Option<Todo> {
     for t in s.plan { if t.id == id { return .Some(t.clone()) } }
     .None
+}
+
+pub fn State.forget_todo(mut s: State, id: u64) {
+    let kept: Vec<Todo> = []
+    for t in s.plan { if t.id != id { kept.push(t.clone()) } }
+    s.plan = kept
 }
 
 /// Marks a job, if it is still on the list.
@@ -91,9 +99,9 @@ pub fn State.start_todos(mut s: State, ids: Vec<u64>, at: u64) -> (str, Vec<(str
     if ready.len() == 0 { return ("There is nobody at work for that job. Give it to someone else first.", lines) }
     if !s.fits(costs, at) { return (s.over_limit(), lines) }
     for t in ready {
-        let ask = if t.from.is_empty() { t.text.clone() } else { "From the meeting about \"${t.from}\":\n\n${t.text}" }
+        let ask = if t.cal != 0 { "From the calendar:\n\n${t.text}" } else if t.from.is_empty() { t.text.clone() } else { "From the meeting about \"${t.from}\":\n\n${t.text}" }
         lines.push((t.who.clone(), s.say(t.who, "you", ask, "say", at)))
-        let _ = s.queue(t.who, todo_text(t.text, t.from, s.boss_name()), .Ask, t.id)
+        let _ = s.queue(t.who, todo_text(t.text, t.from, s.boss_name(), if t.cal == 0 { "" } else { date_words(day_of(s.calendar.zone, at)) }), .Ask, t.id)
         s.mark_todo(t.id, "doing")
     }
     ("", lines)
@@ -130,7 +138,7 @@ pub fn State.change_todos(mut s: State, act: str, ids: Vec<u64>, who: str, text:
         let x = t.clone()
         match act {
             "drop" => continue,
-            "done" => x.state = "done",
+            "done" => { x.state = "done"; s.saw(t.who) }
             "open" => x.state = if t.who == "you" { "asks" } else { "todo" },
             "give" => { x.who = who.clone(); x.state = "todo" }
             _ => return ("The office does not know how to do that.", lines),

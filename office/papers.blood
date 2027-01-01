@@ -244,6 +244,17 @@ pub fn Cabinet.looked(mut c: Cabinet, paths: Vec<str>) -> bool {
     any
 }
 
+/// Who changed these files last.
+pub fn Cabinet.makers(c: Cabinet, paths: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in paths {
+        let i = c.find(p) ?? continue
+        let n = c.papers[i].all.len()
+        if n > 0 && !out.contains(c.papers[i].all[n - 1].who) { out.push(c.papers[i].all[n - 1].who.clone()) }
+    }
+    out
+}
+
 /// The copy of version `id`, if that is a version of `path`.
 pub fn Cabinet.copy_of(c: Cabinet, home: str, path: str, id: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let i = c.find(path) ?? return .None
@@ -389,7 +400,7 @@ test "every version of a file is kept, and can be put back" {
         put("/shared/menu.html", "two")
         assert look_once(mut c, Looker { who: "faye", touched: ["menu.html"], sure: true, at: 4 }, false) == [Doc { path: "menu.html", act: "changed" }]
         let first = c.papers[1].all[0].id
-        assert c.looked(["menu.html"]) && !c.papers[1].fresh
+        assert c.looked(["menu.html"]) && !c.papers[1].fresh && c.makers(["menu.html", "nowhere.txt"]).len() == 1
         // A change nobody has looked at yet is kept as well.
         put("/shared/menu.html", "three")
         assert c.put_back("/cabinet", "/shared", "menu.html", first, 5) == ""

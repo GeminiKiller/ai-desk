@@ -1,5 +1,5 @@
 // The chat panel: one conversation at a time, with a co-worker or in the meeting room.
-import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, withoutHandoffs, withoutNotes, save } from './kit.js';
+import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, forLater, withoutHandoffs, withoutNotes, save } from './kit.js';
 import { canHear, voice, voiceDialog, listen, listening, doneTalking, stopListening, speak, hush, obey } from './voice.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
@@ -9,6 +9,7 @@ import { sopDialog, sopIn } from './handbook.js';
 import { answerBox, jobStrip } from './plan.js';
 import { screenDialog } from './screens.js';
 import { fileCards, linkFiles, cabinetDialog } from './files.js';
+import { proposed, words } from './dates.js';
 import { notebookDialog, notesOf } from './notebook.js';
 import { wordsIn, droppedFiles } from './hand.js';
 import { did } from './job.js';
@@ -423,6 +424,20 @@ export class Chat {
     return el('div', { class: 'msg notes', title: time }, el('div', { class: 'by' }, from && app.face(from, 72), el('div', {}, el('b', {}, 'Notes from the meeting'), `Written by ${from?.name ?? l.who}`)), body, copy);
   }
 
+  // What they want to do later or again. It is on the calendar once you put it there.
+  #later(text) {
+    const { app } = this, who = app.open, r = proposed(text), slip = el('div', { class: 'slip later' });
+    const paint = () => {
+      const on = r && app.state.calendar.jobs.some((x) => x.who === who && x.text === r.text);
+      slip.replaceChildren(icon('date'), el('div', {}, el('b', {}, r ? words(r) : 'For the calendar'), prose(r ? r.text : text),
+        on ? el('span', { class: 'ticked' }, icon('check'), 'On the calendar') : el('button', { type: 'button', class: 'give', on: { click: () => app.plan_job({ who, text, ...r }) } }, 'Put it on the calendar')));
+    };
+    const heard = () => { if (slip.isConnected) paint(); else document.removeEventListener('calendar', heard); };
+    document.addEventListener('calendar', heard);
+    paint();
+    return slip;
+  }
+
   // A reply, with the lines that hand work to a teammate shown as slips.
   #reply(text, slip = (to, job) => el('div', { class: 'slip' }, this.app.face(to, 56), el('div', {}, el('b', {}, `Passed to ${to.name}`), prose(job))),
     mine = (q) => el('div', { class: 'slip mine' }, el('div', {}, el('b', {}, 'A question for you'), prose(q)))) {
@@ -433,6 +448,7 @@ export class Chat {
       if (/^\s*```/.test(line)) fenced = !fenced;
       const m = !fenced && handoff(line);
       if (!fenced && !withoutNotes(line) && line.trim()) continue;
+      if (m && forLater(m.names)) { flush(); out.append(this.#later(m.job)); continue; }
       if (m && forYou(m.names, this.app.state.settings.boss)) { flush(); out.append(mine(m.job)); continue; }
       const to = m ? this.app.state.team.filter((p) => p.id !== this.app.open && (m.names.includes(p.id) || m.names.includes(p.name.toLowerCase()))) : [];
       if (to.length) { flush(); out.append(...to.map((p) => slip(p, m.job))); }

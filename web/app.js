@@ -15,6 +15,7 @@ import { Decor } from './decorate.js';
 import { cabinetDialog, deskDialog, deskPapers, nameOf } from './files.js';
 import { droppedFiles, ready, MOST } from './hand.js';
 import { jobDialog, steps, did } from './job.js';
+import { calendarDialog, repeatDialog, dueCard, tellTime } from './calendar.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKDROPS = [0xe7c25a, 0xb7d3c4, 0xe39a8b, 0x9fc3cf, 0xd9c7e0, 0xe8b27a];
@@ -37,6 +38,7 @@ export const app = {
   watch: (id, wall) => { if (id) world?.watch(app.person(id).desk, wall); else look(); },
   lost: () => lost(true),
   put,
+  plan_job: (job) => repeatDialog(app, job),
   openDesk: (id) => deskDialog(app, id),
   // Somebody gets a sheet of paper thrown to them, and a drawer of the cabinet slides open.
   caught: (id) => { const p = app.person(id); if (p) world?.toss(p.desk); },
@@ -139,6 +141,15 @@ function hear(e) {
     chat.planned();
     screens?.touch();
     document.dispatchEvent(new CustomEvent('plan'));
+  } else if (e.kind === 'calendar') {
+    s.calendar = e.calendar;
+    screens?.calendar();
+    dueCard(app);
+    document.dispatchEvent(new CustomEvent('calendar'));
+  } else if (e.kind === 'due') {
+    // The page flies from the wall to whoever does it.
+    const p = app.person(e.who);
+    if (p) world?.due(p.desk);
   } else if (e.kind === 'past') {
     s.past = e.past;
     chat.strip();
@@ -200,6 +211,8 @@ function take(s) {
   chat.refresh();
   screens?.all();
   steps(app);
+  tellTime(app);
+  dueCard(app);
   document.dispatchEvent(new CustomEvent('office', { detail: s }));
   document.dispatchEvent(new CustomEvent('trial'));
 }
@@ -271,12 +284,24 @@ function knock(id) {
   n.onclick = () => { window.focus(); if (!$('dialog').open) chat.show(id); n.close(); };
 }
 
+// Somebody is at this computer: an open chat on a screen that nobody looks at is not read.
+let touched = Date.now();
+const here = () => !document.hidden && Date.now() - touched < 6e5;
+for (const n of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(n, () => {
+  const away = !here();
+  touched = Date.now();
+  if (away && app.open && app.state) { saw(app.open); show(app.open); }
+}, { passive: true, capture: true });
+// A job on the calendar goes on only while you look at what comes of it.
+function saw(id) { for (const r of app.state.calendar.jobs) if (r.who === id && r.unseen) { r.unseen = 0; app.quiet('seen', { who: id }); return; } }
+
 const WORDS = ['', 'Thinking', 'Working', 'Replying', 'Has an answer', 'Needs a look', 'Needs you'];
 
 function show(id) {
   const c = cards.get(id), st = app.status(id);
   if (!c) return;
-  const p = app.person(id), mine = app.open === id && !document.hidden;
+  const p = app.person(id), mine = app.open === id && here();
+  if (mine && st.doing !== DOING.thinking) saw(id);
   if (mine && (st.doing === DOING.ready || st.doing === DOING.stuck)) { st.doing = 0; screens?.touch(id); app.quiet('seen', { who: id }); }
   c.stamp.textContent = WORDS[st.doing] || (app.state.meeting?.who.includes(id) ? 'In a meeting' : '');
   c.root.dataset.doing = st.doing;
@@ -491,6 +516,7 @@ function press(hit) {
   else if (hit === HIT.board) boardDialog(app);
   else if (hit === HIT.shelf) handbookDialog(app);
   else if (hit === HIT.cabinet) cabinetDialog(app);
+  else if (hit === HIT.page) calendarDialog(app);
   else if (hit >= HIT.paper) { const q = atPaper(hit); if (q) deskDialog(app, q.id); }
   else if (hit >= HIT.thing) decor.press(hit);
 }
@@ -508,7 +534,7 @@ function hover() {
     over = hit; more = extra;
     const p = atDesk(hit), free = hit >= HIT.screen + DESKS && hit < HIT.screen + DESKS * 2 || hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS;
     const text = p ? (hit < DESKS ? `Talk to ${p.name}` : `Watch ${p.name}’s screen`) : free ? 'Free desk: add a co-worker'
-      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.cabinet]: 'Filing cabinet', [HIT.wall]: 'All screens', [HIT.plan]: 'To do' }[hit] ?? extra;
+      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.cabinet]: 'Filing cabinet', [HIT.page]: 'Calendar', [HIT.wall]: 'All screens', [HIT.plan]: 'To do' }[hit] ?? extra;
     hint.textContent = text;
     hint.hidden = !text;
     $('view').style.cursor = !text ? '' : decor.open ? 'grab' : 'pointer';
@@ -585,6 +611,7 @@ app.moved = () => {
   back.hidden = true;
   inset();
   look();
+  if (app.open) saw(app.open);
   for (const id of cards.keys()) show(id);
 };
 
@@ -638,6 +665,7 @@ function go(what) {
   if (what === 'sop') sopDialog(app);
   if (what === 'board') boardDialog(app);
   if (what === 'plan') planDialog(app);
+  if (what === 'calendar') calendarDialog(app);
   if (what === 'screens') screensDialog(app);
   if (what === 'settings') settings();
   if (what === 'decorate') decor.show();
@@ -658,6 +686,7 @@ addEventListener('keydown', (e) => {
   if ($('dialog').open || decor?.key(e) || e.key !== 'Escape' || closeCard()) return;
   if (app.open) chat.close(); else if (decor.chosen) decor.choose(null); else if (!decor.leave()) decor.close();
 });
-document.addEventListener('visibilitychange', () => { if (app.open && app.open !== 'all') show(app.open); });
+setInterval(() => { if (app.state) tellTime(app); }, 6e5);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && app.state) tellTime(app); if (app.open && app.open !== 'all') show(app.open); });
 
 start();

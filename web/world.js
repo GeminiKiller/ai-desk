@@ -80,7 +80,7 @@ const MAX_INSTANCES = 4096;
 // A frame's matrices and colours, and ten lamps of seven numbers.
 const SCENE = 56 + 70;
 
-export const HIT = { none: 255, freeDesk: 100, thing: 300, pet: 400, table: 201, board: 202, shelf: 203, wall: 204, plan: 205, cabinet: 206, paper: 500, screen: 120 };
+export const HIT = { none: 255, freeDesk: 100, thing: 300, pet: 400, table: 201, board: 202, shelf: 203, wall: 204, plan: 205, cabinet: 206, page: 207, paper: 500, screen: 120 };
 // `screen` is someone's own, and after the twelve of those come their pictures on the wall.
 // The kinds of place in world/sets.blood.
 export const POST = { chair: 0, stand: 1, sofa: 2, bean: 3, mark: 4, camera: 5 };
@@ -174,6 +174,8 @@ class World {
   mark(desk) { this.w.office_mark(this.h, desk); }
   papers(desk, n) { this.w.office_papers(this.h, desk, n); }
   toss(desk) { this.w.office_toss(this.h, desk); }
+  // A page of the calendar flies to this desk.
+  due(desk) { this.w.office_due(this.h, desk); }
   drawer(open) { this.w.office_drawer(this.h, open); }
   // The company handbook on its shelf, one binder for each part of it.
   binders(n) { this.w.office_binders(this.h, n); }

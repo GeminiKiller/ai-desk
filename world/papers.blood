@@ -1,11 +1,16 @@
 /// Work on paper: what lies on someone's desk until you look at it, the sheet you throw to
-/// somebody, and the drawer of the filing cabinet.
+/// somebody, the drawer of the filing cabinet, and the calendar on the wall.
 namespace world
 
 /// A sheet with writing on it, flat on the ground with its head away from you.
 pub const PART_SHEET: u64 = 79
 /// An open drawer full of folders. Its front is at the middle, and it looks to `+x`.
 pub const PART_DRAWER: u64 = 80
+
+/// The picture for the calendar, as `web/screens.js` numbers them.
+pub const PAGE_TILE: u32 = 16
+/// The page of the calendar on the left wall.
+pub fn page() -> Tile { Tile { at: v3(0.147 - ROOM_X, PAGE_Y, PAGE_Z), yaw: std.f32.HALF_PI, w: PAGE_W, h: PAGE_H } }
 
 /// How long a thrown sheet is in the air, and how long they hold it after that.
 pub const FLIGHT: f32 = 0.85

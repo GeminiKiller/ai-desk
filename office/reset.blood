@@ -23,7 +23,7 @@ pub struct Undo {
 /// The files and folders behind a part, from the office folder.
 priv fn paths(part: str) -> Vec<str> {
     match part {
-        "chats" => [".office/chats", ".office/sessions.json", ".office/notebooks"],
+        "chats" => [".office/chats", ".office/sessions.json", ".office/notebooks", ".office/calendar.json"],
         "team" => ["team", "bench", "skills"],
         // Nothing is written in it on the first day.
         "company" => ["company"],
@@ -35,7 +35,7 @@ priv fn paths(part: str) -> Vec<str> {
 
 pub fn part_words(parts: Vec<str>) -> str {
     let out: Vec<str> = []
-    for p in parts { out.push(match p { "chats" => "chats and notebooks", "team" => "team and skills", "company" => "handbook", "decor" => "decoration and pets", _ => "settings and notice" }) }
+    for p in parts { out.push(match p { "chats" => "chats, notebooks and calendar", "team" => "team and skills", "company" => "handbook", "decor" => "decoration and pets", _ => "settings and notice" }) }
     std.text.join(out, ", ")
 }
 
@@ -147,7 +147,7 @@ pub fn saved_undo(dir: str) -> Option<Undo> needs { std.sys.Fs } {
 test "only real parts can be reset, once each" {
     assert known_parts(["company", "team", "shared", "chats", "team", "../.."]) == ["chats", "team", "company"]
     assert paths("shared").len() == 0
-    assert part_words(["chats", "team", "company"]) == "chats and notebooks, team and skills, handbook"
+    assert part_words(["chats", "team", "company"]) == "chats, notebooks and calendar, team and skills, handbook"
     assert part_words(known_parts(["settings", "decor"])) == "decoration and pets, settings and notice"
     assert leaf(".office/sessions.json") == "sessions.json"
 }

@@ -1,10 +1,11 @@
 // What is on people's screens: the real words they are writing, and nothing made up. The same work
 // shows in three places: on the laptops and the wall in the 3D office, in a window that shows one
 // screen up close, and in one that shows them all.
-import { el, icon, prose, withoutHandoffs, handoff, forYou } from './kit.js';
+import { el, icon, prose, withoutHandoffs, handoff, forYou, forLater } from './kit.js';
 import { DESKS, DOING, LAYOUTS, layoutOf } from './world.js';
 import { SHOT } from './gl.js';
 import { planCard } from './plan.js';
+import { dayOf, noon, weekday, fallsOn, nextDue, clock } from './dates.js';
 
 const flat = (app, s) => app.chat.names(withoutHandoffs(s, app.state.settings.boss)).replace(/[*_`#>|]/g, '').replace(/[ \t]+/g, ' ').trim();
 
@@ -29,7 +30,7 @@ function workOf(app, p) {
 const C = { glass: '#0a1a19', line: '#17332f', text: '#d8ece4', dim: '#7fa399', mint: '#7ff0c4', custard: '#f2cf66', coral: '#ff7d5e' };
 const TONE = { Writing: C.mint, Working: C.custard, Thinking: C.custard, 'Has an answer': C.coral, 'Needs you': C.coral, 'Needs a look': C.coral };
 const SIGN = '"Barlow Condensed", "Arial Narrow", sans-serif', BODY = 'Barlow, system-ui, sans-serif';
-const BOARD = DESKS, AIR = DESKS + 1, TAPE = DESKS + 2;
+const BOARD = DESKS, AIR = DESKS + 1, TAPE = DESKS + 2, PAGE = DESKS + 4;
 
 function wrap(g, text, wide, most, fromEnd) {
   const out = [];
@@ -51,14 +52,16 @@ export class Screens {
   constructor(app, renderer) {
     this.app = app;
     this.renderer = renderer;
-    this.stale = new Set(Array.from({ length: DESKS + 3 }, (_, i) => i));
+    this.stale = new Set();
+    this.all();
     this.next = 0;
     // After the browser took the graphics away and gave them back.
     renderer.painted = () => this.all();
     document.fonts?.ready.then(() => this.all());
   }
 
-  all() { for (let i = 0; i < DESKS + 3; i++) this.stale.add(i); }
+  all() { for (let i = 0; i < DESKS + 3; i++) this.stale.add(i); this.stale.add(PAGE); }
+  calendar() { this.stale.add(PAGE); }
   // Something about `id` has changed. Without one it is the to-do list.
   touch(id) {
     const p = id && this.app.person(id);
@@ -68,6 +71,8 @@ export class Screens {
 
   // Paints what has changed, a few times a second at most.
   tick(now, slow) {
+    const today = dayOf(Date.now());
+    if (today !== this.today) { this.today = today; this.stale.add(PAGE); }
     if (!this.stale.size || now < this.next || !this.app.state) return;
     this.next = now + (slow ? 2500 : 300);
     const wall = LAYOUTS[layoutOf(this.app.state.settings.desks)].id === 'trading', done = [];
@@ -75,7 +80,7 @@ export class Screens {
       // Only the trading floor has a wall to see these on.
       if (!wall && (i === BOARD || i === TAPE)) continue;
       if (i === TAPE) { const [a, b] = this.#tape(); done.push([TAPE, a], [TAPE + 1, b]); }
-      else done.push([i, i === BOARD ? this.#board() : i === AIR ? this.#air() : this.#one(i)]);
+      else done.push([i, i === BOARD ? this.#board() : i === AIR ? this.#air() : i === PAGE ? this.#page() : this.#one(i)]);
       this.stale.delete(i);
     }
     this.renderer.show(done);
@@ -150,6 +155,46 @@ export class Screens {
     return c;
   }
 
+  // The calendar on the wall: today in large figures, the month with the days that have a job, and
+  // what comes next.
+  #page() {
+    const { app } = this, [c, g] = this.#sheet(), s = app.state, now = Date.now(), today = dayOf(now), d = noon(today), sunday = weekday(today) === 7;
+    const P = { paper: '#fbf7ec', ink: '#1b3a35', dim: '#a9aca0', red: '#d2452c', jade: '#2f7d6b', line: '#e4dfcf', custard: '#f2cf66' }, tone = sunday ? P.red : P.jade;
+    g.fillStyle = P.paper; g.fillRect(0, 0, SHOT.w, SHOT.h);
+    g.fillStyle = tone; g.fillRect(0, 0, 206, 58);
+    g.fillStyle = '#fff'; g.font = `700 40px ${SIGN}`; g.textAlign = 'center';
+    g.fillText(d.toLocaleDateString('en', { month: 'long' }).toUpperCase(), 103, 43, 190);
+    g.fillStyle = tone; g.font = `700 214px ${SIGN}`;
+    g.fillText(String(d.getDate()), 103, 232, 196);
+    g.font = `600 38px ${SIGN}`; g.fillStyle = P.ink;
+    g.fillText(d.toLocaleDateString('en', { weekday: 'long' }), 103, 290, 190);
+    g.fillStyle = P.line; g.fillRect(206, 0, 3, SHOT.h);
+    const first = today - d.getDate() + 1, days = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), jobs = s.calendar.jobs.filter((r) => r.on);
+    const x = (k) => 240 + k * 41, rows = Math.ceil((weekday(first) - 1 + days) / 7), y = (k) => 62 + k * (rows > 5 ? 31 : 36);
+    g.font = `700 21px ${SIGN}`;
+    'MTWTFSS'.split('').forEach((l, k) => { g.fillStyle = k === 6 ? P.red : P.dim; g.fillText(l, x(k), 28); });
+    for (let n = 0; n < days; n++) {
+      const k = weekday(first + n) - 1, row = Math.floor((n + weekday(first) - 1) / 7), due = jobs.some((r) => fallsOn(r, first + n)), is = first + n === today;
+      if (due || is) { g.fillStyle = is ? tone : P.custard; g.beginPath(); g.roundRect(x(k) - 18, y(row) - 21, 36, 29, 7); g.fill(); }
+      if (due && is) { g.fillStyle = P.custard; g.beginPath(); g.arc(x(k) + 15, y(row) - 18, 7, 0, 7); g.fill(); }
+      g.fillStyle = is ? '#fff' : k === 6 ? P.red : P.ink;
+      g.font = `${is || due ? 700 : 500} 25px ${SIGN}`;
+      g.fillText(String(n + 1), x(k), y(row) + 2);
+    }
+    const next = jobs.map((r) => [nextDue(r, now), r]).filter(([t]) => t).sort((a, b) => a[0] - b[0])[0];
+    g.textAlign = 'left';
+    g.fillStyle = P.line; g.fillRect(222, 254, 276, 2);
+    if (next) {
+      const [t, r] = next, p = app.person(r.who), on = dayOf(t) - today;
+      if (p) g.drawImage(app.face(p, 88), 222, 264, 46, 46);
+      g.fillStyle = P.ink; g.font = `700 24px ${SIGN}`;
+      g.fillText(`${on === 0 ? 'Today' : on === 1 ? 'Tomorrow' : noon(dayOf(t)).toLocaleDateString('en', { weekday: 'long' })}, ${clock(r.at)}`, p ? 278 : 222, 283, 222);
+      g.font = `500 21px ${BODY}`;
+      g.fillText(wrap(g, r.text.replace(/\s*\n\s*/g, ' '), p ? 218 : 274, 1)[0] ?? '', p ? 278 : 222, 307);
+    } else { g.fillStyle = P.dim; g.font = `500 21px ${BODY}`; g.fillText('Nothing planned. Click to add.', 222, 294, 276); }
+    return c;
+  }
+
   // Painted narrow, because the sign it goes on is wide.
   #air() {
     const [c, g] = this.#sheet();
@@ -220,7 +265,7 @@ function page(app, text) {
     if (!h) { part.push(line); continue; }
     flush();
     const mine = forYou(h.names, boss);
-    out.append(el('p', { class: 'hand' }, el('b', {}, mine ? 'A question for you: ' : `For ${h.names.map((n) => app.state.team.find((p) => p.id === n || p.name.toLowerCase() === n)?.name ?? n).join(' and ')}: `), app.chat.names(h.job)));
+    out.append(el('p', { class: 'hand' }, el('b', {}, mine ? 'A question for you: ' : forLater(h.names) ? 'For the calendar: ' : `For ${h.names.map((n) => app.state.team.find((p) => p.id === n || p.name.toLowerCase() === n)?.name ?? n).join(' and ')}: `), app.chat.names(h.job)));
   }
   flush();
   return out;

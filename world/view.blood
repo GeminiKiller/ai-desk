@@ -210,6 +210,7 @@ pub const HIT_SHELF: u32 = 203
 pub const HIT_WALL: u32 = 204
 pub const HIT_PLAN: u32 = 205
 pub const HIT_CABINET: u32 = 206
+pub const HIT_PAGE: u32 = 207
 /// The papers on someone's desk.
 pub const HIT_PAPER: u32 = 500
 /// Someone's own screen. After the twelve of those come their pictures on the wall.
@@ -320,6 +321,10 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
         let y = v.eye.y + dir.y * t
         let z = v.eye.z + dir.z * t
         if t > 0.0 && t < best && std.f32.abs(y - BOARD_Y) < 0.56 && std.f32.abs(z - BOARD_Z) < 0.98 { best = t; hit = HIT_BOARD }
+    }
+    if dir.x < -0.001 {
+        let t = hit_tile(v.eye, dir, page(), 0.06)
+        if t < best { best = t; hit = HIT_PAGE }
     }
     if dir.x < -0.001 {
         // The fronts of the binders on the shelf below it.
@@ -433,6 +438,8 @@ test "the pointer finds the person it is over" {
     let q = v.project(v3(d.x, DESK_H, d.z))
     assert v.pick(s, q.x, q.y) == HIT_FREE_DESK + 7
     assert v.pick(s, 0.99, 0.99) == HIT_NONE
+    let day = v.project(page().at)
+    assert day.z > 0.0 && v.pick(s, day.x, day.y) == HIT_PAGE
     let r = v.project(v3(MEET_X, DESK_H, MEET_Z))
     assert v.pick(s, r.x, r.y) == HIT_TABLE
     let b = v.project(v3(0.13 - ROOM_X, BOARD_Y, BOARD_Z))

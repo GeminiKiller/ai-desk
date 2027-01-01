@@ -117,6 +117,16 @@ if curl -fsS "$at/show/none/now/price%20list.txt" > /dev/null 2>&1; then echo "S
 if curl -fsS --path-as-is "$at/show/$ticket/now/../log.txt" > /dev/null 2>&1; then echo "Showed a file from outside the folder"; exit 1; fi
 post back "{\"path\":\"price list.txt\",\"version\":$first}"
 [ "$(cat "shared/price list.txt")" = 'Cake 4' ]
+
+# Plan a job, do it at once, and keep it for next time.
+post zone '{"zone":[{"from":0,"minutes":480}]}'
+if (post calendar '{"act":"put","job":{"who":"dot","text":"Too late","every":"once","days":[20000]}}') > /dev/null 2>&1; then echo "Planned something for a day that is over"; exit 1; fi
+post calendar '{"act":"put","job":{"who":"dot","text":"Write the news.","days":[1,5],"at":510}}'
+planned="$(curl -fsS "$at/api/state" | sed 's/.*"jobs":\[{"id":\([0-9]*\).*/\1/')"
+post calendar "{\"act\":\"now\",\"job\":{\"id\":$planned,\"who\":\"dot\",\"text\":\"\"}}"
+wait_for '"text":"Write the news.","state":"ready"'
+grep -q 'Write the news' .office/calendar.json
+
 post note '{"who":"dot","act":"add","text":"Likes short answers."}'
 post fresh '{"who":"dot"}'
 grep -q 'Likes short answers' .office/notebooks/dot.json
@@ -148,12 +158,14 @@ post reset '{"parts":["chats","team","company","decor","settings"],"word":"reset
 state | grep -q '"chats":{}'
 [ ! -e .office/notebooks/dot.json ]
 state | grep -q '"plan":\[\]'
+state | grep -q '"jobs":\[\]'
 [ ! -e company/about.md ]
 [ ! -e .office/decor.json ]
 post undo '{}'
 grep -q 'Butter' .office/decor.json
 curl -fsS "$at/api/state" | grep -q '"look":"loft"'
 state | grep -q '"text":"show how'
+state | grep -q '"text":"Write the news.","every":"week"'
 [ ! -e team/pim.md ]
 [ "$(people)" -eq "$hired" ]
 curl -fsS "$at/api/state" | grep -q '"boss":"Kim"'

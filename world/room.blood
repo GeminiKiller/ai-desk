@@ -45,6 +45,11 @@ pub const CLOCK_Z: f32 = 2.6
 /// The middle of the pinboard on the left wall.
 pub const BOARD_Y: f32 = 1.75
 pub const BOARD_Z: f32 = -0.9
+/// The middle of the calendar beside it, and its size.
+pub const PAGE_Y: f32 = 1.74
+pub const PAGE_Z: f32 = 1.16
+pub const PAGE_W: f32 = 1.36
+pub const PAGE_H: f32 = 0.85
 /// The top of the shelf under it, where the company handbook stands.
 pub const SHELF_Y: f32 = 0.80
 pub const SHELF_W: f32 = 1.90
@@ -193,6 +198,15 @@ priv fn left_wall(mut m: Mesh) {
         m.paint(CORAL, MAT_GLOSS)
         m.ball(x + 0.142, ny + 0.115, nz, 0.012, 0.012, 0.012, 8)
     }
+
+    // The calendar: a thick block of pages under a brass clip. What is on the page is painted.
+    m.paint(TEAK, MAT_WOOD)
+    m.block(x + 0.10, PAGE_Y + 0.01, PAGE_Z, 0.04, PAGE_H + 0.16, PAGE_W + 0.10, 0.012)
+    m.paint(0xf7f3e8, MAT_PAINT)
+    m.brick(x + 0.131, PAGE_Y, PAGE_Z, 0.026, PAGE_H, PAGE_W)
+    m.paint(0xd8b25a, MAT_GLOSS)
+    m.block(x + 0.142, PAGE_Y + PAGE_H * 0.5 + 0.008, PAGE_Z, 0.030, 0.045, PAGE_W + 0.02, 0.008)
+    for side in [-0.42f32, 0.42] { m.ball(x + 0.158, PAGE_Y + PAGE_H * 0.5 + 0.008, PAGE_Z + side, 0.014, 0.014, 0.014, 8) }
 
     // The shelf for the company handbook. Its binders are parts of their own.
     m.paint(TEAK, MAT_WOOD)

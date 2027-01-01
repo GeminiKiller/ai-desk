@@ -36,7 +36,11 @@ export function jobDialog(app, { text = '' } = {}) {
     el('label', { class: 'field' }, el('span', {}, 'What do you need?'), box),
     held, pick, ideas,
     el('fieldset', { class: 'for' }, el('legend', {}, 'Who is it for?'), seats, told), wrong,
-    el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: () => pick.click() } }, icon('clip'), 'Add a photo or file'), go));
+    el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: () => pick.click() } }, icon('clip'), 'Add a photo or file'),
+      el('button', { type: 'button', on: { click: () => {
+        if (files.length) { say('A job on the calendar cannot carry files. Give the file to them first, and then name it in the job.'); return; }
+        app.plan_job({ who, text: box.value.trim() });
+      } } }, icon('date'), 'Later, or again'), go));
   app.dialog(() => form);
   paint();
 }
