@@ -124,6 +124,9 @@ await test('taken out of the account means out, on every device, until you bring
 await test('somebody who may only look, and an account that goes away', async () => {
   const base = database(), a = device(base); await a.account.answered; a.line.error = 'invalid_argument'; a.say('dot', 'Hi'); await rest(250);
   assert.equal(a.account.where, 'browser'); assert.equal(a.s.chats.dot.length, 1);
+  const e = database(), only = device(e, { plain: true }); only.line.error = 'invalid_argument'; const got = { ...only.line.db, collection: (p) => { const c = only.line.db.collection(p); return { ...c, limit: () => ({ ...c, get: async () => ({ metadata: {}, docs: [] }), onSnapshot: (next) => next({ metadata: {}, docs: [] }) }) }; } };
+  only.account.open(got, { id: async () => 'u_1' }); await only.account.answered; assert.equal(only.account.where, 'browser', 'nothing is promised to somebody who may only look'); assert.equal(e.docs.size, 0);
+  const f = database(), slow = device(f, { plain: true }); slow.account.open(slow.line.db, { id: async () => 'u_1' }); slow.line.error = 'unavailable'; await slow.account.answered; assert.equal(slow.account.where, 'trouble'); slow.say('dot', 'Typed while it did not answer'); slow.line.error = ''; for (let i = 0; i < 50 && slow.account.where !== 'account'; i++) await rest(10); await calm(f, slow); assert(JSON.stringify([...f.docs]).includes('Typed while'));
   const b = device(base); await b.account.answered; b.line.gone = true; b.line.hear(); await rest(20); assert.equal(b.account.where, 'browser'); assert.equal(await b.account.mine(1), true);
   const c = device(base, { plain: true }), silent = { collection: () => ({ limit: () => ({ onSnapshot() {} }) }) }; c.account.open(silent, { id: async () => 'u_1' }); await c.account.answered; assert.equal(c.account.where, 'trouble');
 });

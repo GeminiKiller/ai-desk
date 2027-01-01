@@ -83,7 +83,7 @@ export function renumber(x, by = 1e12 + Math.floor(Math.random() * 1e8) * 1e6) {
 // told():     `where` has changed
 // store():    time to save the copy in the browser, with the marks
 export function makeAccount({ office, arrived, told, store, now = Date.now, rest = 1200, wait = 10_000 }) {
-  let marks = new Map(), starter = new Map(), docs = new Map(), far = new Map(), place = null, ready = false, off = false, over = false, busy = null, again = false, timer = 0, slow = 0, refused = 0;
+  let marks = new Map(), starter = new Map(), docs = new Map(), far = new Map(), place = null, ready = false, off = false, over = false, tried = false, busy = null, again = false, timer = 0, slow = 0, refused = 0;
   const me = `d${Math.random().toString(36).slice(2, 12)}`, account = { where: 'looking', answered: null };
   const say = (where) => { if (account.where !== where) { account.where = where; told?.(); } };
 
@@ -138,11 +138,19 @@ export function makeAccount({ office, arrived, told, store, now = Date.now, rest
     for (const d of snap.docs) { const body = d.data() ?? {}; found.push(d.id); if (d.id === 'switch') off = !!body.off; else if (body.items) docs.set(d.id, { ...body.items }); }
     read();
     if (off) { say('off'); if (!snap.metadata?.fromCache && found.length > 1) empty(found); } else take();
-    if (snap.metadata?.fromCache) return;
-    ready = true;
+    if (snap.metadata?.fromCache || (!found.length && !tried)) { if (!snap.metadata?.fromCache) tryIt(); return; }
+    ready = tried = true;
     slow = 0;
-    if (!off) { if (account.where !== 'full') say('account'); changed(); }
+    if (!off) { if (account.where !== 'full' && !refused) say('account'); changed(); }
     answer();
+  }
+
+  // Somebody who may only look at the page has a place as well, but nothing can be written there. So
+  // while it is empty, try that with a note that says nothing, before the page promises anything.
+  async function tryIt() {
+    tried = true;
+    try { await place.doc('switch').set({ off: false, at: now() }); heard(await place.limit(1000).get()); }
+    catch (e) { if (e?.code === 'invalid_argument') lose('browser'); else { trouble(e); answer(); setTimeout(() => { if (place && !ready) tryIt(); }, slow); } }
   }
 
   // Which items have to go to the account, and in which document?
@@ -202,7 +210,7 @@ export function makeAccount({ office, arrived, told, store, now = Date.now, rest
     // look at what is there, try again, and give up after the third time.
     if (code === 'invalid_argument') { if (++refused >= 3) { lose('browser'); return; } place?.limit(1000).get().then(heard, () => {}); }
     slow = code === 'quota_exceeded' ? 300_000 : Math.min(300_000, slow ? slow * 2 : rest * 4);
-    if (code !== 'invalid_argument') say(code === 'quota_exceeded' ? 'full' : 'trouble');
+    say(code === 'quota_exceeded' ? 'full' : 'trouble');
     again = true;
   }
   function lose(where) { place = null; ready = false; say(where); answer(); }
