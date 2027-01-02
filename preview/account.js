@@ -44,7 +44,7 @@ export function together(s, all) {
   for (const [who, lines] of Object.entries(s.chats)) s.chats[who] = lines.sort(early).slice(-CAPS.chat);
   s.notebooks = { ...empties(s.notebooks), ...lists('book') };
   for (const notes of Object.values(s.notebooks)) notes.sort(first);
-  s.plan = values('plan').sort(first);
+  s.plan = values('plan').sort((a, b) => spot(a) - spot(b) || a.id - b.id);
   s.shelf = values('past').sort(early).slice(-CAPS.past);
   s.log = values('log').sort(early).slice(-CAPS.log);
   // Files that are only in the memory of this page have no words here, and stay.
@@ -55,8 +55,22 @@ export function together(s, all) {
   s.papers = s.papers.sort((a, b) => a.all[0].id - b.all[0].id).slice(-CAPS.files);
 }
 
+// Where a job stands on the board. New ones come last, as their numbers come from the clock. One that
+// was moved carries a place of its own, so that the other devices show the same order.
+const spot = (t) => t.spot ?? t.id;
+export function placeIn(plan, id, before, number) {
+  const one = plan.find((t) => t.id === id), rest = plan.filter((t) => t !== one), to = before === id ? -1 : rest.findIndex((t) => t.id === before);
+  if (before === id) return plan;
+  rest.splice(to < 0 ? rest.length : to, 0, one);
+  const at = rest.indexOf(one), low = at ? spot(rest[at - 1]) : spot(rest[1] ?? one) - 2e6, high = rest[at + 1] ? spot(rest[at + 1]) : 0;
+  one.spot = high ? (low + high) / 2 : number();
+  // No room between the two: everyone gets a new place, with room in between.
+  if (high && !(low < one.spot && one.spot < high)) { const top = spot(rest.at(-1)); rest.forEach((t, i) => { t.spot = top - (rest.length - 1 - i) * 1e6; }); }
+  return rest;
+}
+
 // Somebody who is busy here is not busy on the other device.
-const wordsOf = (key, v) => JSON.stringify(key.startsWith('plan/') && v.state === 'doing' ? { ...v, state: 'todo' } : v);
+const wordsOf = (key, v) => JSON.stringify(key.startsWith('plan/') && v.state === 'doing' ? { ...v, state: 'todo', ...(v.moved && { moved: v.at }) } : v);
 // A short sum of a text, to see whether it changed.
 export function sumOf(text) {
   let a = 0xdeadbeef, b = 0x41c6ce57;

@@ -212,6 +212,8 @@ pub struct Stage {
     pub toy: Toy,
     pub puffs: Vec<Puff>,
     pub throws: Vec<Throw>,
+    /// How far the kanban board is down from its rail, 0 to 1.
+    pub board: f32,
     /// How far the drawer of the filing cabinet is open, 0 to 1, and whether it should be.
     pub drawer: f32,
     pub drawer_open: bool,
@@ -258,6 +260,7 @@ pub fn Stage.new() -> Stage {
         toy: Toy { out: false, from: v3(0.0, 0.0, 0.0), to: Spot.new(0.0, 0.0), at: v3(0.0, 0.0, 0.0), age: 0.0, with: NOBODY, by: NOBODY },
         puffs: [],
         throws: [],
+        board: 1.0,
         drawer: 0.0,
         drawer_open: false,
         facing: 0.0,
@@ -377,7 +380,7 @@ pub fn Stage.arrange(mut s: Stage, layout: u32) {
     s.settle()
     let empty = true
     for p in s.people { if p.here { empty = false } }
-    if empty { s.set = layout; s.rise = 1.0 }
+    if empty { s.set = layout; s.rise = 1.0; s.board = if layout == TRADING { 0.0 } else { 1.0 } }
     for i in 0..DESKS {
         let k = i.to_u64()
         s.people[k].home = desk_place(layout, i)
@@ -547,6 +550,7 @@ pub fn Stage.step(mut s: Stage, dt: f32, eye: Spot) {
     // The old furniture sinks into the floor before the new comes up.
     s.rise = ease(s.rise, if s.set == s.layout { 1.0 } else { 0.0 }, 4.0, dt)
     if s.set != s.layout && s.rise < 0.04 { s.set = s.layout }
+    s.board = ease(s.board, if s.layout == TRADING { 0.0 } else { 1.0 }, 3.0, dt)
     for i in 0..DESKS {
         let at = i.to_u64()
         let was = s.people[at].desk_at

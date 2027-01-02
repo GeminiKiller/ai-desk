@@ -141,11 +141,15 @@ function hear(e) {
     chat.cleared(e.who);
     screens?.all();
   } else if (e.kind === 'plan') {
+    cardsFly(s.plan, e.plan);
     s.plan = e.plan;
     card();
     chat.planned();
     screens?.touch();
     document.dispatchEvent(new CustomEvent('plan'));
+  } else if (e.kind === 'on') {
+    app.status(e.who).todo = e.todo;
+    document.dispatchEvent(new CustomEvent('work', { detail: e.who }));
   } else if (e.kind === 'calendar') {
     s.calendar = e.calendar;
     screens?.calendar();
@@ -270,6 +274,17 @@ function roster() {
     c.role.textContent = p.role;
     list.append(c.root);
     show(p.id);
+  }
+}
+
+// A card flies from the kanban board to whoever starts, and back when it waits for you. What comes
+// from the calendar flies from there already.
+function cardsFly(before, after) {
+  for (const t of after) {
+    const was = before.find((x) => x.id === t.id)?.state, p = app.person(t.who);
+    if (!p || was === t.state) continue;
+    if (t.state === 'doing' && was === 'todo' && !t.cal) world?.card(p.desk, false);
+    if (was === 'doing' && (t.state === 'ready' || t.state === 'asks')) world?.card(p.desk, true);
   }
 }
 
@@ -522,7 +537,7 @@ function press(hit) {
   if (hit < DESKS) { if (p) chat.show(p.id); }
   else if (hit >= HIT.screen && hit < HIT.screen + DESKS * 2) { if (p) screenDialog(app, p.id, { wall: hit >= HIT.screen + DESKS }); else hire(hit - HIT.screen - DESKS); }
   else if (hit === HIT.wall) screensDialog(app);
-  else if (hit === HIT.plan) planDialog(app);
+  else if (hit === HIT.plan) planDialog(app, 'board');
   else if (hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS) hire(hit - HIT.freeDesk);
   else if (hit === HIT.table) chat.show('all');
   else if (hit === HIT.board) boardDialog(app);
@@ -546,7 +561,7 @@ function hover() {
     over = hit; more = extra;
     const p = atDesk(hit), free = hit >= HIT.screen + DESKS && hit < HIT.screen + DESKS * 2 || hit >= HIT.freeDesk && hit < HIT.freeDesk + DESKS;
     const text = p ? (hit < DESKS ? `Talk to ${p.name}` : `Watch ${p.name}’s screen`) : free ? 'Free desk: add a co-worker'
-      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.cabinet]: 'Filing cabinet', [HIT.page]: 'Calendar', [HIT.wall]: 'All screens', [HIT.plan]: 'To do' }[hit] ?? extra;
+      : { [HIT.table]: 'Meeting room', [HIT.board]: 'Notice board', [HIT.shelf]: 'Company handbook', [HIT.cabinet]: 'Filing cabinet', [HIT.page]: 'Calendar', [HIT.wall]: 'All screens', [HIT.plan]: 'Kanban board' }[hit] ?? extra;
     hint.textContent = text;
     hint.hidden = !text;
     $('view').style.cursor = !text ? '' : decor.open ? 'grab' : 'pointer';
@@ -635,7 +650,7 @@ function dialog(build, { wide = false, closed } = {}) {
   const d = $('dialog');
   closeCard();
   ending?.();
-  d.className = wide ? 'wide' : '';
+  d.className = wide === true ? 'wide' : wide || '';
   const shut = () => d.close();
   d.replaceChildren(build(shut), el('button', { type: 'button', class: 'shut', 'aria-label': 'Close', on: { click: shut } }, icon('close')));
   ending = () => { ending = null; app.preview = null; closed?.(); };
@@ -677,6 +692,7 @@ function go(what) {
   if (what === 'sop') sopDialog(app);
   if (what === 'board') boardDialog(app);
   if (what === 'plan') planDialog(app);
+  if (what === 'kanban') planDialog(app, 'board');
   if (what === 'calendar') calendarDialog(app);
   if (what === 'screens') screensDialog(app);
   if (what === 'settings') settings();

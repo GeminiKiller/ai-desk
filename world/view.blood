@@ -206,7 +206,7 @@ pub const HIT_FREE_DESK: u32 = 100
 pub const HIT_TABLE: u32 = 201
 pub const HIT_BOARD: u32 = 202
 pub const HIT_SHELF: u32 = 203
-/// The wall of screens, between the pictures, and the to-do list in its middle.
+/// The wall of screens, between the pictures, and the kanban board, there or on its own.
 pub const HIT_WALL: u32 = 204
 pub const HIT_PLAN: u32 = 205
 pub const HIT_CABINET: u32 = 206
@@ -314,6 +314,10 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
         if t.away { continue }
         let c = hit_thing(v.eye, dir, t, s.ground(Spot.new(t.at.x, t.at.z)))
         if c < best { best = c; hit = HIT_THING + i.to_u32() }
+    }
+    if s.board > 0.9 {
+        let t = hit_tile(v.eye, dir, kanban_face(), 0.02)
+        if t < best { best = t; hit = HIT_PLAN }
     }
     if dir.x < -0.001 {
         // The pinboard on the left wall.

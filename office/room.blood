@@ -133,8 +133,9 @@ pub struct Session { who: str, brain: str, id: str }
 pub struct Chat { who: str, lines: Vec<Line> }
 
 /// Where someone stands: the number the 3D world uses, the reply so far, the latest step and those
-/// before it, and whether that reply is for the meeting room.
-pub struct Status { who: str, doing: u32 = 0, draft: str = "", step: str = "", steps: Vec<str> = [], room: bool = false, job: u64 = 0, stop: bool = false }
+/// before it, and whether that reply is for the meeting room. `todo` is the job on the to-do list
+/// that it is for, also when they only help with it, or 0.
+pub struct Status { who: str, doing: u32 = 0, draft: str = "", step: str = "", steps: Vec<str> = [], room: bool = false, job: u64 = 0, stop: bool = false, todo: u64 = 0 }
 
 pub const IDLE: u32 = 0
 pub const THINKING: u32 = 1
@@ -254,6 +255,21 @@ pub fn State.set_doing(mut s: State, who: str, doing: u32, step: str) {
     s.tell("\"kind\":\"doing\",\"who\":${js(who)},\"doing\":$doing,\"step\":${js(step)},\"room\":${s.status[i].room}")
 }
 
+/// Says which job on the to-do list somebody is busy with right now, or 0.
+pub fn State.set_on(mut s: State, who: str, todo: u64) {
+    let i = s.slot(who)
+    if s.status[i].todo == todo { return }
+    s.status[i].todo = todo
+    s.tell("\"kind\":\"on\",\"who\":${js(who)},\"todo\":$todo")
+}
+
+/// The job on the to-do list that `job` is for, or 0.
+pub fn State.todo_of(s: State, job: Job) -> u64 {
+    if job.kind is .Ask | .WrapUp { return job.round }
+    if job.kind is .Handoff { for r in s.rounds { if r.id == job.round { return r.todo } } }
+    0
+}
+
 pub fn State.busy(s: State, who: str) -> bool {
     for x in s.status { if x.who == who && x.job != 0 { return true } }
     for j in s.waiting { if j.who == who { return true } }
@@ -361,6 +377,7 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
         s.status[at].draft = ""
         if s.status[at].room != job.kind.in_meeting() { s.status[at].room = job.kind.in_meeting(); s.status[at].doing = IDLE }
         s.set_doing(job.who, THINKING, "")
+        s.set_on(job.who, s.todo_of(job))
         if job.kind is .Turn | .Notes { job.text = s.meeting_words(job) }
         let brain = s.brain_for(c)
         let session = ""
@@ -637,6 +654,7 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     s.status[i].job = 0
     s.status[i].stop = false
     s.status[i].draft = ""
+    s.set_on(job.who, 0)
     // Fired while answering.
     let me = s.person(job.who) ?? return s.missed(job, at)
     let brain = s.brain_for(me)
@@ -693,7 +711,7 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     let asks = !stopped && (job.kind is .Ask | .WrapUp) && trouble.is_empty() && !question_in(text, s.settings.boss).is_empty()
     // While teammates work on it, the job is not finished.
     if (job.kind is .Ask | .WrapUp) && job.round != 0 && (given.len() == 0 || !trouble.is_empty()) {
-        s.mark_todo(job.round, if stopped || !trouble.is_empty() { "todo" } else if asks { "asks" } else { "ready" })
+        s.mark_todo(job.round, if stopped || !trouble.is_empty() { "todo" } else if asks { "asks" } else { "ready" }, at)
     }
     s.set_doing(job.who, if more { THINKING } else if !trouble.is_empty() { STUCK } else if asks && given.len() == 0 { ASKS } else if stopped { IDLE } else if s.asked_about(job.who) != 0 || (heard && s.waits(job.who)) { ASKS } else if heard { IDLE } else { READY }, "")
     out
@@ -728,7 +746,7 @@ pub fn State.clear_desk(mut s: State, who: str, at: u64) -> Vec<(str, Line)> {
     let i = s.slot(who)
     if s.status[i].job != 0 { s.status[i].stop = true } else { s.status[i].doing = IDLE }
     s.leave_meeting(who)
-    s.put_down(who)
+    s.put_down(who, at)
     let out: Vec<(str, Line)> = []
     for j in theirs { for l in s.missed(j, at) { out.push(l.clone()) } }
     // What they asked others for no longer matters to anyone.
@@ -752,7 +770,7 @@ pub fn State.answered(mut s: State, job: Job, name: str, text: str, at: u64, fil
             let ask = wrap_up(s.rounds[i].answers)
             let todo = s.rounds[i].todo
             let _: Option<Round> = try s.rounds.remove(i)
-            if s.person(owner) is .Some(_) { let _ = s.queue(owner, ask, .WrapUp, todo) } else { s.mark_todo(todo, "todo") }
+            if s.person(owner) is .Some(_) { let _ = s.queue(owner, ask, .WrapUp, todo) } else { s.mark_todo(todo, "todo", at) }
         }
         break
     }
@@ -769,7 +787,7 @@ pub fn State.remember(mut s: State, who: str, brain: str, id: str) {
 /// The whole office as JSON, for a page that has just opened.
 pub fn State.view(s: State) -> str {
     let status: Vec<str> = []
-    for x in s.status { status.push("${js(x.who)}:{\"doing\":${x.doing},\"draft\":${js(x.draft)},\"step\":${js(x.step)},\"steps\":${std.json.encode<Vec<str>>(x.steps)},\"room\":${x.room}}") }
+    for x in s.status { status.push("${js(x.who)}:{\"doing\":${x.doing},\"draft\":${js(x.draft)},\"step\":${js(x.step)},\"steps\":${std.json.encode<Vec<str>>(x.steps)},\"room\":${x.room},\"todo\":${x.todo}}") }
     let chats: Vec<str> = []
     for c in s.chats { chats.push("${js(c.who)}:${std.json.encode<Vec<Line>>(c.lines)}") }
     let brains: Vec<str> = []

@@ -205,7 +205,7 @@ priv fn State.start_repeat(mut s: State, id: u64, at: u64, asked: bool) -> (str,
     } else {
         // What they finished last time is in their chat. Only one of them stays on the list.
         if s.todo(r.todo) is .Some(old) {
-            if old.state == "ready" { s.mark_todo(old.id, "done") }
+            if old.state == "ready" { s.mark_todo(old.id, "done", at) }
             if old.state == "todo" { s.forget_todo(old.id) }
         }
         let job = s.add_todo(r.who, r.text, "", "", at)

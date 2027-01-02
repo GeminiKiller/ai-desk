@@ -322,7 +322,7 @@ void main() {
   }
   else if (vMat == 4) glow = vInk * (vExtra < 0.0 ? 0.03 : vExtra > 0.0 ? 0.35 + vExtra * 1.9 : 0.25 + uLamps * 3.4);
   else if (vMat == 7) { glow = screen(vLocal, dx, dy, vExtra) * 1.35; base = vec3(0.01); gloss = 0.3; }
-  else if (vMat == 11 && vExtra > 32.0) { base = shot(16.0, vLocal.xy + 0.5, dx, dy); gloss = 0.05; }
+  else if (vMat == 11 && vExtra > 32.0) { base = shot(floor(vExtra / 2.0), vLocal.xy + 0.5, dx, dy); gloss = 0.05; }
   else if (vMat == 11) { glow = panel(vLocal.xy, dx, dy, vExtra) * 1.35; base = vec3(0.01); gloss = 0.12; }
 
   float ao = texture(uAo, gl_FragCoord.xy / uSize).r;

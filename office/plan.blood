@@ -2,13 +2,13 @@
 ///
 /// Jobs come out of the notes of a meeting, or you write them down yourself. You start them, or let
 /// the office start what a meeting decided. A co-worker never ticks a job off: they say that it is
-/// ready, and you look at it.
+/// ready, and you look at it. The kanban board shows the same jobs, with a column for each state.
 namespace office
 
 @derive(std.Json)
 pub struct Todo {
     pub id: u64,
-    /// Whose job it is. `you` for a question that only you can answer.
+    /// Whose job it is. `you` for a question that only you can answer, and nothing while nobody has it.
     pub who: str,
     pub text: str,
     /// `todo`, `doing`, `asks` while they wait for your answer, `ready` for you to look at, `done`.
@@ -20,6 +20,8 @@ pub struct Todo {
     pub at: u64 = 0,
     /// The entry on the calendar that it came from, or 0.
     pub cal: u64 = 0,
+    /// When it came into the state it is in, or 0 if nobody knows.
+    pub moved: u64 = 0,
 }
 
 /// A chat or a meeting that is over. What was said is in `.office/chats/WHO.AT.old.jsonl`.
@@ -49,10 +51,11 @@ pub fn State.forget_todo(mut s: State, id: u64) {
 }
 
 /// Marks a job, if it is still on the list.
-pub fn State.mark_todo(mut s: State, id: u64, state: str) {
+pub fn State.mark_todo(mut s: State, id: u64, state: str, at: u64 = 0) {
     for i in 0..s.plan.len() {
         if s.plan[i].id != id || s.plan[i].state == state { continue }
         s.plan[i].state = state.clone()
+        s.plan[i].moved = at
         s.tell_plan()
         return
     }
@@ -66,7 +69,7 @@ pub fn State.add_todo(mut s: State, who: str, text: str, from: str, by: str, at:
         let _: Option<Todo> = try s.plan.remove(old)
     }
     s.next += 1
-    s.plan.push(Todo { id: s.next, who: who.clone(), text: text.clone(), state: if who == "you" { "asks" } else { "todo" }, from: from.clone(), by: by.clone(), at })
+    s.plan.push(Todo { id: s.next, who: who.clone(), text: text.clone(), state: if who == "you" { "asks" } else { "todo" }, from: from.clone(), by: by.clone(), at, moved: at })
     s.next
 }
 
@@ -102,38 +105,97 @@ pub fn State.start_todos(mut s: State, ids: Vec<u64>, at: u64) -> (str, Vec<(str
         let ask = if t.cal != 0 { "From the calendar:\n\n${t.text}" } else if t.from.is_empty() { t.text.clone() } else { "From the meeting about \"${t.from}\":\n\n${t.text}" }
         lines.push((t.who.clone(), s.say(t.who, "you", ask, "say", at)))
         let _ = s.queue(t.who, todo_text(t.text, t.from, s.boss_name(), if t.cal == 0 { "" } else { date_words(day_of(s.calendar.zone, at)) }), .Ask, t.id)
-        s.mark_todo(t.id, "doing")
+        s.mark_todo(t.id, "doing", at)
     }
     ("", lines)
 }
 
-/// What you do with jobs on the list: `add`, `start`, `done`, `open` again, `drop`, `give` to someone
-/// else, `answer` a question from a meeting, or `leave` someone's question unanswered. Returns what
-/// went wrong, or nothing, and the lines to file.
+/// Stops the work on one job, also what was passed on to teammates for it. Whatever else these
+/// people were asked goes on.
+priv fn State.stop_todo(mut s: State, id: u64, at: u64) {
+    // Whoever is writing is asked to stop, and the job goes back once they have.
+    let writing = false
+    for i in 0..s.status.len() {
+        if s.status[i].job == 0 || s.status[i].todo != id { continue }
+        s.status[i].stop = true
+        for t in s.plan { if t.id == id && t.who == s.status[i].who { writing = true } }
+    }
+    let kept: Vec<Job> = []
+    let freed: Vec<str> = []
+    for j in s.waiting { if s.todo_of(j) == id { freed.push(j.who.clone()) } else { kept.push(j.clone()) } }
+    s.waiting = kept
+    let rounds: Vec<Round> = []
+    for r in s.rounds { if r.todo != id { rounds.push(Round { id: r.id, owner: r.owner.clone(), left: r.left, answers: r.answers.clone(), todo: r.todo }) } }
+    s.rounds = rounds
+    for who in freed { if !s.busy(who) { s.set_doing(who, IDLE, "") } }
+    if !writing { s.mark_todo(id, "todo", at) }
+}
+
+/// Puts a job on the list before the job `before`, or last when there is no such job.
+priv fn State.place_todo(mut s: State, id: u64, before: u64) {
+    let one = s.todo(id) ?? return
+    if id == before { return }
+    let kept: Vec<Todo> = []
+    let placed = false
+    for t in s.plan {
+        if t.id == id { continue }
+        if t.id == before { kept.push(one.clone()); placed = true }
+        kept.push(t.clone())
+    }
+    if !placed { kept.push(one) }
+    s.plan = kept
+}
+
+/// What you do with jobs on the list: `add`, `edit`, `start`, `stop`, `done`, `open` again, `drop`,
+/// `give` to someone else or to nobody, `place` the first before the second, `answer` a question from
+/// a meeting, or `leave` someone's question unanswered. Returns what went wrong, or nothing, and the
+/// lines to file.
 pub fn State.change_todos(mut s: State, act: str, ids: Vec<u64>, who: str, text: str, at: u64) -> (str, Vec<(str, Line)>) {
     let lines: Vec<(str, Line)> = []
     if act == "start" { return s.start_todos(ids, at) }
     if act == "add" {
         if text.trim().is_empty() { return ("Write down what has to be done.", lines) }
-        if s.person(who) is .None { return ("Choose who does it.", lines) }
+        // On the board a card can wait until you know who does it.
+        if !who.is_empty() && s.person(who) is .None { return ("Choose who does it.", lines) }
         let _ = s.add_todo(who, text.trim().clone(), "", "", at)
         s.tell_plan()
+        return ("", lines)
+    }
+    if act == "edit" {
+        if text.trim().is_empty() { return ("Write down what has to be done.", lines) }
+        for i in 0..s.plan.len() {
+            if !ids.contains(s.plan[i].id) { continue }
+            if s.plan[i].state != "todo" { return ("This job has started already, so the words stay as they are. Say in the chat what should be different.", lines) }
+            s.plan[i].text = text.trim().clone()
+            s.tell_plan()
+            return ("", lines)
+        }
+        return ("That job is not on the list any more.", lines)
+    }
+    if act == "place" {
+        if ids.len() != 2 || s.todo(ids[0]) is .None { return ("That job is not on the list any more.", lines) }
+        s.place_todo(ids[0], ids[1])
+        s.tell_plan()
+        return ("", lines)
+    }
+    if act == "stop" {
+        for id in ids { if s.todo(id) is .Some(t) { if t.state == "doing" { s.stop_todo(id, at) } } }
         return ("", lines)
     }
     if act == "answer" { return s.answer_todo(ids, text.trim().clone(), at) }
     if act == "leave" {
         if s.person(who) is .None { return ("Nobody here by that name.", lines) }
         lines.push((who.clone(), s.say(who, "you", "No answer needed.", "end", at)))
-        s.mark_todo(s.asked_about(who), "ready")
+        s.mark_todo(s.asked_about(who), "ready", at)
         s.hand_down(who)
         return ("", lines)
     }
-    if act == "give" && s.person(who) is .None { return ("Nobody here by that name.", lines) }
+    if act == "give" && !who.is_empty() && s.person(who) is .None { return ("Nobody here by that name.", lines) }
     let kept: Vec<Todo> = []
     for t in s.plan {
         if !ids.contains(t.id) { kept.push(t.clone()); continue }
         // What somebody is busy with has to be stopped in their chat first.
-        if t.state == "doing" { return ("Somebody is working on that. Stop them in their chat first.", lines) }
+        if t.state == "doing" { return ("Somebody is working on that. Stop them first.", lines) }
         let was = t.state.clone()
         let x = t.clone()
         match act {
@@ -148,6 +210,7 @@ pub fn State.change_todos(mut s: State, act: str, ids: Vec<u64>, who: str, text:
             lines.push((t.who.clone(), s.say(t.who, "you", "No answer needed.", "end", at)))
             s.hand_down(t.who)
         }
+        if x.state != was { x.moved = at }
         kept.push(x)
     }
     s.plan = kept
@@ -167,6 +230,7 @@ priv fn State.answer_todo(mut s: State, ids: Vec<u64>, answer: str, at: u64) -> 
         if known.len() > MAX_NOTES { return ("That is too long for the notes of the meeting. Put it on the notice board, which everyone reads too.", lines) }
         s.notes = known.trim().clone()
         s.plan[i].state = "done"
+        s.plan[i].moved = at
         s.plan[i].text = "${t.text}\n\nYour answer: $answer"
         lines.push(("all", s.say("all", "you", "${t.text}\n\n$answer", "answer", at)))
         s.tell_plan()
@@ -201,11 +265,12 @@ pub fn State.asked_about(s: State, who: str) -> u64 {
 }
 
 /// Nobody works on these any more, so they can be started again.
-pub fn State.put_down(mut s: State, who: str) {
+pub fn State.put_down(mut s: State, who: str, at: u64 = 0) {
     let some = false
     for i in 0..s.plan.len() {
         if s.plan[i].state != "doing" || (!who.is_empty() && s.plan[i].who != who) { continue }
         s.plan[i].state = "todo"
+        s.plan[i].moved = at
         some = true
     }
     if some { s.tell_plan() }
@@ -356,6 +421,74 @@ test "a job that failed or whose person has left can be started again by someone
     let _ = s.change_todos("give", [id], "bob", "", 6)
     let (fine, _) = s.start_todos([id], 7)
     assert fine == "" && s.plan[0].who == "bob"
+}
+
+test "a card can wait for somebody, be changed, and stand where you put it" {
+    let s = planned()
+    let (empty, _) = s.change_todos("add", [], "", " ", 1)
+    let (who, _) = s.change_todos("add", [], "zed", "Paint", 1)
+    let (fine, _) = s.change_todos("add", [], "", "Paint", 1)
+    assert empty != "" && who != "" && fine == "" && s.plan[0].who == "" && s.plan[0].state == "todo"
+    let a = s.plan[0].id
+    let b = s.add_todo("bob", "Sweep", "", "", 2)
+    let c = s.add_todo("ann", "Lock up", "", "", 3)
+    // Nobody has the first one, so it stays when all of them are started.
+    let (nobody, _) = s.change_todos("start", [a], "", "", 4)
+    assert nobody != "" && s.plan[0].state == "todo"
+    let _ = s.change_todos("place", [c, a], "", "", 5)
+    assert s.plan[0].id == c && s.plan[1].id == a && s.plan[2].id == b
+    let _ = s.change_todos("place", [c, 0], "", "", 5)
+    let (same, _) = s.change_todos("place", [a, a], "", "", 5)
+    assert same == "" && s.plan[0].id == a && s.plan[1].id == b && s.plan[2].id == c
+    let (gone, _) = s.change_todos("place", [999, a], "", "", 5)
+    assert gone != "" && s.plan.len() == 3
+    let _ = s.change_todos("edit", [a], "", " Paint it blue ", 6)
+    let _ = s.change_todos("give", [a], "ann", "", 6)
+    assert s.plan[0].text == "Paint it blue" && s.plan[0].who == "ann"
+    let (ok, _) = s.change_todos("start", [a], "", "", 7)
+    assert ok == "" && s.plan[0].state == "doing" && s.plan[0].moved == 7
+    let (late, _) = s.change_todos("edit", [a], "", "Green", 8)
+    assert late != "" && s.plan[0].text == "Paint it blue"
+    let _ = s.change_todos("give", [b], "", "", 9)
+    assert s.plan[1].who == ""
+}
+
+test "stopping one job leaves everything else that they were asked" {
+    let s = planned()
+    let a = s.add_todo("ann", "Paint", "", "", 1)
+    let b = s.add_todo("ann", "Sweep", "", "", 1)
+    let _ = s.start_todos([a, b], 2)
+    let (job, _, _) = s.take() ?? return
+    assert job.round == a && s.status[s.slot("ann")].todo == a
+    // The second one waits its turn, and goes back at once.
+    let _ = s.change_todos("stop", [b], "", "", 3)
+    assert s.plan[1].state == "todo" && s.plan[0].state == "doing" && !s.status[s.slot("ann")].stop
+    let _ = s.change_todos("stop", [a], "", "", 4)
+    assert s.status[s.slot("ann")].stop && s.plan[0].state == "doing"
+    let _ = s.settle(job, Answer { text: "Half", done: false }, 5)
+    assert s.plan[0].state == "todo" && s.plan[0].moved == 5 && s.status[s.slot("ann")].todo == 0
+    assert s.take() is .None
+}
+
+test "stopping a job also stops the teammates who help with it" {
+    let s = planned()
+    let id = s.add_todo("bob", "Open the shop", "", "", 1)
+    let _ = s.start_todos([id], 1)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "@ann: build a counter", done: true }, 2)
+    let (help, _, _) = s.take() ?? return
+    assert help.who == "ann" && s.status[s.slot("ann")].todo == id
+    let _ = s.change_todos("stop", [id], "", "", 3)
+    assert s.status[s.slot("ann")].stop && s.plan[0].state == "todo"
+    let _ = s.settle(help, Answer { text: "Half a counter", done: false }, 4)
+    // Nobody is woken up to finish what was stopped.
+    assert s.take() is .None && s.plan[0].state == "todo"
+    // And the same when the teammate had not begun.
+    let _ = s.start_todos([id], 5)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "@ann: build a counter", done: true }, 6)
+    let _ = s.change_todos("stop", [id], "", "", 7)
+    assert s.take() is .None && s.plan[0].state == "todo" && s.status[s.slot("ann")].doing == IDLE
 }
 
 test "jobs from the list keep to the daily limit, all or nothing" {

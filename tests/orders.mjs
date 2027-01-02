@@ -26,7 +26,7 @@ const cases = {
   'Marlo is late again': 'unsure | Marlo is late again',
   // Opening things
   'open the handbook': 'open | book', 'Show me the SOPs, please.': 'open | book', 'notice board': 'open | board', 'can you open settings': 'open | settings',
-  'go to the meeting room': 'open | meet', 'open the filing cabinet': 'open | files', 'show me the files': 'open | files', 'open the shared folder': 'open | folder', 'new job': 'open | job', 'hire someone new': 'open | hire', 'add a co-worker': 'open | hire', 'voice settings': 'open | voice', 'open the to-do list': 'open | plan', 'show me the action plan': 'open | plan', 'to do list': 'open | plan', 'write an SOP': 'open | sop', 'close the chat': 'close',
+  'go to the meeting room': 'open | meet', 'open the filing cabinet': 'open | files', 'show me the files': 'open | files', 'open the shared folder': 'open | folder', 'new job': 'open | job', 'open the kanban board': 'open | kanban', 'show me the task board': 'open | kanban', 'Kanban.': 'open | kanban', 'open the can ban board': 'open | kanban', 'hire someone new': 'open | hire', 'add a co-worker': 'open | hire', 'voice settings': 'open | voice', 'open the to-do list': 'open | plan', 'show me the action plan': 'open | plan', 'to do list': 'open | plan', 'write an SOP': 'open | sop', 'close the chat': 'close',
   // How the office looks
   'decorate the office': 'open | decorate', 'open decorate': 'open | decorate', 'make the office modern': 'look | modern', 'change the look to neon, please': 'look | neon', 'switch to the brick loft': 'look | loft',
   'can you make our office look Japanese': 'look | paper', 'play some music': 'music | true', 'turn off the jukebox': 'music | false', 'stop the music': 'music | false',

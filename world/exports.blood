@@ -94,6 +94,12 @@ pub fn office_due(h: u64, desk: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.toss(desk, math.Vec3.add(page().at, v3(0.12, 0.0, 0.0))) }
 }
 
+/// A card flies from the kanban board to a desk, or back.
+@export("office_card")
+pub fn office_card(h: u64, desk: u32, back: bool) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.card(desk, back) }
+}
+
 /// Opens the drawer of the filing cabinet, or shuts it.
 @export("office_drawer")
 pub fn office_drawer(h: u64, open: bool) {

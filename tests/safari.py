@@ -73,6 +73,15 @@ try:
             ask("POST", f"{session}/element/{e}/clear", {})
             ask("POST", f"{session}/element/{e}/value", {"text": words})
 
+    def drag(css, text, to):
+        """Takes something with the mouse and lets go of it over something else."""
+        a, b = until(f"there is: {text}", lambda: find(css, text)), find(to)
+        if a and b:
+            move = lambda e, x, y, ms: {"type": "pointerMove", "duration": ms, "origin": e, "x": x, "y": y}
+            ask("POST", session + "/actions", {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": [
+                move(a, 0, 0, 0), {"type": "pointerDown", "button": 0}, move(a, 12, 12, 150), move(b, 0, 30, 300), move(b, 0, 40, 150), {"type": "pointerUp", "button": 0}]}]})
+            ask("DELETE", session + "/actions")
+
     window = lambda words: until(f"a window says: {words}", lambda: find("dialog[open]", words))
 
     def shut():
@@ -123,12 +132,23 @@ try:
     until("everyone goes by it", lambda: find("#chat .lesson", "Everyone goes by this now"))
     click('#chat header button[aria-label^="Close"]')
 
+    # A card on the kanban board: dragged to start it, and ticked off with its button.
+    click('#bar [data-do="kanban"]')
+    write(".kbadd textarea", "Sweep the floor")
+    run("document.querySelector('.kbadd select').value = 'otto'")
+    click(".kbadd button", "Add")
+    drag(".kbcard .kbhead", "Otto", '.kbcol[data-id="doing"]')
+    until("Otto has done it", lambda: find('.kbcol[data-id="yours"] .kbcard', "Sweep the floor"), 20)
+    click('.kbcol[data-id="yours"] .kbcard button', "Tick off")
+    until("it is ticked off", lambda: find('.kbcol[data-id="done"] .kbcard', "Sweep the floor"))
+    shut()
+
     # The names in one window, and what is along the bottom.
     click("#called")
     write('.names input[aria-label="Name of: The office"]', "Crumb Bakery")
     click("dialog button", "Save the names")
     until("the office has its name", lambda: find("#called", "Crumb Bakery"))
-    for what in ("job", "files", "hire", "calendar", "book", "board", "settings"):
+    for what in ("job", "kanban", "files", "hire", "calendar", "book", "board", "settings"):
         if not find(f'#bar [data-do="{what}"]'):
             click("#more")
         click(f'#bar [data-do="{what}"]')

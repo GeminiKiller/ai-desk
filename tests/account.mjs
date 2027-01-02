@@ -2,7 +2,7 @@
 // connections and refused writes. The database here keeps to the rules that the real one states.
 //   node tests/account.mjs [SEED]
 import assert from 'node:assert/strict';
-import { makeAccount, renumber, apart } from '../preview/account.js';
+import { makeAccount, renumber, apart, placeIn } from '../preview/account.js';
 
 let seed = Number(process.argv[2]) || 7, clock = 1_800_000_000_000, tests = 0;
 const chance = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -66,6 +66,8 @@ function device(base, { saved = null, who = 'u_1', plain = false } = {}) {
   return d;
 }
 const look = (d) => JSON.stringify([...apart(d.s)].filter(([, v]) => v !== '' && JSON.stringify(v) !== '[]').map(([k, v]) => [k, JSON.stringify(v)]).sort());
+// The same, but who is busy is known on one device only, and so is since when. The order of the board counts.
+const alike = (d) => JSON.stringify([d.s.plan.map((t) => t.text), JSON.parse(look(d)).map(([k, v]) => { const t = JSON.parse(v); if (!k.startsWith('plan/') || !['todo', 'doing'].includes(t.state)) return [k, v]; delete t.moved; return [k, JSON.stringify({ ...t, state: 'todo' })]; })]);
 async function calm(base, ...list) { let still = 0, was = -1; for (let i = 0; i < 400 && still < 8; i++) { await rest(5); still = base.writes === was ? still + 1 : 0; was = base.writes; } for (const d of list) assert.equal(d.account.where, 'account'); }
 async function test(name, run) { await run(); tests += 1; console.log('ok', name); }
 
@@ -88,6 +90,24 @@ await test('what is changed on one device shows on the other, and what is taken 
   b.s.notebooks.dot = b.s.notebooks.dot.filter((x) => x.id !== 1); b.account.changed(); await calm(base, a, b);
   assert.deepEqual(a.s.notebooks.dot.map((x) => x.text), ['We close at six.']);
   assert(!JSON.stringify([...base.docs]).includes('jargon'), 'words that were taken out are not kept in the account');
+});
+
+await test('the order of the board goes along, and there is always room between two cards', async () => {
+  const base = database(), a = device(base), b = device(base), number = () => now() * 1000, names = (d) => d.s.plan.map((t) => t.text).join('');
+  for (const text of 'ABCDE') a.s.plan.push({ id: number(), text, state: 'todo', who: '' });
+  const place = (d, one, before) => { const id = (text) => d.s.plan.find((t) => t.text === text)?.id ?? 0; d.s.plan = placeIn(d.s.plan, id(one), id(before), number); d.account.changed(); };
+  place(a, 'D', 'A'); assert.equal(names(a), 'DABCE'); place(a, 'A', ''); assert.equal(names(a), 'DBCEA'); place(a, 'E', 'E'); assert.equal(names(a), 'DBCEA'); place(a, 'E', 'C');
+  await calm(base, a, b);
+  assert.equal(names(b), 'DBECA');
+  a.s.plan.push({ id: number(), text: 'F', state: 'todo', who: '' });
+  place(b, 'A', 'D');
+  await calm(base, a, b);
+  assert.equal(names(a), 'ADBECF'); assert.equal(names(b), 'ADBECF');
+  // Again and again between the same two.
+  for (let i = 0; i < 400; i++) { place(a, i % 2 ? 'B' : 'C', i % 2 ? 'C' : 'B'); assert.equal(names(a), i % 2 ? 'ADBCEF' : 'ADCBEF'); assert.deepEqual([...a.s.plan].sort((x, y) => (x.spot ?? x.id) - (y.spot ?? y.id)), a.s.plan); }
+  await calm(base, a, b);
+  assert.equal(names(b), names(a));
+  a.close(); b.close();
 });
 
 await test('two offices from before come together, with both chats', async () => {
@@ -149,16 +169,17 @@ await test(`${rounds} times three devices with everything at random`, async () =
       if (what < 0.4) { const l = d.say(pick(['dot', 'bex', 'all']), `line ${step} of ${i}`); said.add(l.text); }
       else if (what < 0.5) { const who = pick(Object.keys(s.chats).concat('dot')), l = pick(s.chats[who] ?? []); if (l) { s.chats[who] = s.chats[who].filter((x) => x !== l); gone.add(l.text); d.account.changed(); } }
       else if (what < 0.6) { s.about = `About ${step}`; d.account.changed(); }
-      else if (what < 0.7) { s.plan = [...s.plan, { id: clock * 1000 + n++, text: `job ${step}`, state: pick(['todo', 'doing']), at: now() }]; d.account.changed(); }
-      else if (what < 0.78) { const t = pick(s.plan); if (t) { t.state = pick(['ready', 'done', 'doing']); d.account.changed(); } }
+      else if (what < 0.7) { s.plan = [...s.plan, { id: clock * 1000 + n++, text: `job ${step}`, state: pick(['todo', 'doing']), at: now(), ...(chance() < 0.7 && { moved: clock }) }]; d.account.changed(); }
+      else if (what < 0.75) { const t = pick(s.plan); if (t) { t.state = pick(['ready', 'done', 'doing']); t.moved = now(); d.account.changed(); } }
+      else if (what < 0.8) { const t = pick(s.plan); if (t) { s.plan = placeIn(s.plan, t.id, chance() < 0.3 ? 0 : pick(s.plan).id, () => clock * 1000 + n++); d.account.changed(); } }
       else if (what < 0.86) d.line.on = false; else if (what < 0.94) d.line.again();
       else { const kept = d.close(); await rest(2); devices[i] = device(base, { saved: kept }); }
       if (chance() < 0.5) await rest(chance() * 8);
     }
     for (const d of devices) d.line.again();
     await calm(base);
-    for (let i = 0; i < 60 && (new Set(devices.map(look).map((x) => x.replaceAll('doing', 'todo'))).size > 1 || devices.some((d) => d.account.where !== 'account')); i++) { await rest(50); }
-    const [x, y, z] = devices.map(look).map((t) => t.replaceAll('doing', 'todo')); assert.equal(x, y); assert.equal(y, z);
+    for (let i = 0; i < 60 && (new Set(devices.map(alike)).size > 1 || devices.some((d) => d.account.where !== 'account')); i++) { await rest(50); }
+    const [x, y, z] = devices.map(alike); assert.equal(x, y); assert.equal(y, z);
     const there = new Set(Object.values(devices[0].s.chats).flat().map((l) => l.text));
     for (const t of said) assert.equal(there.has(t), !gone.has(t), `${t} ${gone.has(t) ? 'came back' : 'is lost'}`);
   }

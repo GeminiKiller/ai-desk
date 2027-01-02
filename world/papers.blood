@@ -16,7 +16,8 @@ pub fn page() -> Tile { Tile { at: v3(0.147 - ROOM_X, PAGE_Y, PAGE_Z), yaw: std.
 pub const FLIGHT: f32 = 0.85
 pub const HOLDS: f32 = 1.7
 
-pub struct Throw { pub desk: u32, pub age: f32, pub from: math.Vec3 }
+/// `card` is a card of the kanban board, and `back` says that it flies from the desk to the board.
+pub struct Throw { pub desk: u32, pub age: f32, pub from: math.Vec3, pub card: bool = false, pub back: bool = false }
 
 /// The middle of the cabinets, half their size, and the drawer that opens.
 pub fn cabinets() -> (math.Vec3, math.Vec3) { (v3(0.42 - ROOM_X, 0.62, -4.99), v3(0.33, 0.66, 0.84)) }
@@ -93,7 +94,7 @@ pub fn Stage.step_papers(mut s: Stage, dt: f32) {
         s.people[i].catching = std.f32.max(0.0, s.people[i].catching - dt)
     }
     let left: Vec<Throw> = []
-    for t in s.throws { if t.age + dt < FLIGHT + HOLDS { left.push(Throw { desk: t.desk, age: t.age + dt, from: t.from }) } }
+    for t in s.throws { if t.age + dt < (if t.back { FLIGHT } else { FLIGHT + HOLDS }) { left.push(Throw { desk: t.desk, age: t.age + dt, from: t.from, card: t.card, back: t.back }) } }
     s.throws = left
 }
 
@@ -135,17 +136,18 @@ pub fn Sheet.papers(mut s: Sheet, stage: Stage) {
     for t in stage.throws {
         let p = stage.people[t.desk.to_u64()]
         if !p.here { continue }
-        let to = p.grasp()
+        let to = if t.back { stage.column(2) } else { p.grasp() }
+        let rgb = if t.card { CARD } else { 0xffffff }
         if t.age >= FLIGHT {
             // In both hands, and then down on the desk.
             let gone = std.f32.smoothstep(HOLDS - 0.35, HOLDS - 0.05, t.age - FLIGHT)
-            s.add(PART_SHEET, mul(move_to(to), mul(spin(p.yaw), mul(math.Mat4.from_rotation_x(-0.95 + 0.9 * gone), mul(spin(std.f32.PI), grow(1.0 - gone, 1.0, 1.0 - gone))))), 0xffffff, 0.0)
+            s.add(PART_SHEET, mul(move_to(to), mul(spin(p.yaw), mul(math.Mat4.from_rotation_x(-0.95 + 0.9 * gone), mul(spin(std.f32.PI), grow(1.0 - gone, 1.0, 1.0 - gone))))), rgb, 0.0)
             continue
         }
         let f = t.age / FLIGHT
         let on = 1.0 - (1.0 - f) * (1.0 - f)
         let at = math.Vec3.add(math.Vec3.add(math.Vec3.scale(t.from, 1.0 - on), math.Vec3.scale(to, on)), v3(0.0, 0.55 * std.f32.sin(f * std.f32.PI), 0.0))
-        s.add(PART_SHEET, mul(move_to(at), mul(spin(p.yaw + (1.0 - f) * 5.0), mul(math.Mat4.from_rotation_x(-0.9 + (1.0 - f) * 7.0), grow(1.25, 1.25, 1.25)))), 0xffffff, 0.0)
+        s.add(PART_SHEET, mul(move_to(at), mul(spin(p.yaw + (1.0 - f) * 5.0), mul(math.Mat4.from_rotation_x(-0.9 + (1.0 - f) * 7.0), grow(1.25, 1.25, 1.25)))), rgb, 0.0)
     }
     if stage.drawer > 0.01 { s.add(PART_DRAWER, move_to(v3(DRAWER_AT.x - ROOM_X + 0.012 + 0.44 * stage.drawer, DRAWER_AT.y, DRAWER_AT.z)), 0xffffff, 0.0) }
 }

@@ -232,7 +232,7 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
             // Clearing the meeting room also makes everyone forget its notes.
             if who == "all" { s.notes = "" }
             // Set aside, not erased. A job they had a question about starts again from the beginning.
-            if who != "all" { s.mark_todo(s.asked_about(who), "todo") }
+            if who != "all" { s.mark_todo(s.asked_about(who), "todo", at) }
             s.shelve(who, at)
             let kept: Vec<Session> = []
             for x in s.sessions { if x.who != who { kept.push(x.clone()) } }
@@ -1004,7 +1004,7 @@ pub fn State.take_message(mut s: State, to: str, text: str, spoken: bool, at: u6
     lines.push((to.clone(), s.say(to, "you", text, "say", at, docs)))
     // An answer to their question goes on with the job it was about.
     let todo = s.asked_about(to)
-    if todo != 0 { s.mark_todo(todo, "doing") }
+    if todo != 0 { s.mark_todo(todo, "doing", at) }
     let ask = if files.len() > 0 { given_text(text, files, words, c.access != "talk") } else { text.clone() }
     if !about.is_empty() { ask = fix_text(ask, about, c.access is "write" | "full") }
     let _ = s.queue(to, if spoken { spoken_text(ask) } else { ask }, .Ask, todo)
@@ -1042,7 +1042,7 @@ priv fn State.halt(mut s: State, who: str, at: u64) -> Vec<(str, Line)> {
         let owed = j.kind is .Handoff || j.kind.in_meeting()
         if j.who != who || owed { kept.push(j.clone()) }
         if j.who == who && owed { more = true }
-        if j.who == who && !owed && j.round != 0 { s.mark_todo(j.round, "todo") }
+        if j.who == who && !owed && j.round != 0 { s.mark_todo(j.round, "todo", at) }
     }
     s.waiting = kept
     let i = s.slot(who)

@@ -13,7 +13,7 @@ flowchart LR
 | Folder | What is in it |
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the looks, the things and the pets. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
-| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `names.js` changes names, `open.js` opens and closes the office and tells about a new version, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
+| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `names.js` changes names, `open.js` opens and closes the office and tells about a new version, `plan.js` shows the to-do list and `kanban.js` the same jobs as a board, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
 | `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps it all on disk, `papers` watches the shared folder and keeps the versions, `notebook` holds what people remember about you, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `names` holds the rules for names, `start` opens the office when you sign in, `news` asks if there is a newer version, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
@@ -47,7 +47,7 @@ The tag is also the number of the version: `install/pack.sh` writes it in a file
 It remembers the office in the browser. As a claude.ai artifact that may use `db` and `user`, it also keeps it in the account of whoever is looking, so that it is there on their other devices (`preview/account.js`):
 
 - Every viewer has a place of their own under `data/users/<their id>/`. Nobody else can read it, and the page writes nowhere else. That is a rule of the artifact and not a lock: whoever can edit the page could change it. Settings say so, and have a switch that takes the office out of the account again.
-- The office is taken apart into small items, such as one line of a chat or one version of a file, each with the time of its last change. Two devices are put together item by item, and for the same item the later change counts. The list of co-workers, the skills, the SOPs and the decoration are one item each, so there the later device counts as a whole.
+- The office is taken apart into small items, such as one line of a chat or one version of a file, each with the time of its last change. Two devices are put together item by item, and for the same item the later change counts. Each card of the kanban board is an item too, with its place on the board. The list of co-workers, the skills, the SOPs and the decoration are one item each, so there the later device counts as a whole.
 - An office in which nothing was changed is never written, so a new device cannot overwrite what is there. On the very first visit the page writes one note with a date and nothing else, to find out whether it may write at all. Somebody who may only look at the page cannot, and then it says that only the browser keeps the office.
 - Only one of the devices that are open starts a job of the calendar.
 - It holds up to 8 MB for each person. What does not fit stays in the browser, and Settings say so. What you hand over, and the copy for undoing a reset, are never in the account.
@@ -100,6 +100,18 @@ A job is `todo`, `doing`, `asks` (they wait for your answer), `ready` (they say 
 4. Your answer to a question from a meeting goes with the notes, so everyone reads it before their next reply. No AI is asked for that.
 
 The list is in `.office/chats/plan.json`, so a reset of the chats takes it along.
+
+### The kanban board
+
+The board is another view of the same list, not a second one (`web/kanban.js`). The columns are the states: "Not started" is `todo`, "Being done" is `doing`, "Waiting for you" is `asks` and `ready`, and "Done" is `done`. So a card cannot say one thing and the office do another.
+
+1. A drop is a request to the office like any button: `start`, `stop`, `give`, `done`, `open`, or `place` for the order. The office checks it, and the card stays where it was if the answer is no. Nothing can be dropped under "Waiting for you", because only the co-workers put cards there.
+2. While you hold a card, `may` works out for each column what a drop would do and what it takes from your AI plan. The same function decides what happens when you let go, so what it says is what you get.
+3. `stop` stops the work on one job, also what was passed on to teammates for it, and leaves everything else these people were asked (`stop_todo` in `office/plan.blood`).
+4. A card can have nobody's name on it. It cannot start before it has one. The words can be changed until it has started, because after that the co-worker has read them.
+5. The order is the order in the file. In the preview each card that was moved also carries a number for its place, so that other devices show the same order (`placeIn` in `preview/account.js`).
+
+In the 3D office the board hangs before the back wall, and the page paints it again when something changes (`paintBoard`). On the trading floor the screen in the middle shows it. A card flies from there to the desk when a job starts, and back when it waits for you (`office_card` in `world/exports.blood`). A job from the calendar flies from the calendar.
 
 ## The calendar
 

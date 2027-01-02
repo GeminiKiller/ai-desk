@@ -5,12 +5,13 @@ import { el, icon, prose, withoutHandoffs, handoff, forYou, forLater, goesBy } f
 import { DESKS, DOING, LAYOUTS, layoutOf } from './world.js';
 import { SHOT } from './gl.js';
 import { planCard } from './plan.js';
+import { paintBoard } from './kanban.js';
 import { dayOf, noon, weekday, fallsOn, nextDue, clock } from './dates.js';
 
 const flat = (app, s) => app.chat.names(withoutHandoffs(s, app.state.settings.boss)).replace(/[*_`#>|]/g, '').replace(/[ \t]+/g, ' ').trim();
 
 // What someone is doing, and the words that belong on their screen.
-function workOf(app, p) {
+export function workOf(app, p) {
   const s = app.state, st = app.status(p.id), busy = st.doing > 0 && st.doing < DOING.ready;
   const own = s.chats[p.id] ?? [], room = s.chats.all ?? [];
   const theirs = (l) => l.who === p.id && ['say', 'pass', 'notes'].includes(l.kind);
@@ -30,7 +31,7 @@ function workOf(app, p) {
 const C = { glass: '#0a1a19', line: '#17332f', text: '#d8ece4', dim: '#7fa399', mint: '#7ff0c4', custard: '#f2cf66', coral: '#ff7d5e' };
 const TONE = { Writing: C.mint, Working: C.custard, Thinking: C.custard, 'Has an answer': C.coral, 'Needs you': C.coral, 'Needs a look': C.coral };
 const SIGN = '"Barlow Condensed", "Arial Narrow", sans-serif', BODY = 'Barlow, system-ui, sans-serif';
-const BOARD = DESKS, AIR = DESKS + 1, TAPE = DESKS + 2, PAGE = DESKS + 4;
+const BOARD = DESKS, AIR = DESKS + 1, TAPE = DESKS + 2, PAGE = DESKS + 4, HUNG = DESKS + 5;
 
 function wrap(g, text, wide, most, fromEnd) {
   const out = [];
@@ -60,12 +61,12 @@ export class Screens {
     document.fonts?.ready.then(() => this.all());
   }
 
-  all() { for (let i = 0; i < DESKS + 3; i++) this.stale.add(i); this.stale.add(PAGE); }
+  all() { for (let i = 0; i < DESKS + 3; i++) this.stale.add(i); this.stale.add(PAGE); this.stale.add(HUNG); }
   calendar() { this.stale.add(PAGE); }
   // Something about `id` has changed. Without one it is the to-do list.
   touch(id) {
     const p = id && this.app.person(id);
-    if (p) this.stale.add(p.desk); else if (!id) this.stale.add(BOARD);
+    if (p) this.stale.add(p.desk); else if (!id) { this.stale.add(BOARD); this.stale.add(HUNG); }
     this.stale.add(TAPE);
   }
 
@@ -77,9 +78,10 @@ export class Screens {
     this.next = now + (slow ? 2500 : 300);
     const wall = LAYOUTS[layoutOf(this.app.state.settings.desks)].id === 'trading', done = [];
     for (const i of this.stale) {
-      // Only the trading floor has a wall to see these on.
-      if (!wall && (i === BOARD || i === TAPE)) continue;
-      if (i === TAPE) { const [a, b] = this.#tape(); done.push([TAPE, a], [TAPE + 1, b]); }
+      // Only the trading floor has a wall to see these on. Everywhere else the board hangs on its own.
+      if (wall ? i === HUNG : i === BOARD || i === TAPE) continue;
+      if (i === HUNG) { const [a, b] = this.#hung(); done.push([HUNG, a], [HUNG + 1, b]); }
+      else if (i === TAPE) { const [a, b] = this.#tape(); done.push([TAPE, a], [TAPE + 1, b]); }
       else done.push([i, i === BOARD ? this.#board() : i === AIR ? this.#air() : i === PAGE ? this.#page() : this.#one(i)]);
       this.stale.delete(i);
     }
@@ -123,36 +125,19 @@ export class Screens {
     return c;
   }
 
+  // The kanban board among the screens of the trading floor.
   #board() {
-    const { app } = this, [c, g] = this.#sheet(), s = app.state, { open, yours } = planCard(s);
-    g.fillStyle = C.custard;
-    g.fillRect(0, 0, SHOT.w, 66);
-    g.fillStyle = C.glass;
-    g.font = `700 48px ${SIGN}`;
-    g.fillText('To do', 20, 49);
-    g.font = `600 32px ${SIGN}`;
-    g.textAlign = 'right';
-    g.fillText(yours ? `${yours} for you` : open ? `${open} open` : '', SHOT.w - 20, 46);
-    g.textAlign = 'left';
-    const order = { asks: 0, ready: 1, doing: 2, todo: 3, done: 4 }, jobs = [...s.plan].sort((a, b) => order[a.state] - order[b.state]).slice(0, 6);
-    if (!jobs.length) {
-      g.fillStyle = C.dim;
-      g.font = `500 28px ${BODY}`;
-      wrap(g, 'Nothing on the list. Jobs from meetings land here, and you can write one down.', 460, 4).forEach((l, i) => g.fillText(l, 22, 128 + i * 38));
-    }
-    jobs.forEach((t, i) => {
-      const y = 106 + i * 40, yes = t.state === 'done', hot = t.state === 'asks' || t.state === 'ready';
-      g.fillStyle = hot ? C.coral : t.state === 'doing' ? C.custard : yes ? C.mint : C.dim;
-      g.fillRect(22, y - 19, 20, 20);
-      if (!yes && !hot && t.state !== 'doing') { g.fillStyle = C.glass; g.fillRect(25, y - 16, 14, 14); }
-      g.fillStyle = yes ? C.dim : C.text;
-      g.font = `600 30px ${SIGN}`;
-      const who = t.who === 'you' ? 'You' : app.known(t.who)?.name ?? t.who;
-      g.fillText(who, 56, y, 92);
-      g.font = `500 25px ${BODY}`;
-      g.fillText(wrap(g, flat(app, t.text).replace(/\s*\n\s*/g, ' '), 330, 1)[0] ?? '', 156, y);
-    });
+    const [c, g] = this.#sheet();
+    paintBoard(this.app, g, SHOT.w, SHOT.h, { sign: SIGN, body: BODY, wrap, dark: true });
     return c;
+  }
+
+  // The one that hangs on the wall, in two halves.
+  #hung() {
+    const c = el('canvas', { width: SHOT.w * 2, height: SHOT.h }), g = c.getContext('2d');
+    g.textBaseline = 'alphabetic';
+    paintBoard(this.app, g, SHOT.w * 2, SHOT.h, { sign: SIGN, body: BODY, wrap });
+    return [0, 1].map((k) => { const half = el('canvas', { width: SHOT.w, height: SHOT.h }); half.getContext('2d').drawImage(c, -k * SHOT.w, 0); return half; });
   }
 
   // The calendar on the wall: today in large figures, the month with the days that have a job, and

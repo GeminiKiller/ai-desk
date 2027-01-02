@@ -1,7 +1,9 @@
 // The to-do list: what meetings decided and what you write down yourself. You start the jobs, the
-// team does them, and you tick them off. Nobody ticks off their own work.
+// team does them, and you tick them off. Nobody ticks off their own work. The same jobs can be looked
+// at as a list or as a kanban board, which is in `kanban.js`.
 import { el, icon, prose, questionIn } from './kit.js';
 import { DOING } from './world.js';
+import { boardView } from './kanban.js';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -21,7 +23,7 @@ export function planCard(s) {
 }
 
 // What `ids` take from the AI plan, in words.
-function cost(app, todos) {
+export function cost(app, todos) {
   const paid = todos.filter((t) => ['claude', 'chatgpt'].includes(app.state.brains[t.who])).length;
   return paid ? `Takes at least ${plural(paid, 'answer')} from your AI plan, and more if they hand work on.` : '';
 }
@@ -39,14 +41,42 @@ export function answerBox(app, t) {
   } } }, box, el('button', { type: 'submit' }, 'Tell the team'));
 }
 
-export function planDialog(app) {
+// Starting what a meeting decided without waiting for you.
+export const autoTick = (app) => el('label', { class: 'tick' }, el('input', { type: 'checkbox', checked: app.state.settings.auto, on: { change: (e) => app.quiet('settings', { ...app.state.settings, auto: e.target.checked }) } }),
+  el('span', {}, el('b', {}, 'Start the work from a meeting by itself'), 'Off, the jobs wait here until you start them. On, the team begins as soon as the notes are written, which uses up your AI plan faster. The daily limit in Settings still counts.'));
+
+// A list of the team to choose from. `nobody` is what it says while nobody has the job.
+export const people = (app, now, changed, nobody) => el('select', { 'aria-label': 'Who does it', on: { change: (e) => changed?.(e.target.value) } },
+  nobody ? el('option', { value: '', selected: !app.person(now) }, nobody) : !app.person(now) && el('option', { value: '', selected: true, disabled: true }, 'Who does it?'),
+  app.state.team.map((p) => el('option', { value: p.id, selected: p.id === now }, p.name)));
+
+const VIEWS = [['board', 'Board', 'Kanban board'], ['list', 'List', 'To do']];
+const views = (app, now) => el('div', { class: 'views', role: 'group', 'aria-label': 'Show it as' }, VIEWS.map(([id, name]) => el('button', { type: 'button', 'aria-pressed': String(id === now), on: { click: () => { if (id !== now) planDialog(app, id); } } }, name)));
+
+// The jobs, as you looked at them last, or as `view` says: `board` or `list`.
+export function planDialog(app, view) {
+  const now = view ?? localStorage.getItem('plan') ?? 'board';
+  localStorage.setItem('plan', now);
+  if (now === 'list') listDialog(app); else kanbanDialog(app);
+}
+
+function kanbanDialog(app) {
+  let board = null;
+  const on = { plan: () => board.plan(), office: () => board.paint(), work: () => board.live() };
+  const closed = () => { for (const [n, fn] of Object.entries(on)) document.removeEventListener(n, fn); board.close(); };
+  app.dialog((close) => {
+    board = boardView(app, close);
+    board.paint();
+    return el('div', { class: 'sheet board' }, el('div', { class: 'kbtop' }, el('h2', {}, 'Kanban board'), views(app, 'board'), el('p', {}, board.hint)), board.node);
+  }, { wide: 'kanban', closed });
+  for (const [n, fn] of Object.entries(on)) document.addEventListener(n, fn);
+}
+
+function listDialog(app) {
   const s = () => app.state, act = (what, t, more) => app.quiet('todo', { act: what, ids: [t.id], ...more });
   const list = el('div', { class: 'groups' }), rows = new Map();
   let shut = null, late = s().plan.filter((t) => t.state === 'done').length > 0 && s().plan.every((t) => t.state === 'done');
 
-  const people = (now, changed) => el('select', { 'aria-label': 'Who does it', on: { change: (e) => changed?.(e.target.value) } },
-    !app.person(now) && el('option', { value: '', selected: true, disabled: true }, 'Who does it?'),
-    s().team.map((p) => el('option', { value: p.id, selected: p.id === now }, p.name)));
   const go = (t) => { shut(); app.chat.show(t.who); };
 
   function row(t) {
@@ -58,14 +88,14 @@ export function planDialog(app) {
     const buttons = {
       asks: you ? [b('No answer needed', () => act('done', t), 'link')] : [b('Answer', () => go(t), 'go'), tick],
       ready: [b('Look at it', () => go(t), 'go'), tick],
-      todo: [here && b('Start', (e) => { e.target.disabled = true; app.call('todo', { act: 'start', ids: [t.id] }).catch(() => { e.target.disabled = false; }); }, 'go'), people(t.who, (who) => act('give', t, { who })), b('Remove', () => act('drop', t), 'link')],
+      todo: [here && b('Start', (e) => { e.target.disabled = true; app.call('todo', { act: 'start', ids: [t.id] }).catch(() => { e.target.disabled = false; }); }, 'go'), people(app, t.who, (who) => act('give', t, { who }), t.who ? '' : 'Nobody yet'), b('Remove', () => act('drop', t), 'link')],
       doing: [b('See how it goes', () => go(t))],
       done: [b('Put it back', () => act('open', t), 'link'), b('Remove', () => act('drop', t), 'link')],
     }[t.state];
     return el('li', { data: { state: t.state } },
-      p ? app.face(p, 88) : el('span', { class: 'mark' }, you ? '?' : ''),
+      p ? app.face(p, 88) : el('span', { class: t.who ? 'mark' : 'mark free' }, you ? '?' : ''),
       el('div', {},
-        el('b', {}, you ? `A question for you${by ? `, from ${by}` : ''}` : `${p?.name ?? t.who}${here ? '' : ' has left'}`,
+        el('b', {}, you ? `A question for you${by ? `, from ${by}` : ''}` : `${p?.name ?? (t.who || 'Nobody yet')}${here || !t.who ? '' : ' has left'}`,
           t.state === 'asks' && !you && el('em', {}, 'needs your answer'), t.state === 'ready' && el('em', { class: 'good' }, 'has finished')),
         prose(app.chat.names(t.text)), asks && el('p', { class: 'asks' }, asks), t.from && el('i', {}, `From the meeting: ${t.from}`), t.cal > 0 && el('i', {}, 'From the calendar'),
         you && t.state === 'asks' && answerBox(app, t)),
@@ -98,7 +128,7 @@ export function planDialog(app) {
   }
 
   const what = el('textarea', { rows: 1, placeholder: 'Write a text for the shop window', maxLength: 8000, 'aria-label': 'What has to be done', on: { keydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); } } } });
-  const who = people('');
+  const who = people(app, '');
   const add = el('form', { class: 'addjob', on: { submit: async (e) => {
     e.preventDefault();
     if (!what.value.trim()) { what.focus(); return; }
@@ -112,9 +142,8 @@ export function planDialog(app) {
   app.dialog((close) => {
     shut = close;
     paint();
-    return el('div', { class: 'sheet todo' }, el('h2', {}, 'To do'), add, el('button', { type: 'button', class: 'link lone', on: { click: () => app.go('calendar') } }, icon('date'), 'Something for every week, or for later? Put it on the calendar'), list,
-      el('label', { class: 'tick' }, el('input', { type: 'checkbox', checked: s().settings.auto, on: { change: (e) => app.quiet('settings', { ...s().settings, auto: e.target.checked }) } }),
-        el('span', {}, el('b', {}, 'Start the work from a meeting by itself'), 'Off, the jobs wait here until you start them. On, the team begins as soon as the notes are written, which uses up your AI plan faster. The daily limit in Settings still counts.')));
+    return el('div', { class: 'sheet todo' }, el('div', { class: 'kbtop' }, el('h2', {}, 'To do'), views(app, 'list')), add, el('button', { type: 'button', class: 'link lone', on: { click: () => app.go('calendar') } }, icon('date'), 'Something for every week, or for later? Put it on the calendar'), list,
+      autoTick(app));
   }, { wide: true });
   for (const n of ['plan', 'office']) document.addEventListener(n, heard);
 }

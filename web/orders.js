@@ -44,6 +44,7 @@ const THINGS = [
   [/^(?:company )?(?:handbook|hand book)$/, 'book'], [/^(?:sops?|s o ps?|procedures?|standard operating procedures?)$/, 'book'],
   [/^(?:new|add) (?:sop|s o p|procedure)$/, 'sop'],
   [/^(?:(?:wall|office|team) )?(?:calendar|calender|schedule|planner)$/, 'calendar'],
+  [/^(?:the )?(?:can ?ban|kan ?ban|kanbans?|con ?ban)(?: ?boards?)?$|^(?:task|job|work|card) ?boards?$/, 'kanban'],
   [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'], [/^(?:re)?decorat(?:e|ing|ions?)(?: (?:the|our|my) office)?$/, 'decorate'],
   [/^(?:to[ -]?dos?(?:[ -]?list)?|action plan|job list|list of jobs|tasks?(?: list)?)$/, 'plan'],
   [/^(?:all )?(?:the )?(?:screens?|monitors?)(?: wall)?$|^wall of screens$|^every(?:one|body)s screens?$/, 'screens'], [/^(?:shared )?folder$/, 'folder'], [/^(?:all )?(?:shared )?(?:files|papers|documents)$|^(?:filing ?|file )?cabinet$/, 'files'],

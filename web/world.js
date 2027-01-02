@@ -73,7 +73,7 @@ export const DECOR = {
 };
 export const layoutOf = (id) => Math.max(0, LAYOUTS.findIndex((l) => l.id === id));
 export const INSTANCE_FLOATS = 16;
-const PARTS = 81;
+const PARTS = 82;
 // Numbers for each place in a plan.
 export const PLACE = 5;
 const MAX_INSTANCES = 4096;
@@ -176,6 +176,8 @@ class World {
   toss(desk) { this.w.office_toss(this.h, desk); }
   // A page of the calendar flies to this desk.
   due(desk) { this.w.office_due(this.h, desk); }
+  // A card flies from the kanban board to this desk, or back.
+  card(desk, back) { this.w.office_card(this.h, desk, back ? 1 : 0); }
   drawer(open) { this.w.office_drawer(this.h, open); }
   // The company handbook on its shelf, one binder for each part of it.
   binders(n) { this.w.office_binders(this.h, n); }

@@ -57,6 +57,7 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
     }
     s.clock(hour)
     s.panel(still, page(), PAGE_TILE, 1.0, 0xffffff)
+    s.kanban(stage)
     s.meeting_room(stage)
     s.shelf(stage.binders)
     s.set(stage)
@@ -330,7 +331,7 @@ priv fn Person.screen_on(p: Person) -> f32 {
 }
 
 /// A flat picture. `tile` says which one, as `web/screens.js` numbers them.
-priv fn Sheet.panel(mut s: Sheet, place: math.Mat4, t: Tile, tile: u32, on: f32, rgb: u32) {
+pub fn Sheet.panel(mut s: Sheet, place: math.Mat4, t: Tile, tile: u32, on: f32, rgb: u32) {
     s.add(PART_PANEL, mul(place, mul(t.frame(), grow(t.w, t.h, 1.0))), rgb, on + tile.to_f32() * 2.0)
 }
 

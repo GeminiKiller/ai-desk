@@ -1,0 +1,116 @@
+/// The kanban board: a white board on two steel rods in front of the back wall, with what
+/// `web/screens.js` paints on it. Cards fly from it to the desks, and back when the work is done.
+/// The trading floor has its own, in the middle of the wall of screens.
+namespace world
+
+pub const PART_KANBAN: u64 = 81
+
+/// The two pictures for the board, its left half and its right half, as `web/screens.js` numbers them.
+pub const KANBAN_TILE: u32 = 17
+pub const KANBAN_X: f32 = -0.30
+pub const KANBAN_Y: f32 = 1.74
+pub const KANBAN_W: f32 = 3.84
+pub const KANBAN_H: f32 = 1.20
+priv const KANBAN_Z: f32 = 0.24 - ROOM_Z
+/// The rail on the wall that it hangs from.
+priv const RAIL_Y: f32 = 3.02
+/// The colour of the cards that fly.
+pub const CARD: u32 = 0xf6df8e
+
+/// The board with its rail, rods and tray. The middle of the rail is at the origin, so that the
+/// board can be drawn up like a blind.
+pub fn kanban_part(mut m: Mesh) {
+    let y = KANBAN_Y - RAIL_Y
+    let low = y - KANBAN_H * 0.5
+    m.paint(0x3a4744, MAT_GLOSS)
+    m.block(0.0, 0.0, 0.0, KANBAN_W * 0.86, 0.045, 0.045, 0.010)
+    for side in [-1.42f32, 1.42] {
+        m.brick(side, 0.0, -0.085, 0.05, 0.05, 0.15)
+        m.strut(v3(side, 0.0, 0.0), v3(side, y + KANBAN_H * 0.5, 0.0), 0.013, 8)
+    }
+    m.paint(0x9a5f36, MAT_WOOD)
+    m.block(0.0, y, 0.0, KANBAN_W + 0.13, KANBAN_H + 0.13, 0.05, 0.014)
+    m.paint(0xf7f5ea, MAT_GLOSS)
+    m.brick(0.0, y, 0.022, KANBAN_W + 0.02, KANBAN_H + 0.02, 0.012)
+    // The tray, with four pens and a sponge.
+    m.paint(0xdfe5e2, MAT_GLOSS)
+    m.block(0.0, low - 0.075, 0.075, KANBAN_W * 0.42, 0.018, 0.10, 0.006)
+    let pens: [u32; 4] = [0x23302d, 0xdb5a42, 0x2f7d6b, 0xe7c25a]
+    for i in 0..4u64 {
+        m.paint(pens[i], MAT_GLOSS)
+        m.brick(-0.52 + i.to_f32() * 0.20, low - 0.055, 0.078, 0.145, 0.022, 0.022)
+    }
+    m.paint(0x2f7d6b, MAT_CLOTH)
+    m.block(0.48, low - 0.045, 0.078, 0.17, 0.045, 0.065, 0.010)
+}
+
+/// Half `k` of what is painted on the board.
+pub fn kanban_tile(k: u32) -> Tile {
+    Tile { at: v3(KANBAN_X + (k.to_f32() - 0.5) * KANBAN_W * 0.5, KANBAN_Y, KANBAN_Z + 0.030), yaw: 0.0, w: KANBAN_W * 0.5, h: KANBAN_H }
+}
+
+/// The whole board, for the pointer.
+pub fn kanban_face() -> Tile { Tile { at: v3(KANBAN_X, KANBAN_Y, KANBAN_Z + 0.030), yaw: 0.0, w: KANBAN_W + 0.12, h: KANBAN_H + 0.12 } }
+
+pub fn Sheet.kanban(mut s: Sheet, stage: Stage) {
+    if stage.board < 0.02 { return }
+    // It comes down from its rail, and goes up again when the wall of screens takes over.
+    let place = math.Mat4.mul(math.Mat4.from_translation(v3(KANBAN_X, RAIL_Y, KANBAN_Z)), math.Mat4.from_scale(v3(1.0, stage.board, 1.0)))
+    s.add(PART_KANBAN, place, 0xffffff, 0.0)
+    for k in 0..2u32 {
+        let t = kanban_tile(k)
+        let hung = Tile { at: v3(t.at.x, RAIL_Y - (RAIL_Y - t.at.y) * stage.board, t.at.z), yaw: 0.0, w: t.w, h: t.h * stage.board }
+        s.panel(math.Mat4 {}, hung, KANBAN_TILE + k, 1.0, 0xffffff)
+    }
+}
+
+/// The middle of column `col` of the four, a little in front of the board that this office has.
+pub fn Stage.column(s: Stage, col: u32) -> math.Vec3 {
+    let t = if s.layout == TRADING { wall_tile(DESKS) } else { kanban_face() }
+    v3(t.at.x + (col.to_f32() - 1.5) * t.w * 0.25, t.at.y, t.at.z + 0.10)
+}
+
+/// A card goes from the first column to whoever does the job, or from their desk back to the
+/// third, where it waits for you.
+pub fn Stage.card(mut s: Stage, desk: u32, back: bool) {
+    if !back {
+        let n = s.throws.len()
+        s.toss(desk, s.column(0))
+        if s.throws.len() > n { s.throws[n].card = true }
+        return
+    }
+    if desk >= DESKS || !s.people[desk.to_u64()].here || s.throws.len() >= 8 { return }
+    s.throws.push(Throw { desk, age: 0.0, from: math.Vec3.add(s.papers_of(desk), v3(0.0, 0.25, 0.0)), card: true, back })
+}
+
+test "a card flies to whoever does the job, and back to the board by itself" {
+    let s = Stage.new()
+    s.card(3, false)
+    assert s.throws.len() == 0
+    s.add(3, Look.plain(), false)
+    s.card(3, false)
+    assert s.throws.len() == 1 && s.throws[0].card && !s.throws[0].back && s.people[3].catching > 2.0
+    for _ in 0..80 { s.step(0.05, Spot.new(8.0, 12.0)) }
+    assert s.throws.len() == 0
+    s.card(3, true)
+    assert s.throws.len() == 1 && s.people[3].catching == 0.0
+    for _ in 0..30 { s.step(0.05, Spot.new(8.0, 12.0)) }
+    assert s.throws.len() == 0
+}
+
+test "the board hangs in every office but the trading floor, and the pointer finds it" {
+    let v = View.new()
+    v.step(0.0, .None)
+    for layout in 0..LAYOUTS {
+        let s = Stage.new()
+        s.arrange(layout)
+        for _ in 0..140 { s.step(0.05, Spot.new(8.0, 12.0)) }
+        assert (s.board > 0.95) == (layout != TRADING)
+        if layout == TRADING { continue }
+        // Two places on it, as you see them when the office opens.
+        for side in [-1.7f32, 1.7] {
+            let p = v.project(v3(KANBAN_X + side, KANBAN_Y + 0.45, KANBAN_Z))
+            assert p.z > 0.0 && v.pick(s, p.x, p.y) == HIT_PLAN
+        }
+    }
+}
