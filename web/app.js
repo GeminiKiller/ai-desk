@@ -79,12 +79,15 @@ async function start() {
 // Opens the feed first and reads the state second, so nothing that happens in between is lost.
 function listen() {
   return new Promise((ready) => {
-    let early = [], live = false, feed = null;
+    let early = [], live = false, feed = null, asked = 0, newest = null;
     const load = async () => {
+      const mine = ++asked;
       live = false; early = [];
-      const reply = await fetch('/api/state').catch(() => null);
-      if (!reply?.ok) { await new Promise((again) => setTimeout(again, 1000)); return load(); }
-      const now = await reply.json();
+      // An answer can also break off halfway.
+      const now = await fetch('/api/state').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      // Somebody asked again in the meantime. That answer is newer, whichever comes first.
+      if (mine !== asked) return newest;
+      if (!now) { await new Promise((again) => setTimeout(again, 1000)); return mine === asked ? app.reload() : newest; }
       // The office came back with another version, and this page belongs to the one before.
       if (app.state && (app.state.version ?? '') !== (now.version ?? '')) { location.reload(); return; }
       take(now);
@@ -93,10 +96,10 @@ function listen() {
       $('closed').hidden = true;
       ready();
     };
-    app.reload = load;
+    app.reload = () => (newest = load());
     const open = () => {
       feed = new EventSource('/api/feed');
-      feed.onopen = load;
+      feed.onopen = app.reload;
       feed.onmessage = (m) => { const e = JSON.parse(m.data); if (live) hear(e); else early.push(e); };
       feed.onerror = () => { if (app.state) $('closed').hidden = false; };
     };

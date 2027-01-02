@@ -131,9 +131,15 @@ try:
         window(words)
         if not line.startswith("Change"):
             shut()
-    write('dialog input[maxlength="40"]', "Nina")
-    click("dialog button", "Save changes")
-    until("Bex is Nina", lambda: find("#chat h2", "Nina") and not find("dialog[open]"))
+    for before, name in (("Bex", "Nora"), ("Nora", "Lena"), ("Lena", "Mina"), ("Mina", "Gina"), ("Gina", "Nina")):
+        if before != "Bex":
+            click("#chat .menu summary")
+            click("#chat .menu button", "Change name, job or look")
+            window(f"Change {before}")
+        write('dialog input[maxlength="40"]', name)
+        click("dialog button", "Save changes")
+        if not until(f"{before} is {name}", lambda: find("#chat h2", name) and not find("dialog[open]")):
+            break
     click("#chat .pen")
     write(".rename input", "Tina")
     click(".rename button", "Save")
