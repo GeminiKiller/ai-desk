@@ -112,7 +112,21 @@ try:
         for (const what of ['click', 'submit', 'keydown', 'focusin', 'blur']) window.addEventListener(what, (e) => note(what + ' ' + (e.key ?? (e.target.getAttribute?.('aria-label') || e.target.textContent || e.target.nodeName || 'window')).slice(0, 24)), true);
         window.fetch = (...a) => { const answer = ask(...a); answer.then((r) => note(a[0] + ' ' + r.status), (e) => note(a[0] + ' ' + e)); return answer; };
         const ear = new EventSource('/api/feed'); ear.onopen = () => note('ear open'); ear.onerror = () => note('ear closed'); ear.onmessage = (m) => { const e = JSON.parse(m.data); if (e.kind !== 'text') note('news ' + e.seq + ' ' + e.kind); };
-        window.addEventListener('unhandledrejection', (e) => note('wrong: ' + e.reason))""")
+        window.addEventListener('unhandledrejection', (e) => note('wrong: ' + e.reason));
+        // What holds the page up: every drawing call that takes long, and every time that nothing moved.
+        window.held = []; const hold = (x) => { note(x); window.held.push(Math.round(performance.now()) + ' ' + x); };
+        for (const [what, kind] of [['2d', CanvasRenderingContext2D], ['gl', WebGL2RenderingContext], ['canvas', HTMLCanvasElement]]) for (const name of Object.getOwnPropertyNames(kind.prototype)) {
+          const was = Object.getOwnPropertyDescriptor(kind.prototype, name);
+          if (typeof was.value !== 'function' || name === 'constructor') continue;
+          kind.prototype[name] = function (...a) { const from = performance.now(), got = was.value.apply(this, a), took = performance.now() - from; if (took > 400) hold('SLOW ' + what + '.' + name + ' ' + Math.round(took) + ' ms, ' + (this.canvas ?? this).width + ' wide' + (a[0]?.width ? ' from ' + a[0].width + ' wide' : '')); return got; };
+        }
+        let beat = performance.now(), turn = beat, turns = 0;
+        setInterval(() => { const now = performance.now(); if (now - beat > 1000) hold('STILL ' + Math.round(now - beat) + ' ms'); beat = now; }, 100);
+        const tick = () => { const now = performance.now(); if (now - turn > 1500) hold('NO PICTURE ' + Math.round(now - turn) + ' ms'); turn = now; turns++; window.turns = turns; requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+        const of = document.createElement('canvas').getContext('webgl2'), more = of?.getExtension('WEBGL_debug_renderer_info');
+        window.chip = of ? of.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : of.RENDERER) : 'none';""")
+    print("graphics:", run("return window.chip"))
     recording = True
 
     # What went wrong once, put back for one click: a menu that closes as soon as the focus is gone.
@@ -131,7 +145,8 @@ try:
         window(words)
         if not line.startswith("Change"):
             shut()
-    for before, name in (("Bex", "Nora"), ("Nora", "Lena"), ("Lena", "Mina"), ("Mina", "Gina"), ("Gina", "Nina")):
+    names = ["Bex", "Nora", "Lena", "Mina", "Gina", "Rosa", "Vera", "Ida", "Uma", "Kira", "Nina"]
+    for before, name in zip(names, names[1:]):
         if before != "Bex":
             click("#chat .menu summary")
             click("#chat .menu button", "Change name, job or look")
@@ -230,6 +245,7 @@ try:
         window("")
         shut()
     print(f"{bad} faults" if bad else "Safari can do all of it.")
+    print("held up:", " / ".join(run("return window.held")) or "never", "| pictures:", run("return window.turns"), "in", run("return Math.round(performance.now() / 1000)"), "seconds")
 finally:
     if session:
         try:
