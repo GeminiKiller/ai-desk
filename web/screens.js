@@ -6,6 +6,7 @@ import { DESKS, DOING, LAYOUTS, layoutOf } from './world.js';
 import { SHOT } from './gl.js';
 import { planCard } from './plan.js';
 import { paintBoard } from './kanban.js';
+import { breakOf } from './run.js';
 import { dayOf, noon, weekday, fallsOn, nextDue, clock } from './dates.js';
 
 const flat = (app, s) => app.chat.names(withoutHandoffs(s, app.state.settings.boss)).replace(/[*_`#>|]/g, '').replace(/[ \t]+/g, ' ').trim();
@@ -16,12 +17,13 @@ export function workOf(app, p) {
   const own = s.chats[p.id] ?? [], room = s.chats.all ?? [];
   const theirs = (l) => l.who === p.id && ['say', 'pass', 'notes'].includes(l.kind);
   const last = [own.findLast(theirs), room.findLast(theirs)].filter(Boolean).sort((a, b) => b.at - a.at)[0] ?? null;
+  const off = breakOf(app, p.id);
   const inRoom = busy ? st.room : !!last && room.includes(last);
   // The message that this is an answer to.
   const until = busy ? own.length : own.indexOf(last);
   const ask = inRoom ? null : own.slice(0, Math.max(0, until)).findLast((l) => l.who !== p.id && l.kind !== 'trouble');
   const topic = inRoom && s.meeting ? room.findLast((l) => l.who === 'you')?.text : '';
-  const word = busy ? (st.draft ? 'Writing' : st.doing === DOING.working ? 'Working' : 'Thinking')
+  const word = off ? 'Coffee break' : busy ? (st.draft ? 'Writing' : st.doing === DOING.working ? 'Working' : 'Thinking')
     : { [DOING.ready]: 'Has an answer', [DOING.stuck]: 'Needs a look', [DOING.asks]: 'Needs you' }[st.doing] ?? (s.meeting?.who.includes(p.id) ? 'In a meeting' : 'Free');
   return { busy, word, st, last, inRoom, ask: ask?.text ?? topic ?? '', from: ask && ask.who !== 'you' ? app.known(ask.who)?.name : '', live: busy ? st.draft : '', steps: st.steps ?? [] };
 }

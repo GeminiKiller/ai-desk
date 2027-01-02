@@ -45,6 +45,7 @@ const THINGS = [
   [/^(?:new|add) (?:sop|s o p|procedure)$/, 'sop'],
   [/^(?:(?:wall|office|team) )?(?:calendar|calender|schedule|planner)$/, 'calendar'],
   [/^(?:the )?(?:can ?ban|kan ?ban|kanbans?|con ?ban)(?: ?boards?)?$|^(?:task|job|work|card) ?boards?$/, 'kanban'],
+  [/^(?:run|start|stop|work through) (?:the |our |my )?(?:(?:can|kan|con) ?ban )?(?:board|cards)$|^let (?:the team|them|everyone|everybody) (?:work|run)(?: through the board| by themselves| by itself)?$/, 'run'],
   [/^(?:notice ?boards?|notices?|office log|log)$/, 'board'], [/^(?:voice settings?|voice)$/, 'voice'], [/^settings?$/, 'settings'], [/^(?:re)?decorat(?:e|ing|ions?)(?: (?:the|our|my) office)?$/, 'decorate'],
   [/^(?:to[ -]?dos?(?:[ -]?list)?|action plan|job list|list of jobs|tasks?(?: list)?)$/, 'plan'],
   [/^(?:all )?(?:the )?(?:screens?|monitors?)(?: wall)?$|^wall of screens$|^every(?:one|body)s screens?$/, 'screens'], [/^(?:shared )?folder$/, 'folder'], [/^(?:all )?(?:shared )?(?:files|papers|documents)$|^(?:filing ?|file )?cabinet$/, 'files'],

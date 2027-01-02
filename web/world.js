@@ -84,7 +84,7 @@ export const HIT = { none: 255, freeDesk: 100, thing: 300, pet: 400, table: 201,
 // `screen` is someone's own, and after the twelve of those come their pictures on the wall.
 // The kinds of place in world/sets.blood.
 export const POST = { chair: 0, stand: 1, sofa: 2, bean: 3, mark: 4, camera: 5 };
-export const DOING = { idle: 0, thinking: 1, working: 2, talking: 3, ready: 4, stuck: 5, asks: 6 };
+export const DOING = { idle: 0, thinking: 1, working: 2, talking: 3, ready: 4, stuck: 5, asks: 6, coffee: 7 };
 
 export async function loadWorld(url) {
   const reply = await fetch(url);

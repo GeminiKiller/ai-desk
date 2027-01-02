@@ -14,6 +14,8 @@ pub shareable service Room {
     fn meet(text: str, who: Vec<str>, rounds: u64) -> str;
     /// Changes the to-do list. Returns what went wrong, or nothing.
     fn todo(act: str, ids: Vec<u64>, who: str, text: str) -> str;
+    /// Lets the team work through the board by itself, or stops that. Returns what went wrong, or nothing.
+    fn run(act: str, most: u64, checker: str, lead: str) -> str;
     /// Changes the calendar. Returns what went wrong, or nothing.
     fn calendar(act: str, r: Repeat) -> str;
     /// Says how this computer's clock runs.
@@ -142,6 +144,15 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
         }
         file_lines(dir, lines)
         if act == "answer" { let _ = save(std.path.join(dir, ".office/chats/notes.md"), notes) }
+        save_plan(state, dir)
+        publish(state)
+        trouble
+    }
+
+    fn run(act: str, most: u64, checker: str, lead: str) -> str {
+        let at = now_ms()
+        let (trouble, lines) = state.with { mut s => s.change_run(act, most, checker, lead, at) }
+        file_lines(dir, lines)
         save_plan(state, dir)
         publish(state)
         trouble
@@ -608,6 +619,19 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
             file_lines(dir, lines)
             save_plan(state, dir)
         }
+        // The next cards, if the team works through the board by itself.
+        let (moved, began) = state.with { mut s =>
+            let none: Vec<(str, Line)> = []
+            if s.closing || !s.looked { return (false, none) }
+            let seq = s.seq
+            s.look_at_clock(at)
+            let (_, lines) = s.drive(at)
+            (s.seq != seq, lines)
+        }
+        if moved {
+            file_lines(dir, began)
+            save_plan(state, dir)
+        }
         let spent: Option<Vec<u64>> = .None
         let work: Option<Work> = state.with { mut s =>
             if s.closing { return .None }
@@ -644,7 +668,7 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
     fn finish(job: Job, a: Answer) {
         let at = now_ms()
         let a = a.clone()
-        let writes = state.with { mut s => if job.kind.in_meeting() { false } else if s.person(job.who) is .Some(c) { c.can_write() } else { false } }
+        let writes = state.with { mut s => if job.kind.in_meeting() || job.kind is .Check { false } else if s.person(job.who) is .Some(c) { c.can_write() } else { false } }
         if writes {
             let folder = state.with { mut s => s.folder() }
             let whole = std.sys.Fs.resolve(folder) ?? ""
@@ -785,8 +809,17 @@ priv fn show_papers(state: std.sync.Mutex<State>, cabinet: std.sync.Mutex<Cabine
     state.with { mut s => if s.papers != text { s.papers = text.clone(); s.tell("\"kind\":\"papers\",\"papers\":$text") } }
 }
 
-/// Saves the to-do list if it has changed.
+/// Saves the to-do list and how a run stands, if they have changed, and files what a run left for the log.
 priv fn save_plan(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
+    let (run, log) = state.with { mut s =>
+        let run: Option<str> = if s.run_new { .Some(std.json.encode<Run>(s.run)) } else { .None }
+        let log: Vec<Entry> = s.unfiled.clone()
+        s.run_new = false
+        s.unfiled = []
+        (run, log)
+    }
+    if run is .Some(text) { let _ = save(std.path.join(dir, ".office/run.json"), text) }
+    for e in log { file_entry(dir, e) }
     let plan: Option<str> = state.with { mut s =>
         if !s.plan_new { return .None }
         s.plan_new = false
@@ -977,6 +1010,10 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
         // Whoever was busy with it when the office closed is not any more.
         if s.plan[i].state == "doing" { s.plan[i].state = "todo" }
     }
+    let run: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/run.json"))
+    s.run = std.json.decode<Run>(run ?? "{}") ?? Run {}
+    // It does not go on by itself when the office opens again, because nobody may be looking.
+    if s.run.on { s.run.on = false; s.run.why = "closed"; s.run_new = true }
     let pages: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/calendar.json"))
     s.calendar = load_calendar(pages ?? "{}")
     for r in s.calendar.jobs { if r.id > s.next { s.next = r.id } }
@@ -1039,7 +1076,7 @@ priv fn State.halt(mut s: State, who: str, at: u64) -> Vec<(str, Line)> {
     let kept: Vec<Job> = []
     let more = false
     for j in s.waiting {
-        let owed = j.kind is .Handoff || j.kind.in_meeting()
+        let owed = j.kind is .Handoff | .Check || j.kind.in_meeting()
         if j.who != who || owed { kept.push(j.clone()) }
         if j.who == who && owed { more = true }
         if j.who == who && !owed && j.round != 0 { s.mark_todo(j.round, "todo", at) }

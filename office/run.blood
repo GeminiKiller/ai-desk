@@ -1,0 +1,585 @@
+/// The office at work by itself. While a run is on, everyone who is free takes their next card from
+/// the board, a colleague checks what comes out, a card that failed gets a second try, and all of it
+/// stops at the number of answers you allowed. Nobody ticks off a card: you still do.
+///
+/// This file also knows about breaks: when an AI plan is used up, what was asked stays in the queue
+/// until the plan can be used again.
+namespace office
+
+@derive(std.Json)
+pub struct Run {
+    pub on: bool = false,
+    pub began: u64 = 0,
+    pub ended: u64 = 0,
+    /// After this many answers no new card is started. What has begun is still finished.
+    pub most: u64 = 20,
+    pub used: u64 = 0,
+    /// Who checks the work before you see it, or nothing.
+    pub checker: str = "",
+    /// Who hands out the cards with nobody's name on them, or nothing if those stay.
+    pub lead: str = "",
+    /// You said that nothing new should start.
+    pub last: bool = false,
+    /// Cards that were finished, and how often one was sent back.
+    pub did: u64 = 0,
+    pub back: u64 = 0,
+    /// Answers that failed, one after another.
+    pub fails: u64 = 0,
+    /// Why it ended, or is about to: `done`, `full`, `you`, `limit`, `paid`, `failed` or `closed`. And what went wrong.
+    pub why: str = "",
+    pub said: str = "",
+}
+
+/// An AI plan that is used up for now.
+@derive(std.Json)
+pub struct Break {
+    pub brain: str,
+    /// When it can be used again. `sure` if the AI said so, and not just our next try.
+    pub until: u64,
+    pub sure: bool = false,
+    pub said: str = "",
+    /// The time has come, and the team waits for you to say that it may go on.
+    pub over: bool = false,
+}
+
+/// How much of an AI plan is used, as the AI itself says. `span` is `session` or `week`.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Gauge { pub brain: str = "", pub span: str, pub used: u64, pub until: u64 }
+
+/// The most and the fewest answers that a run can be given.
+priv const MOST: u64 = 200
+/// Failures one after another before a run gives up, and tries for one card.
+priv const FAILS: u64 = 3
+pub const TRIES: u64 = 2
+/// When to try again if the AI does not say when its plan can be used again.
+priv const GUESS_MS: u64 = 1_800_000
+/// The longest answer that goes to the one who checks.
+priv const MAX_CHECKED: u64 = 14_000
+
+pub fn State.tell_run(mut s: State) {
+    s.run_new = true
+    s.tell("\"kind\":\"run\",\"run\":${std.json.encode<Run>(s.run)}")
+}
+
+pub fn State.tell_breaks(mut s: State) {
+    s.tell("\"kind\":\"breaks\",\"breaks\":${std.json.encode<Vec<Break>>(s.breaks)},\"gauges\":${std.json.encode<Vec<Gauge>>(s.gauges)},\"paying\":${s.paying}")
+}
+
+/// What you do with a run: `start` it, let the `last` cards finish, `halt` everything at once, `clear`
+/// the message about how it ended, or `wake` the team from a break. Returns what went wrong, or
+/// nothing, and the lines to file.
+pub fn State.change_run(mut s: State, act: str, most: u64, checker: str, lead: str, at: u64) -> (str, Vec<(str, Line)>) {
+    let lines: Vec<(str, Line)> = []
+    match act {
+        "start" => {
+            if s.run.on { return ("The team is at it already.", lines) }
+            if most == 0 || most > MOST { return ("Choose between 1 and $MOST answers.", lines) }
+            if !checker.is_empty() && s.person(checker) is .None { return ("Whoever should check is not here any more. Choose someone else.", lines) }
+            if !lead.is_empty() && s.person(lead) is .None { return ("Whoever should hand out the cards is not here any more.", lines) }
+            let some = false
+            let free = false
+            for i in 0..s.plan.len() {
+                if s.plan[i].state != "todo" { continue }
+                // Cards that were left alone in the last run get a new chance.
+                s.plan[i].tries = 0
+                s.plan[i].skip = false
+                if s.person(s.plan[i].who) is .Some(_) { some = true } else { free = true }
+            }
+            if !some && !free { return ("There is no card to start. Write one first.", lines) }
+            if !some && lead.is_empty() { return ("There is no name on any card. Say who does it, or let someone hand them out.", lines) }
+            s.run = Run { on: true, began: at, most, checker: checker.clone(), lead: lead.clone() }
+            s.tell_plan()
+            s.tell_run()
+            s.drive(at)
+        }
+        "last" => {
+            if s.run.on { s.run.last = true; s.tell_run() }
+            s.drive(at)
+        }
+        "halt" => {
+            if !s.run.on { return ("", lines) }
+            s.end_run("you", "", at)
+            let ids: Vec<u64> = []
+            for t in s.plan { if t.state == "doing" { ids.push(t.id) } }
+            s.change_todos("stop", ids, "", "", at)
+        }
+        "clear" => {
+            if !s.run.on { s.run.why = ""; s.tell_run() }
+            ("", lines)
+        }
+        "wake" => {
+            s.breaks = []
+            s.tell_breaks()
+            ("", lines)
+        }
+        _ => ("The office does not know how to do that.", lines),
+    }
+}
+
+/// The cards in the order in which they are taken: the urgent ones, those that are due, and the rest,
+/// each from top to bottom.
+pub fn State.in_turn(s: State, at: u64) -> Vec<u64> {
+    let today = day_of(s.calendar.zone, at)
+    let out: Vec<u64> = []
+    for step in 0..3 {
+        for t in s.plan {
+            if t.state != "todo" || t.skip || t.tries >= TRIES { continue }
+            let rank: u64 = if t.urgent { 0 } else if t.due != 0 && t.due <= today { 1 } else { 2 }
+            if rank == step { out.push(t.id) }
+        }
+    }
+    out
+}
+
+/// Gives everyone who is free their next card, and ends the run when there is nothing left to do.
+/// The office calls this all the time, so it changes nothing when nothing has changed.
+pub fn State.drive(mut s: State, at: u64) -> (str, Vec<(str, Line)>) {
+    let out: Vec<(str, Line)> = []
+    // Nobody works on cards while there is a meeting.
+    if !s.run.on || s.meet is .Some(_) { return ("", out) }
+    if s.run.fails >= FAILS { let said = s.run.said.clone(); s.wind_down("failed", said) }
+    let waits = false
+    let full = false
+    if !s.run.last {
+        for id in s.in_turn(at) {
+            let t = s.todo(id) ?? continue
+            let who = if t.who.is_empty() { s.run.lead.clone() } else { t.who.clone() }
+            let c = s.person(who) ?? continue
+            // Someone who waits for your answer, has a break or is busy comes back to their cards later.
+            if s.asked_about(who) != 0 || s.rests(c) || s.busy(who) { waits = true; continue }
+            if s.run.used + s.cards_waiting() >= s.run.most { full = true; break }
+            if t.who.is_empty() { for i in 0..s.plan.len() { if s.plan[i].id == id { s.plan[i].who = who.clone() } } }
+            let (wrong, lines) = s.start_todos([id], at, t.who.is_empty())
+            if !wrong.is_empty() { s.wind_down("limit", wrong); break }
+            for i in 0..s.plan.len() { if s.plan[i].id == id { s.plan[i].checker = s.run.checker.clone(); s.plan[i].tries = t.tries } }
+            for l in lines { out.push(l.clone()) }
+            s.tell_plan()
+        }
+    }
+    for t in s.plan { if t.state == "doing" { return ("", out) } }
+    if s.run.last {
+        if s.run.why.is_empty() { s.end_run("you", "", at) } else { let r = s.run.clone(); s.end_run(r.why, r.said, at) }
+    } else if full { s.end_run("full", "", at) } else if !waits { s.end_run("done", "", at) }
+    ("", out)
+}
+
+/// Answers for cards that wait for a worker to begin them.
+priv fn State.cards_waiting(s: State) -> u64 {
+    let n: u64 = 0
+    for j in s.waiting { if s.todo_of(j) != 0 { n += 1 } }
+    n
+}
+
+/// Starts nothing new any more. The run ends, and says why, when everyone has finished what they have.
+priv fn State.wind_down(mut s: State, why: str, said: str) {
+    if !s.run.on || s.run.last { return }
+    s.run.last = true
+    s.run.why = why.clone()
+    s.run.said = said.clone()
+    s.tell_run()
+}
+
+pub fn State.end_run(mut s: State, why: str, said: str, at: u64) {
+    if !s.run.on { return }
+    s.run.on = false
+    s.run.ended = at
+    s.run.why = why.clone()
+    s.run.said = said.clone()
+    s.tell_run()
+    let n = s.run.did
+    let e = s.record("run", "", "The team worked through the board by itself: $n ${if n == 1 { "card" } else { "cards" }} finished, ${s.run.used} ${if s.run.used == 1 { "answer" } else { "answers" }}", "", at)
+    s.unfiled.push(e)
+}
+
+/// An answer for a card begins. It counts for the run, whoever gives it.
+pub fn State.count_answer(mut s: State, job: Job) {
+    if !s.run.on || s.todo_of(job) == 0 { return }
+    s.run.used += 1
+    s.tell_run()
+}
+
+/// Work on a card did not succeed.
+pub fn State.failed(mut s: State, id: u64, why: str, at: u64) {
+    for i in 0..s.plan.len() {
+        if s.plan[i].id != id { continue }
+        s.plan[i].trouble = why.clone()
+        s.plan[i].tries += 1
+    }
+    s.mark_todo(id, "todo", at)
+    if !s.run.on { return }
+    s.run.said = why.clone()
+    // Without an AI that is signed in, the next try cannot go better.
+    s.run.fails = if why.contains("isn't signed in") { FAILS } else { s.run.fails + 1 }
+    s.tell_run()
+}
+
+/// Work on a card is finished: it goes to the one who checks, or to you. Returns the lines to file.
+pub fn State.hand_in(mut s: State, id: u64, me: Coworker, at: u64) -> Vec<(str, Line)> {
+    let out: Vec<(str, Line)> = []
+    let t = s.todo(id) ?? return out
+    if s.run.on { s.run.fails = 0 }
+    if t.checker.is_empty() || t.checker == me.id { s.hand_over(id, t.verdict, t.fine, at); return out }
+    let c = s.person(t.checker) ?? { s.unchecked(id, "Whoever should check this is not here any more.", at); return out }
+    if !s.fits(if s.costs(c) { 1 } else { 0 }, at) { s.unchecked(id, s.over_limit(), at); return out }
+    let (words, files) = s.work_on(t)
+    out.push((c.id.clone(), s.say(c.id, me.id, "${me.name} asked: Please check this before ${s.boss_name()} sees it.\n\n${t.text}", "ask", at)))
+    s.tell("\"kind\":\"visit\",\"who\":${js(me.id)},\"to\":${js(c.id)}")
+    let _ = s.queue(c.id, check_text(me, t.text, words, files, s.boss_name(), c.access != "talk", if t.again == 0 { "" } else { t.verdict }), .Check, id)
+    out
+}
+
+/// What somebody gave for a card, and the files that came of it.
+priv fn State.work_on(s: State, t: Todo) -> (str, Vec<str>) {
+    let words = ""
+    let files: Vec<str> = []
+    for c in s.chats {
+        if c.who != t.who { continue }
+        for l in c.lines {
+            if l.at < t.began { continue }
+            if l.who == t.who && l.kind == "say" { words = l.text.clone() }
+            for d in l.files { if d.act != "given" && !files.contains(d.path) { files.push(d.path.clone()) } }
+        }
+    }
+    if words.len() > MAX_CHECKED { words = "${words[0..words.floor_char_boundary(MAX_CHECKED)]}\n\n(The rest is left out here, because it is very long.)" }
+    (words, files)
+}
+
+/// The card is yours to look at now.
+priv fn State.hand_over(mut s: State, id: u64, verdict: str, fine: bool, at: u64) {
+    for i in 0..s.plan.len() {
+        if s.plan[i].id != id { continue }
+        s.plan[i].verdict = verdict.clone()
+        s.plan[i].fine = fine
+    }
+    if s.run.on { s.run.did += 1; s.tell_run() }
+    s.mark_todo(id, "ready", at)
+}
+
+/// Nobody looked at it, and the card says why.
+priv fn State.unchecked(mut s: State, id: u64, why: str, at: u64) {
+    for i in 0..s.plan.len() { if s.plan[i].id == id { s.plan[i].checker = "" } }
+    s.hand_over(id, why, false, at)
+}
+
+/// Someone has checked a card. `text` is what they said, and `bad` why there is no verdict. Work is
+/// sent back once. After that it is for you to decide. Returns the lines to file.
+pub fn State.checked(mut s: State, job: Job, text: str, bad: str, at: u64) -> Vec<(str, Line)> {
+    let out: Vec<(str, Line)> = []
+    let t = s.todo(job.round) ?? return out
+    // You stopped it, or its person has left.
+    if t.state != "doing" { return out }
+    let name = if s.person(job.who) is .Some(c) { c.name.clone() } else { "The one who should check" }
+    let (how, words) = verdict_in(text)
+    if !bad.is_empty() || words.is_empty() && how != "fine" {
+        s.unchecked(t.id, if bad.is_empty() { "$name gave no answer." } else { "$name could not do it. $bad" }, at)
+    } else {
+        out.push((t.who.clone(), s.say(t.who, job.who, plain_verdict(text), "team", at)))
+        s.tell("\"kind\":\"visit\",\"who\":${js(job.who)},\"to\":${js(t.who)}")
+        let c = s.person(t.who)
+        if how == "again" && t.again == 0 {
+            if c is .Some(p) {
+                if s.fits(if s.costs(p) { 1 } else { 0 }, at) {
+                    for i in 0..s.plan.len() { if s.plan[i].id == t.id { s.plan[i].again = 1; s.plan[i].verdict = words.clone(); s.plan[i].fine = false } }
+                    if s.run.on { s.run.back += 1; s.tell_run() }
+                    let _ = s.queue(p.id, again_text(name, words, s.boss_name(), p.access is "write" | "full"), .Ask, t.id)
+                    s.tell_plan()
+                    return out
+                }
+            }
+        }
+        s.hand_over(t.id, words, how == "fine", at)
+    }
+    let i = s.slot(t.who)
+    if s.status[i].doing == IDLE { s.set_doing(t.who, READY, "") }
+    out
+}
+
+/// What the first line of a check says, `fine`, `again` or nothing, and the words that go with it. A
+/// check that does not say plainly that the work is fine never counts as fine.
+pub fn verdict_in(text: str) -> (str, str) {
+    let how = ""
+    let rest: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = raw.replace("*", "").replace("`", "").trim().clone()
+        let low = std.text.ascii_lower_str(line)
+        if how.is_empty() && (low.starts_with("@fine") || low.starts_with("@again")) {
+            how = if low.starts_with("@fine") { "fine" } else { "again" }
+            let more = line[how.len() + 1..line.len()].trim().clone()
+            while more.starts_with(":") || more.starts_with(".") || more.starts_with(",") { more = more[1..more.len()].trim().clone() }
+            if !more.is_empty() { rest.push(more) }
+        } else { rest.push(raw.clone()) }
+    }
+    (how, std.text.join(rest, "\n").trim().clone())
+}
+
+/// A check as it stands in the chat.
+pub fn plain_verdict(text: str) -> str {
+    let (how, words) = verdict_in(text)
+    let first = match how { "fine" => "Checked, and it is fine.", "again" => "Checked, and it is not right yet.", _ => "Checked, but I cannot say that it is fine." }
+    "$first\n\n$words".trim().clone()
+}
+
+/// What the one who checks says in practice mode. Every third card goes back once, to show how that looks.
+pub fn State.check_script(s: State, job: Job) -> str {
+    let t = s.todo(job.round) ?? return "@fine"
+    let name = if s.person(t.who) is .Some(c) { c.name.clone() } else { "them" }
+    let end = "This is practice mode, so I have not really looked. Connect Claude or ChatGPT in Settings, and I will."
+    if t.again == 0 && t.id % 3 == 0 { return "@again: The day is missing, and that is the first thing people look for.\n\n$end" }
+    "@fine\n\nI read what $name gave, next to what you asked for. $end"
+}
+
+/// Whether `c` has to wait until their AI plan can be used again.
+pub fn State.rests(s: State, c: Coworker) -> bool {
+    if s.breaks.len() == 0 { return false }
+    let brain = s.brain_for(c)
+    for b in s.breaks { if b.brain == brain { return true } }
+    false
+}
+
+/// An AI plan is used up. `until` is in seconds since 1970, or 0 if the AI did not say.
+pub fn State.take_break(mut s: State, brain: str, until: u64, said: str, at: u64) {
+    // A minute later than they say, because two clocks are never quite the same.
+    let sure = until * 1000 > at && until * 1000 < at + 40 * DAY_MS
+    let b = Break { brain: brain.clone(), until: if sure { until * 1000 + 60_000 } else { at + GUESS_MS }, sure, said: said.clone() }
+    let kept: Vec<Break> = []
+    for x in s.breaks { if x.brain != brain { kept.push(x.clone()) } }
+    kept.push(b)
+    s.breaks = kept
+    s.tell_breaks()
+}
+
+/// Ends the breaks whose time has come, or says that they are over if you want to be asked first.
+pub fn State.look_at_clock(mut s: State, at: u64) {
+    let kept: Vec<Break> = []
+    let new = false
+    for b in s.breaks {
+        let x = b.clone()
+        if at >= x.until && !x.over {
+            new = true
+            if s.settings.resume { continue }
+            x.over = true
+        }
+        kept.push(x)
+    }
+    if !new { return }
+    s.breaks = kept
+    s.tell_breaks()
+}
+
+/// Claude says with each answer whether it still comes out of the plan or costs extra. A run ends when
+/// that starts, because nobody is looking. Started again after that, it goes on.
+pub fn State.look_at_bill(mut s: State, paid: bool) {
+    if paid == s.paying { return }
+    s.paying = paid
+    if paid { s.wind_down("paid", "") }
+    s.tell_breaks()
+}
+
+/// Remembers how much of a plan is used.
+pub fn State.read_gauges(mut s: State, brain: str, gauges: Vec<Gauge>) {
+    if gauges.len() == 0 { return }
+    let kept: Vec<Gauge> = []
+    for g in s.gauges {
+        let new = false
+        for x in gauges { if g.brain == brain && g.span == x.span { new = true } }
+        if !new { kept.push(g.clone()) }
+    }
+    for g in gauges { let x = g.clone(); x.brain = brain.clone(); kept.push(x) }
+    if kept == s.gauges { return }
+    s.gauges = kept
+    s.tell_breaks()
+}
+
+priv fn hand(id: str, role: str, desk: u32, access: str = "read") -> Coworker { Coworker.parse(id, "---\nname: $id\nrole: $role\ndesk: $desk\naccess: $access\n---\n") }
+
+priv fn at_work() -> State {
+    let s = State.new("/office")
+    s.looked = true
+    s.tools.claude_ready = true
+    s.team = [hand("ann", "Builder", 0, "write"), hand("bob", "Writer", 1), hand("otto", "Checker", 2, "write")]
+    s
+}
+
+/// A card that has to be there.
+priv fn State.at(s: State, id: u64) -> Todo { s.todo(id) ?? Todo { id: 0, who: "gone", text: "" } }
+
+/// Lets the next one in the queue answer with `text`, and hands out what comes after it. Returns who it was.
+priv fn answer(mut s: State, text: str, at: u64) -> str {
+    let (job, _, _) = s.take() ?? return "nobody"
+    let _ = s.settle(job, Answer { text: text.clone(), done: true }, at)
+    let _ = s.drive(at)
+    job.who.clone()
+}
+
+test "a run hands out the cards, has them checked, sends one back once, and ends by itself" {
+    let s = at_work()
+    let a = s.add_todo("ann", "Paint", "", "", 1)
+    let b = s.add_todo("ann", "Sweep", "", "", 1)
+    let c = s.add_todo("bob", "Write", "", "", 1)
+    let _ = s.change_todos("urgent", [b], "", "yes", 1)
+    assert s.plan[0].id == b && s.in_turn(1) == [b, a, c]
+    let (wrong, lines) = s.change_run("start", 20, "otto", "", 2)
+    // One card each, and the urgent one first.
+    assert wrong == "" && lines.len() == 2 && s.at(b).state == "doing" && s.at(a).state == "todo" && s.at(c).state == "doing"
+    assert answer(mut s, "Swept.", 3) == "ann" && s.at(b).state == "doing"
+    assert s.status[s.slot("ann")].doing != READY
+    // Ann goes on with her next card while Otto looks at the first.
+    assert s.at(a).state == "doing"
+    assert answer(mut s, "Written: 12 cakes.", 4) == "bob"
+    let (job, otto, _) = s.take() ?? return
+    assert job.kind == JobKind.Check && otto.access == "read" && job.text.contains("Swept.") && job.text.contains("@again:")
+    let out = s.settle(job, Answer { text: "@again: The corner is missing.\nI compared it with the job.", done: true }, 5)
+    assert out[1].0 == "ann" && out[1].1.kind == "team" && out[1].1.text.starts_with("Checked, and it is not right yet.")
+    assert s.run.back == 1 && s.at(b).state == "doing" && s.at(b).again == 1
+    assert answer(mut s, "Painted.", 6) == "ann"
+    // Bob's check, then the corner, and the two checks that are left.
+    let (job, _, _) = s.take() ?? return
+    assert job.who == "otto" && job.text.contains("12 cakes")
+    let _ = s.settle(job, Answer { text: "**@fine**\nI counted them.", done: true }, 7)
+    assert s.at(c).state == "ready" && s.at(c).fine && s.at(c).verdict == "I counted them." && s.status[s.slot("bob")].doing == READY
+    let (job, _, _) = s.take() ?? return
+    assert job.who == "ann" && job.text.contains("The corner is missing.")
+    let _ = s.settle(job, Answer { text: "Swept the corner too.", done: true }, 8)
+    assert answer(mut s, "I like it, mostly.", 9) == "otto"
+    // Without a plain yes it is not fine, and it does not go back a second time.
+    assert s.at(a).state == "ready" && !s.at(a).fine && s.run.on
+    assert answer(mut s, "@again: Still not.", 10) == "otto"
+    assert s.at(b).state == "ready" && !s.at(b).fine && s.at(b).verdict == "Still not."
+    assert !s.run.on && s.run.why == "done" && s.run.did == 3 && s.run.used == 8 && s.unfiled.len() == 1
+}
+
+test "a run starts nothing new after the answers you allowed, and nothing that you stopped" {
+    let s = at_work()
+    for n in 0..4 { let _ = s.add_todo("ann", "Job $n", "", "", 1) }
+    let _ = s.change_run("start", 2, "", "", 2)
+    let _ = answer(mut s, "One.", 3)
+    let _ = answer(mut s, "Two.", 4)
+    assert !s.run.on && s.run.why == "full" && s.plan[2].state == "todo" && s.waiting.len() == 0
+    // A card that you stop stays where it is, and the next one is taken.
+    let _ = s.change_run("start", 9, "", "", 5)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.change_todos("stop", [s.plan[2].id], "", "", 6)
+    let _ = s.settle(job, Answer { text: "Half", done: true }, 7)
+    let _ = s.drive(8)
+    assert s.plan[2].state == "todo" && s.plan[3].state == "doing"
+    let _ = s.change_run("last", 0, "", "", 9)
+    assert s.run.on
+    let _ = answer(mut s, "Four.", 10)
+    assert !s.run.on && s.run.why == "you" && s.plan[3].state == "ready"
+    let (none, _) = s.change_run("start", 0, "", "", 11)
+    assert none != ""
+}
+
+test "a card that fails gets a second try, and three failures in a row end the run" {
+    let s = at_work()
+    let _ = s.add_todo("ann", "Paint", "", "", 1)
+    let _ = s.add_todo("ann", "Sweep", "", "", 1)
+    let _ = s.change_run("start", 20, "otto", "", 2)
+    for n in 0..3 {
+        let (job, _, _) = s.take() ?? return
+        assert job.text.contains(if n < 2 { "Paint" } else { "Sweep" })
+        let _ = s.settle(job, Answer { trouble: "No line.", done: true }, 3)
+        let _ = s.drive(4)
+    }
+    assert !s.run.on && s.run.why == "failed" && s.run.said == "No line." && s.plan[0].trouble == "No line." && s.plan[0].tries == 2
+    // Nobody is asked again when the AI is not signed in.
+    let _ = s.change_run("start", 20, "", "", 5)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { trouble: plain_trouble("Not logged in"), done: true }, 6)
+    let _ = s.drive(7)
+    assert !s.run.on && s.run.used == 1
+}
+
+test "cards without a name are handed out by one person, and someone who waits for you is left alone" {
+    let s = at_work()
+    let _ = s.add_todo("", "Count", "", "", 1)
+    let (wrong, _) = s.change_run("start", 20, "", "", 2)
+    assert wrong != "" && !s.run.on
+    let _ = s.add_todo("bob", "Write", "", "", 1)
+    let _ = s.add_todo("bob", "Draw", "", "", 1)
+    let _ = s.change_run("start", 20, "", "ann", 2)
+    let (job, _, _) = s.take() ?? return
+    assert job.who == "ann" && job.text.contains("Nobody's name was on this job") && s.plan[0].who == "ann"
+    let _ = s.settle(job, Answer { text: "Counted.", done: true }, 3)
+    assert answer(mut s, "@you: which colour?", 4) == "bob"
+    // Bob has a card left, so the run waits for your answer.
+    assert s.run.on && s.plan[1].state == "asks" && s.plan[2].state == "todo"
+    let _ = s.take_message("bob", "Blue", false, 5)
+    let _ = answer(mut s, "Written.", 6)
+    assert s.plan[1].state == "ready" && s.plan[2].state == "doing"
+}
+
+test "a used-up plan is a break, and the work goes on where it was" {
+    let s = at_work()
+    let id = s.add_todo("ann", "Paint", "", "", 1)
+    let _ = s.change_run("start", 20, "", "", 2)
+    let (job, _, _) = s.take() ?? return
+    let a = Answer { trouble: plain_trouble("You've hit your session limit · resets 3:45pm"), limit: true, until: 7200, done: true }
+    let out = s.settle(job, a, 3_600_000)
+    assert out.len() == 1 && out[0].1.kind == "trouble" && out[0].1.text.contains("3:45pm") && s.at(id).state == "doing"
+    assert s.breaks[0].sure && s.breaks[0].until == 7_260_000 && s.take() is .None
+    let _ = s.drive(3_600_001)
+    assert s.run.on && !s.call_meeting("Hello", ["bob"], 1, 3_600_002).0.is_empty()
+    // What you ask meanwhile waits too.
+    let _ = s.take_message("bob", "Hi", false, 3_600_003)
+    assert s.take() is .None
+    // You are asked first, unless you said that they may go on by themselves.
+    s.look_at_clock(7_259_999)
+    assert !s.breaks[0].over
+    s.look_at_clock(7_260_000)
+    assert s.breaks[0].over && s.take() is .None
+    let _ = s.change_run("wake", 0, "", "", 7_260_001)
+    let (job, _, _) = s.take() ?? return
+    assert job.who == "ann" && job.text.contains("Paint")
+    // The AI does not say how long this time. It is tried again later, without telling it twice.
+    s.settings.resume = true
+    assert s.settle(job, Answer { trouble: "x", limit: true, done: true }, 8_000_000).len() == 0
+    assert !s.breaks[0].sure
+    s.look_at_clock(8_000_000 + GUESS_MS)
+    assert s.breaks.len() == 0
+    let _ = answer(mut s, "Painted.", 9_999_999)
+    assert s.at(id).state == "ready"
+}
+
+test "a check says fine only when it says so" {
+    assert verdict_in("@fine\nAll good.") == ("fine", "All good.")
+    assert verdict_in("**@again:** The sum is 12.\n\nI added it up.") == ("again", "The sum is 12.\n\nI added it up.")
+    assert verdict_in("Looks fine to me.") == ("", "Looks fine to me.")
+    assert verdict_in("Let me see.\n@Fine.") == ("fine", "Let me see.")
+    assert plain_verdict("Looks fine to me.").starts_with("Checked, but I cannot say")
+}
+
+test "a card that you removed comes back where it was" {
+    let s = at_work()
+    let a = s.add_todo("ann", "One", "", "", 1)
+    let b = s.add_todo("ann", "Two", "", "", 1)
+    let c = s.add_todo("bob", "Three", "", "", 1)
+    let _ = s.change_todos("due", [b], "", "20455", 1)
+    let _ = s.change_todos("drop", [a, b], "", "", 2)
+    assert s.plan.len() == 1
+    let (wrong, _) = s.change_todos("undrop", [a, b], "", "", 3)
+    assert wrong == "" && s.plan[0].id == a && s.plan[1].id == b && s.plan[2].id == c && s.plan[1].due == 20455
+    let (wrong, _) = s.change_todos("undrop", [a], "", "", 4)
+    assert wrong != "" && s.plan.len() == 3
+    // You can have a finished card checked at any time, but not by the one who made it.
+    let _ = s.start_todos([c], 5)
+    let _ = answer(mut s, "Done.", 6)
+    assert !s.change_todos("check", [c], "bob", "", 7).0.is_empty()
+    assert s.change_todos("check", [c], "otto", "", 7).0 == "" && s.at(c).state == "doing"
+    assert answer(mut s, "@fine", 8) == "otto"
+    assert s.at(c).state == "ready" && s.at(c).fine
+}
+
+test "a run ends when answers begin to cost extra, and goes on if you start it again" {
+    let s = at_work()
+    let a = s.add_todo("ann", "Paint", "", "", 1)
+    let b = s.add_todo("ann", "Sweep", "", "", 1)
+    let _ = s.change_run("start", 20, "", "", 2)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "Painted.", done: true, paid: 2 }, 3)
+    let _ = s.drive(3)
+    assert s.paying && !s.run.on && s.run.why == "paid" && s.at(a).state == "ready" && s.at(b).state == "todo"
+    let (wrong, _) = s.change_run("start", 20, "", "", 4)
+    assert wrong == "" && answer(mut s, "Swept.", 5) == "ann"
+    assert s.run.why == "done" && s.at(b).state == "ready"
+}

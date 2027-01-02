@@ -10,6 +10,7 @@ import { boardDialog } from './board.js';
 import { handbookDialog, sopDialog } from './handbook.js';
 import { talk, closeCard, voiceDialog } from './voice.js';
 import { planDialog, planCard } from './plan.js';
+import { breakCard, breakOf } from './run.js';
 import { Screens, screenDialog, screensDialog } from './screens.js';
 import { Decor } from './decorate.js';
 import { newsCard } from './open.js';
@@ -147,6 +148,17 @@ function hear(e) {
     chat.planned();
     screens?.touch();
     document.dispatchEvent(new CustomEvent('plan'));
+  } else if (e.kind === 'run') {
+    s.run = e.run;
+    card();
+    document.dispatchEvent(new CustomEvent('run'));
+  } else if (e.kind === 'breaks') {
+    Object.assign(s, { breaks: e.breaks, gauges: e.gauges, paying: !!e.paying });
+    breakCard(app);
+    for (const id of cards.keys()) show(id);
+    chat.planned();
+    screens?.all();
+    document.dispatchEvent(new CustomEvent('run'));
   } else if (e.kind === 'on') {
     app.status(e.who).todo = e.todo;
     document.dispatchEvent(new CustomEvent('work', { detail: e.who }));
@@ -212,7 +224,7 @@ function take(s) {
       seated.set(p.desk, look);
       world?.add(p.desk, p.looks, !first && !known);
     }
-    world?.doing(p.desk, app.status(p.id).doing);
+    world?.doing(p.desk, seen(p.id));
   }
   for (const desk of seated.keys()) if (!here.has(desk)) { seated.delete(desk); world?.dismiss(desk); }
   world?.binders((s.about ? 1 : 0) + s.sops.length);
@@ -228,6 +240,7 @@ function take(s) {
   tellTime(app);
   dueCard(app);
   newsCard(app);
+  breakCard(app);
   document.dispatchEvent(new CustomEvent('office', { detail: s }));
   document.dispatchEvent(new CustomEvent('trial'));
 }
@@ -296,6 +309,7 @@ function card() {
   todo.count.replaceChildren(open ? String(open) : icon('list'));
   todo.text.textContent = text;
   todo.root.dataset.yours = yours > 0;
+  todo.root.dataset.run = !!app.state.run?.on;
   if (!todo.root.isConnected) $('cards').prepend(todo.root);
 }
 
@@ -321,7 +335,9 @@ for (const n of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventList
 // A job on the calendar goes on only while you look at what comes of it.
 function saw(id) { for (const r of app.state.calendar.jobs) if (r.who === id && r.unseen) { r.unseen = 0; app.quiet('seen', { who: id }); return; } }
 
-const WORDS = ['', 'Thinking', 'Working', 'Replying', 'Has an answer', 'Needs a look', 'Needs you'];
+const WORDS = ['', 'Thinking', 'Working', 'Replying', 'Has an answer', 'Needs a look', 'Needs you', 'Coffee break'];
+// What somebody is seen to do. Whoever has to wait for the AI plan has a coffee.
+const seen = (id) => (breakOf(app, id) ? DOING.coffee : app.status(id).doing);
 
 function show(id) {
   const c = cards.get(id), st = app.status(id);
@@ -329,11 +345,12 @@ function show(id) {
   const p = app.person(id), mine = app.open === id && here();
   if (mine && st.doing !== DOING.thinking) saw(id);
   if (mine && (st.doing === DOING.ready || st.doing === DOING.stuck)) { st.doing = 0; screens?.touch(id); app.quiet('seen', { who: id }); }
-  c.stamp.textContent = WORDS[st.doing] || (app.state.meeting?.who.includes(id) ? 'In a meeting' : '');
-  c.root.dataset.doing = st.doing;
+  const look = seen(id);
+  c.stamp.textContent = WORDS[look] || (app.state.meeting?.who.includes(id) ? 'In a meeting' : '');
+  c.root.dataset.doing = look;
   c.button.setAttribute('aria-current', app.open === id);
   c.button.title = st.step || '';
-  world?.doing(p.desk, st.doing);
+  world?.doing(p.desk, look);
   const waiting = app.state.team.filter((q) => [DOING.ready, DOING.asks].includes(app.status(q.id).doing)).length;
   document.title = `${waiting ? `(${waiting}) ` : ''}${officeName(app.state)}`;
 }
@@ -443,12 +460,15 @@ function label(now) {
     if (off) continue;
     t.root.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     t.root.style.zIndex = Math.round(1000 - far * 10);
-    t.root.dataset.doing = st.doing;
+    const pause = breakOf(app, p.id);
+    t.root.dataset.doing = pause ? DOING.coffee : st.doing;
     const done = said.get(p.id);
     let text = '';
     if (app.open !== p.id) {
       if (st.room && on?.writing && on.now.includes(p.id)) text = 'Writing the notes';
       else if (st.draft) text = crowd ? '…' : tail(st.draft);
+      // The card in the corner says until when. Seven times the same bubble would only be in the way.
+      else if (pause) text = '';
       else if (st.doing === DOING.working) text = st.step || 'Working';
       else if (st.doing === DOING.thinking) text = '…';
       else if (!crowd && p.id === newest) text = headOf(done.text);
@@ -652,9 +672,10 @@ function dialog(build, { wide = false, closed } = {}) {
   ending?.();
   d.className = wide === true ? 'wide' : wide || '';
   const shut = () => d.close();
-  d.replaceChildren(build(shut), el('button', { type: 'button', class: 'shut', 'aria-label': 'Close', on: { click: shut } }, icon('close')));
+  const told = d.contains(noteBox) && noteBox.className;
+  d.replaceChildren(build(shut), el('button', { type: 'button', class: 'shut', 'aria-label': 'Close', on: { click: shut } }, icon('close')), ...(told ? [noteBox] : []));
   ending = () => { ending = null; app.preview = null; closed?.(); };
-  d.onclose = () => ending?.();
+  d.onclose = () => { document.body.append(noteBox); ending?.(); };
   if (!d.open) d.showModal();
   // Start at the heading, so that nothing looks pressed and a phone keeps its keyboard down.
   const top = d.querySelector('[autofocus]') ?? d.querySelector('h2');
@@ -671,13 +692,18 @@ function hire(desk) {
 function connect() { settingsDialog(app); }
 function settings() { settingsDialog(app); }
 
+// A short message at the top. An open window lies over everything else, so the message goes into it.
+// `more` is a button with what it does, such as Undo.
 let hush = 0;
-function note(text, bad = false) {
-  const n = $('note');
-  n.textContent = text;
+const noteBox = $('note');
+function note(text, bad = false, more) {
+  const n = noteBox, d = $('dialog'), home = d.open ? d : document.body;
+  if (n.parentElement !== home) home.append(n);
+  const gone = () => { n.className = ''; };
+  n.replaceChildren(text, ...(more ? [el('button', { type: 'button', on: { click: () => { gone(); more[1](); } } }, more[0])] : []));
   n.className = bad ? 'on bad' : 'on';
   clearTimeout(hush);
-  hush = setTimeout(() => { n.className = ''; }, 3500 + text.length * 45);
+  hush = setTimeout(gone, (more ? 9000 : 3500) + text.length * 45);
 }
 
 $('brain').addEventListener('click', () => { if (app.state.settings.welcomed) settings(); else welcomeDialog(app); });
@@ -693,6 +719,7 @@ function go(what) {
   if (what === 'board') boardDialog(app);
   if (what === 'plan') planDialog(app);
   if (what === 'kanban') planDialog(app, 'board');
+  if (what === 'run') { planDialog(app, 'board'); if (!app.state.run?.on) document.querySelector('#dialog .rungo').click(); }
   if (what === 'calendar') calendarDialog(app);
   if (what === 'screens') screensDialog(app);
   if (what === 'settings') settings();

@@ -42,7 +42,7 @@ The tag is also the number of the version: `install/pack.sh` writes it in a file
 
 ### A version to show people
 
-`preview/build.sh ./ai-desk` makes `dist/preview`, which works on any web host. `preview/office.js` and `preview/papers.js` do the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files on a computer in it: what the team makes there is kept in the browser.
+`preview/build.sh ./ai-desk` makes `dist/preview`, which works on any web host. `preview/office.js`, `preview/papers.js` and `preview/work.js` do the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files on a computer in it: what the team makes there is kept in the browser.
 
 It remembers the office in the browser. As a claude.ai artifact that may use `db` and `user`, it also keeps it in the account of whoever is looking, so that it is there on their other devices (`preview/account.js`):
 
@@ -112,6 +112,21 @@ The board is another view of the same list, not a second one (`web/kanban.js`). 
 5. The order is the order in the file. In the preview each card that was moved also carries a number for its place, so that other devices show the same order (`placeIn` in `preview/account.js`).
 
 In the 3D office the board hangs before the back wall, and the page paints it again when something changes (`paintBoard`). On the trading floor the screen in the middle shows it. A card flies from there to the desk when a job starts, and back when it waits for you (`office_card` in `world/exports.blood`). A job from the calendar flies from the calendar.
+
+### Running the board
+
+"Run the board" makes the office press the buttons that you would press (`office/run.blood`). It is the same list, and a run ends with cards under "Waiting for you", never under "Done".
+
+1. The office looks at the board all the time. Whoever is free gets their next card: the urgent ones, then those that are due today or late, then from top to bottom. Each person does one card at a time. Nobody starts a card while they wait for your answer, while there is a meeting, or during a break. Nobody starts a card again that you stopped or took back during the run.
+2. A card with nobody's name goes to the one who hands out cards, if you allow that. They pass it on or do it.
+3. When a card is finished, the one who checks gets the job, the answer and the names of the files. They may open files, but not change them. They must begin with `@fine` or `@again: what has to change`. An answer without one of these never counts as fine. Work goes back once. After that it is yours, with what they said on the card.
+4. If an answer fails, the card goes back to `todo` with the reason and gets a second try. Three failures one after another, or an AI that is not signed in, end the run.
+5. A run counts every answer that is begun for a card, also by helpers and for checks. At your number nothing new is started. The daily limit in Settings counts as well. A run also winds down when Claude says that answers cost extra now (`isUsingOverage`), and the page says so.
+6. The run is in `.office/run.json`. If the office is closed meanwhile, the run ends, and the page offers to go on.
+
+The log says how many cards and answers it was.
+
+**When the plan is used up.** Claude Code says so in its last message ("You've hit your session limit", [Errors](https://code.claude.com/docs/en/errors#youve-hit-your-session-limit)), and sends the time when it can be used again. Codex sends `usageLimitExceeded` and the same kind of time ([Codex app-server](https://learn.chatgpt.com/docs/app-server.md), "Errors" and "Rate limits (ChatGPT)"). The question goes back to the front of the queue and nobody on that AI starts anything. A minute after that time they go on, or the page asks you first. If no time was sent, the office tries again after half an hour. A meeting ends, because nobody would wait at the table. Claude also says how full the plan is with each answer, and the page shows that before you start a run.
 
 ## The calendar
 
@@ -201,7 +216,7 @@ On Mac and Linux the file also holds your `PATH`, because a program that opens b
 
 ## The log and the reset
 
-`.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, meeting, change to the handbook, company that moves in, reset and undo. Nothing in the office removes lines from it, a reset included.
+`.office/log.jsonl` gets one line for each time someone joins, changes or is fired, and for each new skill, notice, meeting, run of the board, change to the handbook, company that moves in, reset and undo. Nothing in the office removes lines from it, a reset included.
 
 The first time the office opens, it copies `team/`, `bench/` and `skills/` to `.office/first/`. A reset moves today's files to a dated folder in `.office/aside/` and puts that copy in their place. Undoing it swaps the two. Another company moving in works the same way, with its own files in place of that copy (`office/companies.blood`). The people who were here wait in `bench/`, and only the last reset or move can be undone. Each move either happens in full or is taken back, and the shared folder is not part of it (`office/reset.blood`). Old folders in `.office/aside/` are never deleted for you, so clear them out by hand if they get in the way.
 

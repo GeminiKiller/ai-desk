@@ -2,8 +2,10 @@
 // job, to stop it, to tick it off or to give it to somebody, and each of these has a button too.
 // While you drag, every column says what a drop there does, before anything happens.
 import { el, icon, prose, plain, questionIn } from './kit.js';
+import { DOING } from './world.js';
 import { cost, answerBox, autoTick, people } from './plan.js';
 import { workOf } from './screens.js';
+import { badges, breakOf, breakWords, checkerOf, removeCards, runPanel, verdict, whenFields } from './run.js';
 
 const finger = matchMedia('(pointer: coarse)'), calm = matchMedia('(prefers-reduced-motion: reduce)');
 const MOST = 30;
@@ -46,9 +48,12 @@ export function may(app, t, to) {
 // How a job goes that somebody is busy with.
 function going(app, t) {
   const on = app.state.team.filter((p) => app.status(p.id).todo === t.id), own = on.find((p) => p.id === t.who), p = own ?? on[0];
-  if (!p) return 'Next in line';
+  const off = breakOf(app, (p ?? app.person(t.who))?.id), c = t.checker && t.checker !== t.who && app.person(t.checker);
+  if (off) return breakWords(off);
+  if (!p) return c && app.status(t.who).doing !== DOING.thinking ? `Waits for ${c.name} to check it` : 'Next in line';
+  if (c && p === c) return `${c.name} checks it ...`;
   const w = workOf(app, p), words = w.word === 'Working' && w.steps.length ? w.steps.at(-1) : w.word;
-  return `${own ? '' : `${p.name} helps: `}${words} ...`;
+  return `${own ? (t.again ? `Puts right what ${c?.name ?? 'the check'} found: ` : '') : `${p.name} helps: `}${words} ...`;
 }
 
 export function boardView(app, leave) {
@@ -68,7 +73,7 @@ export function boardView(app, leave) {
   };
 
   function inside(t) {
-    const here = !!app.person(t.who), you = t.who === 'you', drop = does('Remove', () => call('drop', t), 'link');
+    const here = !!app.person(t.who), you = t.who === 'you', drop = does('Remove', () => { typed = null; open = 0; return removeCards(app, [t.id]); }, 'link');
     if (t.state === 'todo') {
       const box = el('textarea', { value: t.text, rows: 2, maxLength: 8000, 'aria-label': 'What has to be done', data: { f: 'text' }, on: { input: () => { save.hidden = box.value.trim() === t.text; } } });
       const keep = async () => { if (box.value.trim() !== t.text) await call('edit', t, { text: box.value.trim() }); };
@@ -79,20 +84,20 @@ export function boardView(app, leave) {
       const first = s().plan.find((x) => x.state === 'todo');
       return [asking === t.id
         ? el('div', { class: 'kbpick' }, el('div', { class: 'kbtext' }, prose(app.chat.names(t.text))), el('b', {}, 'Who does it?'), el('div', {}, s().team.map((p) => el('button', { type: 'button', title: p.name, on: { click: async () => { asking = open = 0; try { await call('give', t, { who: p.id }); await call('start', t); } catch { /* the office has said why */ } } } }, app.face(p, 88), el('span', {}, p.name)))))
-        : [el('label', {}, el('span', {}, 'What'), box), el('label', {}, el('span', {}, 'Who'), who)],
+        : [el('label', {}, el('span', {}, 'What'), box), el('label', {}, el('span', {}, 'Who'), who), whenFields(app, t)],
       el('div', { class: 'kbacts' }, asking !== t.id && does('Start', async () => { await keep(); await start(t); }, 'go'), save, first && first.id !== t.id && does('To the top', async () => { await keep(); await app.call('todo', { act: 'place', ids: [t.id, first.id] }); }, 'link'), drop)];
     }
-    const talk = here && button('Open the chat', () => go(t), 'link');
+    const talk = here && button('Open the chat', () => go(t), 'link'), c = app.person(s().run?.checker) && s().run.checker !== t.who ? app.person(s().run.checker) : checkerOf(app, t.who);
     if (t.state === 'doing') return [el('div', { class: 'kbacts' }, does('Stop', () => call('stop', t)), talk)];
     if (t.state === 'done') return [el('div', { class: 'kbacts' }, does('Put it back', () => call('open', t)), talk, drop)];
-    return [el('div', { class: 'kbacts' }, !you && does('Put it back', () => call('open', t), 'link'), t.state === 'ready' && here && does('Do it again', () => start(t), 'link'), drop)];
+    return [el('div', { class: 'kbacts' }, !you && does('Put it back', () => call('open', t), 'link'), t.state === 'ready' && here && c && does(`Let ${c.name} check it${t.verdict || t.fine ? ' again' : ''}`, () => call('check', t, { who: c.id })), t.state === 'ready' && here && does('Do it again', () => start(t), 'link'), drop)];
   }
 
   function card(t) {
     const p = app.known(t.who), you = t.who === 'you', up = open === t.id, by = you && app.known(t.by)?.name;
     const question = t.state === 'asks' && !you ? (s().chats[t.who] ?? []).filter((l) => l.who === t.who).map((l) => questionIn(l.text, s().settings.boss)).filter(Boolean).at(-1) : '';
     const note = [t.from && `From the meeting: ${t.from}`, t.cal > 0 && 'From the calendar', t.state !== 'todo' && since(t.moved)].filter(Boolean).join(' · ');
-    const acts = up ? [] : t.state === 'todo' ? [does('Start', () => start(t), 'go')]
+    const acts = up && t.state === 'todo' ? [] : t.state === 'todo' ? [does('Start', () => start(t), 'go')]
       : t.state === 'asks' ? [you ? does('No answer needed', () => call('done', t), 'link') : button('Answer', () => go(t), 'go'), !you && does('Tick off', () => call('done', t))]
         : t.state === 'ready' ? [button('Look at it', () => go(t), 'go'), does('Tick off', () => call('done', t))] : [];
     return el('li', { class: 'kbcard', data: { id: t.id, state: t.state, open: up } },
@@ -101,12 +106,12 @@ export function boardView(app, leave) {
           el('b', {}, you ? `A question for you${by ? `, from ${by}` : ''}` : nameIn(app, t), p && !you && !app.person(t.who) && el('small', {}, ' has left')),
           t.state === 'done' && icon('check')),
         !up && el('span', { class: 'kbtext' }, plain(app.chat.names(t.text))),
-        note && el('span', { class: 'kbnote' }, note)),
+        badges(t), note && el('span', { class: 'kbnote' }, note)),
       up && t.state !== 'todo' && el('div', { class: 'kbtext' }, prose(app.chat.names(t.text))),
       t.state === 'doing' && el('p', { class: 'kblive' }, going(app, t)),
-      question && el('p', { class: 'asks' }, question), t.state === 'ready' && el('p', { class: 'kbready' }, `${p?.name ?? 'They'} has finished`),
+      question && el('p', { class: 'asks' }, question), t.state === 'ready' && el('p', { class: 'kbready' }, `${p?.name ?? 'They'} has finished`), verdict(app, t, up),
       you && t.state === 'asks' && answerBox(app, t),
-      up && inside(t), acts.length > 0 && el('div', { class: 'kbacts' }, acts));
+      acts.length > 0 && el('div', { class: 'kbacts' }, acts), up && inside(t));
   }
 
   // Opens a card, or closes it and keeps what you changed on it.
@@ -166,7 +171,7 @@ export function boardView(app, leave) {
       none.hidden = mine.length > 0;
       const fit = mine.filter((t) => app.person(t.who));
       tools.replaceChildren(...(c.id === 'todo' && fit.length > 1 ? [does(`Start all ${fit.length}`, async () => { await typed?.keep(); await app.call('todo', { act: 'start', ids: fit.map((t) => t.id) }); }), el('small', {}, cost(app, fit))]
-        : c.id === 'done' && mine.length ? clearing ? [el('b', {}, mine.length === 1 ? 'Remove this card for good?' : `Remove these ${mine.length} cards for good?`), does('Remove', async () => { clearing = false; await app.call('todo', { act: 'drop', ids: mine.map((t) => t.id) }); }, 'bad'), button('Keep', () => { clearing = false; paint(); })]
+        : c.id === 'done' && mine.length ? clearing ? [el('b', {}, mine.length === 1 ? 'Remove this card for good?' : `Remove these ${mine.length} cards for good?`), does('Remove', async () => { clearing = false; await removeCards(app, mine.map((t) => t.id)); }, 'bad'), button('Keep', () => { clearing = false; paint(); })]
           : [button('Clear this column', () => { clearing = true; paint(); parts.done.tools.scrollIntoView({ block: 'nearest' }); parts.done.tools.querySelector('button').focus({ preventScroll: true }); }, 'link')] : []));
       list.replaceChildren(...shown.map((t) => {
         seen.add(t.id);
@@ -293,9 +298,10 @@ export function boardView(app, leave) {
   document.addEventListener('keydown', escape, true);
 
   const live = () => { for (const t of s().plan) if (t.state === 'doing') { const p = nodes.get(t.id)?.node.querySelector('.kblive'), words = going(app, t); if (p && p.textContent !== words) p.textContent = words; } };
+  const run = runPanel(app), all_of_it = () => { run.paint(); paint(); };
   return {
-    node: [strip, cols], paint, live,
-    plan: () => { heard(); paint(); },
+    node: [run.node, strip, cols], button: run.button, paint: all_of_it, live: () => { run.paint(); live(); },
+    plan: () => { heard(); all_of_it(); },
     hint: finger.matches ? 'Hold a card for a moment to drag it.' : 'Drag a card to a column, or onto a face.',
     // What you changed on an open card is kept when the window closes.
     close: () => { document.removeEventListener('keydown', escape, true); typed?.keep().catch(() => {}); },
@@ -320,6 +326,7 @@ export function paintBoard(app, g, W, H, { sign, body, wrap, dark }) {
     mine.slice(0, rows).forEach((t, i) => {
       const y = top + 4 + i * (row + 6), w = col - pad * 2, p = app.known(t.who), last = i === rows - 1 && mine.length > rows;
       if (last) { g.fillStyle = P.dim; g.font = `600 ${dark ? 22 : 28}px ${sign}`; g.fillText(`and ${mine.length - i} more`, x + pad, y + row * 0.5 + 8); return; }
+      if (t.urgent && c.id !== 'done') { g.fillStyle = TONE.yours; g.fillRect(x + pad - 4, y, 4, row); }
       if (!dark) { g.fillStyle = '#1b3a3526'; g.fillRect(x + pad + 2, y + 3, w, row); }
       g.fillStyle = NOTE[c.id] ?? P.card; g.fillRect(x + pad, y, w, row);
       const size = row - 10;

@@ -8,7 +8,7 @@
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
   const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes', 'notebooks', 'calendar'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], decor: ['decor'], settings: ['settings'] };
   const WORDS = { chats: 'chats, notebooks and calendar', team: 'team and skills', company: 'handbook', decor: 'decoration and pets', settings: 'settings and notice' };
-  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', notebooks: {}, calendar: { zone: [], jobs: [] }, about: '', sops: [], company: '', decor: { set: false }, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false } });
+  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', notebooks: {}, calendar: { zone: [], jobs: [] }, about: '', sops: [], company: '', decor: { set: false }, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false, resume: false } });
   const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
   const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5, ASKS = 6;
   const system = /Win/.test(navigator.userAgent) ? 'windows' : /Mac/.test(navigator.userAgent) ? 'mac' : 'linux';
@@ -21,7 +21,7 @@
   const goesBy = (p, word) => p.id === word || [p.name, ...(p.was ?? [])].some((n) => n.toLowerCase() === word);
 
   // What is kept in this browser between visits.
-  const put = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, calendar: s.calendar, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next, marks: account?.marks() })); } catch { /* private window, or full */ } };
+  const put = () => { try { localStorage.setItem(KEY, JSON.stringify({ run: s.run, settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, calendar: s.calendar, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next, marks: account?.marks() })); } catch { /* private window, or full */ } };
   const keep = () => { put(); account?.changed(); };
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
@@ -32,7 +32,7 @@
     firms = box.companies ?? []; pool = box.pool ?? []; delete box.companies; delete box.pool;
     for (const p of [...box.team, ...box.bench, ...firms.flatMap((c) => c.team)]) p.access = 'talk';
     first = structuredClone(box);
-    const old = kept(), none = { meeting: null, log: [], spent: [], undo: null }, { makeAccount, renumber, placeIn: place } = await import('./account.js');
+    const old = kept(), none = { meeting: null, log: [], spent: [], undo: null, run: {}, breaks: [], gauges: [], bin: [] }, { makeAccount, renumber, placeIn: place } = await import('./account.js');
     placeIn = place;
     if (old && !old.marks) renumber(old);
     s = { ...fresh(), status: {}, ...none, ...box, ...old };
@@ -40,6 +40,8 @@
     s.settings = { ...fresh().settings, ...s.settings };
     next = s.next ?? 0;
     papers.settle();
+    // A run ends with the page, and you can start it again.
+    if (s.run.on) Object.assign(s.run, { on: false, why: 'closed' });
     // Whoever was busy when the page closed is not any more, and whoever asked you something still waits.
     for (const t of s.plan) if (t.state === 'doing') t.state = 'todo';
     for (const p of s.team) if (waits(p.id)) status(p.id).doing = ASKS;
@@ -102,8 +104,13 @@
 
   const papers = window.makePapers({ get s() { return s; }, id: number, record }, { tell, keep, person, status });
 
+  const team = window.makeRun({ get s() { return s; }, cardsWaiting: () => waiting.filter((j) => todoOf(j)).length }, {
+    tell, tellPlan: () => tellPlan(), tellRunSaved: keep, person, brain, costs: (id) => costs(id), fits: (n) => fits(n), overLimit: () => overLimit(), say: (...a) => say(...a), queue: (...a) => queue(...a), mark: (...a) => mark(...a), record: (...a) => record(...a),
+    busy: (id) => running.has(id) || waiting.some((j) => j.who === id), askedAbout: (id) => askedAbout(id), startTodos: (...a) => startTodos(...a), stopTodos: (all) => { for (const t of all) stopTodo(t); }, saw: (id) => { if (status(id).doing === IDLE) doing(id, READY); }, rest: () => turn(),
+  });
+
   const view = () => ({
-    ...s, papers: papers.cards(), notebooks: papers.books(), ticket: 'preview', shelf: undefined, notes: undefined, past: s.shelf.map(({ lines, ...p }) => ({ ...p, lines: lines.length })), meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, account: window.claude?.use ? account.where : '', system, folder: '', office: '', using: using(), signing_in: false,
+    ...s, papers: papers.cards(), notebooks: papers.books(), ticket: 'preview', shelf: undefined, notes: undefined, bin: undefined, past: s.shelf.map(({ lines, ...p }) => ({ ...p, lines: lines.length })), meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, account: window.claude?.use ? account.where : '', system, folder: '', office: '', using: using(), signing_in: false,
     tools: { claude: sample ? 'here' : '', claude_ready: !!sample, claude_note: 'Uses your own Claude account. It asks you once.', codex: '', chatgpt: '', chatgpt_ready: false, looked },
     brains: Object.fromEntries(s.team.map((p) => [p.id, brain(p)])),
   });
@@ -111,7 +118,7 @@
   function doing(who, n) { const st = status(who); if (st.doing === n) return; st.doing = n; tell({ kind: 'doing', who, doing: n, step: '', room: st.room }); }
 
   // Which job of the to-do list somebody is busy with, or 0.
-  const todoOf = (job) => (job.kind === 'ask' || job.kind === 'wrap' ? job.round : job.kind === 'handoff' ? job.round.todo : 0) || 0;
+  const todoOf = (job) => (['ask', 'wrap', 'check'].includes(job.kind) ? job.round : job.kind === 'handoff' ? job.round.todo : 0) || 0;
   function setOn(who, todo) { const st = status(who); if (st.todo === todo) return; st.todo = todo; tell({ kind: 'on', who, todo }); }
 
   function say(chat, who, text, kind, more = {}) {
@@ -143,14 +150,15 @@
   }
 
   // Either all of them fit under the limit, or none is started.
-  function startTodos(ids) {
+  function startTodos(ids, open = false) {
     const ready = s.plan.filter((t) => ids.includes(t.id) && t.state === 'todo' && person(t.who));
     if (!ready.length) return 'There is nobody at work for that job. Give it to someone else first.';
     if (!fits(ready.reduce((n, t) => n + costs(t.who), 0))) return overLimit();
     const name = s.settings.boss || 'the person who runs the office';
     for (const t of ready) {
       say(t.who, 'you', t.cal ? `From the calendar:\n\n${t.text}` : t.from ? `From the meeting about "${t.from}":\n\n${t.text}` : t.text, 'say');
-      queue(t.who, `${t.cal ? `Today is ${days.longDay(days.dayOf(Date.now()))}, and it is time for this job. ${name} put it on the office calendar, so it may come back. If you did it before, build on the last time, and say what is new or different` : t.from ? `This is your job from the meeting about "${t.from}"` : `${name} put this job on the to-do list for you`}:\n\n${t.text}\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only ${name} can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end.`, 'ask', t.id);
+      queue(t.who, `${t.cal ? `Today is ${days.longDay(days.dayOf(Date.now()))}, and it is time for this job. ${name} put it on the office calendar, so it may come back. If you did it before, build on the last time, and say what is new or different` : t.from ? `This is your job from the meeting about "${t.from}"` : `${name} put this job on the to-do list for you`}:\n\n${t.text}${t.urgent ? '\n\nIt is urgent.' : ''}${t.due ? `\n\nIt has to be ready by ${days.longDay(t.due)}.` : ''}${open ? "\n\nNobody's name was on this job, so it came to you. If someone else on the team fits it better, pass it on to them. If you are the best one for it, do it yourself." : ''}\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only ${name} can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end.`, 'ask', t.id);
+      Object.assign(t, { began: Date.now(), checker: '', verdict: '', fine: false, again: 0, trouble: '', tries: 0, skip: false });
       mark(t.id, 'doing');
     }
     return '';
@@ -247,6 +255,7 @@
     for (let i = rounds.length - 1; i >= 0; i--) if (rounds[i].todo === t.id) rounds.splice(i, 1);
     for (const j of freed) if (!running.has(j.who) && !waiting.some((x) => x.who === j.who)) doing(j.who, IDLE);
     for (const [, stop] of writing) stop.abort();
+    t.skip = true;
     if (!writing.some(([who]) => who === t.who)) mark(t.id, 'todo');
   }
 
@@ -265,6 +274,24 @@
       if (!t) return 'That job is not on the list any more.';
       if (t.state !== 'todo') return 'This job has started already, so the words stay as they are. Say in the chat what should be different.';
       t.text = text.trim();
+      tellPlan();
+      return '';
+    }
+    if (act === 'due' || act === 'urgent') {
+      const t = s.plan.find((x) => ids.includes(x.id));
+      if (!t) return 'That job is not on the list any more.';
+      if (act === 'due') t.due = Number(text) || 0; else t.urgent = text === 'yes';
+      const top = s.plan.find((x) => x.state === 'todo');
+      if (t.urgent && act === 'urgent' && t.state === 'todo' && top !== t) s.plan = placeIn(s.plan, t.id, top.id, number);
+      tellPlan();
+      return '';
+    }
+    if (act === 'check') return team.check(ids, who);
+    if (act === 'undrop') {
+      const back = s.bin.filter(([, t]) => ids.includes(t.id) && !s.plan.some((x) => x.id === t.id)).reverse();
+      if (!back.length) return 'That card cannot be brought back any more.';
+      for (const [place, t] of back) s.plan = [...s.plan.slice(0, place), t.state === 'asks' && t.who !== 'you' ? { ...t, state: 'ready' } : t, ...s.plan.slice(place)];
+      s.bin = s.bin.filter(([, t]) => !ids.includes(t.id));
       tellPlan();
       return '';
     }
@@ -292,12 +319,15 @@
     if (act === 'give' && who && !person(who)) return 'Nobody here by that name.';
     const mine = s.plan.filter((t) => ids.includes(t.id));
     if (mine.some((t) => t.state === 'doing')) return 'Somebody is working on that. Stop them first.';
+    if (act === 'drop') s.bin = [...s.bin, ...mine.map((t) => [s.plan.filter((x) => !mine.includes(x)).filter((x) => s.plan.indexOf(x) < s.plan.indexOf(t)).length, { ...t }])].slice(-200);
     for (const t of mine) {
+      const was = t.state;
       if (t.state === 'asks' && t.who !== 'you') { say(t.who, 'you', 'No answer needed.', 'end'); handDown(t.who); }
       if (act === 'drop') s.plan = s.plan.filter((x) => x !== t);
       if (act === 'done') { turnTo(t, 'done'); sawWork(t.who); }
-      if (act === 'open') turnTo(t, t.who === 'you' ? 'asks' : 'todo');
+      if (act === 'open') { turnTo(t, t.who === 'you' ? 'asks' : 'todo'); t.skip = true; }
       if (act === 'give') { t.who = who; turnTo(t, 'todo'); }
+      if (t.state !== was) Object.assign(t, { verdict: '', fine: false, trouble: '' });
     }
     tellPlan();
     return '';
@@ -346,7 +376,7 @@
   function turn() {
     for (let i = 0; i < waiting.length;) {
       const job = waiting[i];
-      if (running.has(job.who)) { i++; continue; }
+      if (running.has(job.who) || (person(job.who) && team.rests(person(job.who)))) { i++; continue; }
       waiting.splice(i, 1);
       const p = person(job.who);
       if (p) work(job, p);
@@ -362,6 +392,7 @@
     if (st.room !== inRoom(job.kind)) { st.room = !st.room; st.doing = IDLE; }
     doing(job.who, THINKING);
     if (job.kind === 'turn' || job.kind === 'notes') job.text = meetingWords(job);
+    team.counted(todoOf(job));
     if (costs(job.who)) { s.spent = [...s.spent, Date.now()].filter((t) => t > Date.now() - DAY); tell({ kind: 'spent', spent: s.spent }); keep(); }
     const show = (raw) => {
       if (stop.signal.aborted) return;
@@ -373,18 +404,32 @@
       doing(job.who, TALKING);
       tell({ kind: 'text', who: job.who, text: more });
     };
-    let text = '', trouble = '';
+    let text = '', trouble = '', used = false;
     try {
       text = brain(p) === 'claude' ? await think(job, p, show, stop.signal) : await practise(job, p, show, stop.signal);
     } catch (e) {
       text = st.draft;
+      used = e?.code === 'rate_limited';
       trouble = { not_granted: 'You said no to using Claude here, so I can only follow my script. Open Settings and choose practice mode, or reload the page to be asked again.', rate_limited: 'Claude says this is too many messages for now. Wait a few minutes and try again.' }[e?.code] ?? `Something went wrong. ${e?.message ?? ''}`;
     }
     // The office was reset while this one was on its way.
     if (running.get(job.who) !== stop) return;
     running.delete(job.who);
-    settle(job, p, text.trim(), stop.signal.aborted ? '' : trouble, stop.signal.aborted);
+    if (used && !stop.signal.aborted && person(job.who)) hold(job, trouble); else settle(job, p, text.trim(), stop.signal.aborted ? '' : trouble, stop.signal.aborted);
     turn();
+    team.drive();
+  }
+
+  // Claude takes no more messages for now. What they were asked stays on their desk until it does.
+  function hold(job, trouble) {
+    team.pause('claude', trouble);
+    status(job.who).draft = '';
+    setOn(job.who, 0);
+    if (inRoom(job.kind)) { say('all', job.who, trouble, 'trouble'); if (!job.over) { say('all', job.who, 'The meeting stopped, because Claude takes no more messages for now.', 'end'); endMeeting(); } doing(job.who, waiting.some((j) => j.who === job.who) ? THINKING : IDLE); return; }
+    if (!job.held) say(job.who, job.who, `${trouble}\n\nI keep this on my desk and do it once Claude can be used again.`, 'trouble');
+    job.held = true;
+    waiting.unshift(job);
+    doing(job.who, THINKING);
   }
 
   async function think(job, p, show, signal) {
@@ -448,6 +493,7 @@
     const other = s.team.find((q) => q.id !== p.id);
     if (job.kind === 'ask' && p.id === 'marlo' && other) text += `\n\nHere's how passing work along looks.\n\n@${other.id}: say hello and tell us what you do.`;
     if (job.kind === 'turn' || job.kind === 'notes') text = meetingScript(job, p);
+    else if (job.kind === 'check') text = team.script(job);
     else if (job.wrong) text = `Thanks for telling me. An AI would do it again now, the way you want it. I can only show you what comes after that: a lesson for next time, if you say yes to it.\n\nThis is practice mode: I'm following a script, not thinking.\n\n@lesson: ${job.wrong.replace(/\s+/g, ' ')}`;
     else if (job.kind === 'ask' && !papers.cards().some((d) => d.path === EXAMPLE)) text += `\n\nI put an example page on my desk, so you can see how finished work arrives.\n\n@file: ${EXAMPLE}\n\`\`\`\n${examplePage(p)}\n\`\`\``;
     await wait(900);
@@ -486,6 +532,8 @@
     // The meeting was ended while they spoke.
     if (job.over) { doing(job.who, waiting.some((j) => j.who === job.who) ? THINKING : IDLE); return; }
     const kind = job.kind === 'notes' ? 'notes' : job.kind === 'turn' && isPass(text) ? 'pass' : 'say';
+    const whole = text;
+    if (job.kind === 'check' && text && !trouble) text = team.plainVerdict(text);
     const got = inRoom(job.kind) ? { text, files: [], noted: [] } : papers.take(job.who, text);
     const lesson = got.lesson && !trouble && !stopped && job.kind !== 'handoff' ? papers.suggest(job.who, got.lesson) : 0;
     text = got.text || (lesson ? 'Noted.' : got.files.length ? `It is ready: ${got.files.map((f) => `\`${f.path}\``).join(', ')}` : '');
@@ -512,11 +560,13 @@
     }
     if (job.kind === 'handoff') answered(job, p.name, text || trouble || 'No answer: they were stopped.');
     if (inRoom(job.kind)) turnOver(job, text, !!trouble);
+    if (job.kind === 'check') team.checked(job, whole, stopped ? 'They were stopped.' : trouble);
     const more = waiting.some((j) => j.who === job.who);
     const own = job.kind === 'ask' || job.kind === 'wrap', asks = own && !stopped && !trouble && !!questionIn(text);
     // While teammates work on it, the job is not finished.
-    if (own && job.round && (!given.length || trouble)) mark(job.round, stopped || trouble ? 'todo' : asks ? 'asks' : 'ready');
-    doing(job.who, more ? THINKING : trouble ? STUCK : asks && !given.length ? ASKS : stopped ? IDLE : askedAbout(job.who) || (!own && waits(job.who)) ? ASKS : own ? READY : IDLE);
+    let quiet = false;
+    if (own && job.round && (!given.length || trouble)) { if (stopped) mark(job.round, 'todo'); else if (trouble) team.failed(job.round, trouble); else if (asks) mark(job.round, 'asks'); else quiet = team.handIn(job.round, p); }
+    doing(job.who, more ? THINKING : trouble ? STUCK : asks && !given.length ? ASKS : stopped ? IDLE : askedAbout(job.who) || (!own && waits(job.who)) ? ASKS : own && !quiet ? READY : IDLE);
   }
 
   // The meeting room, as in office/meeting.blood.
@@ -672,6 +722,7 @@
   function missed(job) {
     const name = s.bench.find((q) => q.id === job.who)?.name ?? job.who;
     if (job.kind === 'handoff') answered(job, name, `No answer: ${name} no longer works here.`);
+    if (job.kind === 'check') team.checked(job, '', 'They do not work here any more.');
     if (inRoom(job.kind) && !job.over) { if (job.kind === 'standup') quickOver(); else nextTurn(); }
   }
 
@@ -689,6 +740,8 @@
 
   // Stops everything. Answers still on their way are thrown away.
   function downTools() {
+    team.end('you');
+    s.bin = [];
     waiting.length = rounds.length = 0;
     const busy = [...running.values()];
     running.clear();
@@ -768,7 +821,8 @@
       status(who).doing = waits(who) ? ASKS : IDLE;
       return changed();
     },
-    todo: changeTodos,
+    todo: (m) => { const wrong = changeTodos(m); team.drive(); return wrong; },
+    run: (m) => team.change(m),
     calendar: changeCalendar,
     zone({ zone }) { s.calendar.zone = zone; tellCalendar(); return ''; },
     seen({ who }) { sawWork(who); if ([READY, STUCK].includes(status(who).doing)) doing(who, IDLE); return ''; },

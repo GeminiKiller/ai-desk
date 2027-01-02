@@ -29,6 +29,7 @@ priv const SHOWN_RULES: str = "sandbox allow-scripts allow-modals; default-src '
 @derive(std.Json) priv struct Meet { text: str, who: Vec<str>, rounds: u64 = 1 }
 @derive(std.Json) priv struct Who { who: str }
 @derive(std.Json) priv struct Jobs { act: str, ids: Vec<u64> = [], who: str = "", text: str = "" }
+@derive(std.Json) priv struct Runs { act: str, most: u64 = 0, checker: str = "", lead: str = "" }
 @derive(std.Json) priv struct Dated { act: str, job: Repeat }
 @derive(std.Json) priv struct Clock { zone: Vec<Shift> }
 @derive(std.Json) priv struct Again { who: str, at: u64 }
@@ -169,6 +170,7 @@ priv fn call(name: str, body: [u8], dir: str) -> str needs { Room, std.sys.Env, 
         }
         "meet" => { let m = std.json.decode_bytes<Meet>(body) ?? return bad; Room.meet(m.text, m.who, m.rounds) }
         "todo" => { let m = std.json.decode_bytes<Jobs>(body) ?? return bad; Room.todo(m.act, m.ids, m.who, m.text) }
+        "run" => { let m = std.json.decode_bytes<Runs>(body) ?? return bad; Room.run(m.act, m.most, m.checker, m.lead) }
         "calendar" => { let m = std.json.decode_bytes<Dated>(body) ?? return bad; Room.calendar(m.act, m.job) }
         "zone" => { let m = std.json.decode_bytes<Clock>(body) ?? return bad; Room.zone(m.zone) }
         "resume" => { let m = std.json.decode_bytes<Again>(body) ?? return bad; Room.resume(m.who, m.at) }

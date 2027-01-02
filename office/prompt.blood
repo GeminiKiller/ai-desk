@@ -138,9 +138,10 @@ pub fn handoff_text(from: Coworker, ask: str) -> str {
 
 /// The message that goes with a job from the to-do list. Nobody watches while it is done, so it has
 /// to end in something finished, or in a question.
-pub fn todo_text(text: str, from: str, boss: str, day: str = "") -> str {
+pub fn todo_text(text: str, from: str, boss: str, day: str = "", due: str = "", urgent: bool = false, open: bool = false) -> str {
     let origin = if !day.is_empty() { "Today is $day, and it is time for this job. $boss put it on the office calendar, so it may come back. If you did it before, build on the last time, and say what is new or different" } else if from.is_empty() { "$boss put this job on the to-do list for you" } else { "This is your job from the meeting about \"$from\"" }
-    "$origin:\n\n$text\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only $boss can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end."
+    let when = "${if urgent { "\n\nIt is urgent." } else { "" }}${if due.is_empty() { "" } else { "\n\nIt has to be ready by $due." }}${if open { "\n\nNobody's name was on this job, so it came to you. If someone else on the team fits it better, pass it on to them. If you are the best one for it, do it yourself." } else { "" }}"
+    "$origin:\n\n$text$when\n\nDo it now, as far as you can. Give the finished result itself, not a plan for it, and say plainly which part you could not do or check. If a part depends on something only $boss can decide or knows, do the rest first, and then ask for it with one line that starts with @you: at the end."
 }
 
 /// A message that came with files. `words` is what the page could read out of the documents, for an
@@ -155,6 +156,21 @@ pub fn given_text(text: str, files: Vec<str>, words: str, reads: bool) -> str {
 /// A message that corrects an answer. `about` says which one.
 pub fn fix_text(text: str, about: str, writes: bool) -> str {
     "$text\n\n(This is a correction of $about. Do it again so that it is right, and give the whole result, not only what changed.${if writes { " If the result is a file, change that file." } else { "" }} Do not defend the old one, and do not say sorry more than once. If what I say is mistaken, tell me so in one sentence and why. If the same could go wrong another time, suggest a lesson with one line that starts with @lesson: at the very end.)"
+}
+
+/// What the one who checks hears about a colleague's work. `before` is what they said last time, if
+/// they sent it back.
+pub fn check_text(from: Coworker, ask: str, answer: str, files: Vec<str>, boss: str, reads: bool, before: str) -> str {
+    let out = "${from.name} (${from.role}) has done a job for $boss. You check it before $boss sees it.\n\n# The job\n\n$ask\n\n# What ${from.name} gave\n\n${if answer.is_empty() { "Nothing in words." } else { answer }}\n\n"
+    if files.len() > 0 { out = "${out}Files that came with it, in the shared folder: ${std.text.join(files, ", ")}. ${if reads { "Open them and look at what is really in them." } else { "You cannot open files here, so say that you have not seen them." }}\n\n" }
+    if !before.is_empty() { out = "${out}# What you said last time\n\n$before\n\nSee whether that is right now. Raise something new only if it is a real mistake.\n\n" }
+    out = "${out}# Your check\n\nLook for what would cost or embarrass $boss: something asked for that is missing, a number that does not add up, a fact without a source, a claim that the files do not bear out. Work it out again yourself where you can, and trust nothing because it sounds good. Taste is no reason to send work back. Do not repair it, and do not change any file.\n\n"
+    "${out}Begin your answer with one of these two lines, and nothing before it:\n@fine\n@again: what has to change, in one to three sentences\n\nAfter that line, say in 80 words at most what you checked and how, and what you could not check. If you could not check something that matters, it is not fine."
+}
+
+/// What somebody hears when a colleague has sent their work back.
+pub fn again_text(name: str, words: str, boss: str, writes: bool) -> str {
+    "$name has checked your work before $boss sees it, and it is not right yet:\n\n$words\n\nPut it right and give the whole result again, not only what changed.${if writes { " If the result is a file, change that file." } else { "" }} If $name is mistaken, keep it as it was, and say in one sentence why. Do not mention the check apart from that."
 }
 
 /// A message that was spoken. The answer is read aloud, and some words may have been misheard.

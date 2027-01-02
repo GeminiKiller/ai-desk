@@ -4,6 +4,7 @@
 import { el, icon, prose, questionIn } from './kit.js';
 import { DOING } from './world.js';
 import { boardView } from './kanban.js';
+import { badges, breakOf, breakWords, removeCards, runPanel, verdict } from './run.js';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -19,7 +20,7 @@ const GROUPS = [
 export function planCard(s) {
   const n = Object.fromEntries(GROUPS.map((g) => [g.id, s.plan.filter(g.of).length]));
   const open = n.yours + n.todo + n.doing;
-  return { open, yours: n.yours, text: n.yours ? `${n.yours} ${n.yours === 1 ? 'needs' : 'need'} you` : n.doing ? `${n.doing} being done` : n.todo ? `${n.todo} to start` : 'Nothing open' };
+  return { open, yours: n.yours, text: n.yours ? `${n.yours} ${n.yours === 1 ? 'needs' : 'need'} you` : s.run?.on ? 'Working by itself' : n.doing ? `${n.doing} being done` : n.todo ? `${n.todo} to start` : 'Nothing open' };
 }
 
 // What `ids` take from the AI plan, in words.
@@ -62,18 +63,19 @@ export function planDialog(app, view) {
 
 function kanbanDialog(app) {
   let board = null;
-  const on = { plan: () => board.plan(), office: () => board.paint(), work: () => board.live() };
+  const on = { plan: () => board.plan(), office: () => board.paint(), work: () => board.live(), run: () => board.paint() };
   const closed = () => { for (const [n, fn] of Object.entries(on)) document.removeEventListener(n, fn); board.close(); };
   app.dialog((close) => {
     board = boardView(app, close);
     board.paint();
-    return el('div', { class: 'sheet board' }, el('div', { class: 'kbtop' }, el('h2', {}, 'Kanban board'), views(app, 'board'), el('p', {}, board.hint)), board.node);
+    return el('div', { class: 'sheet board' }, el('div', { class: 'kbtop' }, el('h2', {}, 'Kanban board'), views(app, 'board'), el('p', {}, board.hint), board.button), board.node);
   }, { wide: 'kanban', closed });
   for (const [n, fn] of Object.entries(on)) document.addEventListener(n, fn);
 }
 
 function listDialog(app) {
-  const s = () => app.state, act = (what, t, more) => app.quiet('todo', { act: what, ids: [t.id], ...more });
+  const s = () => app.state, act = (what, t, more) => app.quiet('todo', { act: what, ids: [t.id], ...more }), run = runPanel(app);
+  const drop = (t) => removeCards(app, [t.id]).catch(() => {});
   const list = el('div', { class: 'groups' }), rows = new Map();
   let shut = null, late = s().plan.filter((t) => t.state === 'done').length > 0 && s().plan.every((t) => t.state === 'done');
 
@@ -88,21 +90,22 @@ function listDialog(app) {
     const buttons = {
       asks: you ? [b('No answer needed', () => act('done', t), 'link')] : [b('Answer', () => go(t), 'go'), tick],
       ready: [b('Look at it', () => go(t), 'go'), tick],
-      todo: [here && b('Start', (e) => { e.target.disabled = true; app.call('todo', { act: 'start', ids: [t.id] }).catch(() => { e.target.disabled = false; }); }, 'go'), people(app, t.who, (who) => act('give', t, { who }), t.who ? '' : 'Nobody yet'), b('Remove', () => act('drop', t), 'link')],
+      todo: [here && b('Start', (e) => { e.target.disabled = true; app.call('todo', { act: 'start', ids: [t.id] }).catch(() => { e.target.disabled = false; }); }, 'go'), people(app, t.who, (who) => act('give', t, { who }), t.who ? '' : 'Nobody yet'), b('Remove', () => drop(t), 'link')],
       doing: [b('See how it goes', () => go(t))],
-      done: [b('Put it back', () => act('open', t), 'link'), b('Remove', () => act('drop', t), 'link')],
+      done: [b('Put it back', () => act('open', t), 'link'), b('Remove', () => drop(t), 'link')],
     }[t.state];
     return el('li', { data: { state: t.state } },
       p ? app.face(p, 88) : el('span', { class: t.who ? 'mark' : 'mark free' }, you ? '?' : ''),
       el('div', {},
         el('b', {}, you ? `A question for you${by ? `, from ${by}` : ''}` : `${p?.name ?? (t.who || 'Nobody yet')}${here || !t.who ? '' : ' has left'}`,
           t.state === 'asks' && !you && el('em', {}, 'needs your answer'), t.state === 'ready' && el('em', { class: 'good' }, 'has finished')),
-        prose(app.chat.names(t.text)), asks && el('p', { class: 'asks' }, asks), t.from && el('i', {}, `From the meeting: ${t.from}`), t.cal > 0 && el('i', {}, 'From the calendar'),
+        prose(app.chat.names(t.text)), asks && el('p', { class: 'asks' }, asks), t.from && el('i', {}, `From the meeting: ${t.from}`), t.cal > 0 && el('i', {}, 'From the calendar'), badges(t), verdict(app, t, false),
         you && t.state === 'asks' && answerBox(app, t)),
       el('div', { class: 'acts' }, buttons));
   }
 
   function paint() {
+    run.paint();
     const seen = new Set(), at = document.activeElement;
     const part = (g) => {
       const todos = s().plan.filter(g.of);
@@ -138,14 +141,14 @@ function listDialog(app) {
     what.focus();
   } } }, what, who, el('button', { type: 'submit' }, icon('plus'), 'Add'));
 
-  const heard = () => { if (list.isConnected) paint(); else for (const n of ['plan', 'office']) document.removeEventListener(n, heard); };
+  const heard = () => { if (list.isConnected) paint(); else for (const n of ['plan', 'office', 'run']) document.removeEventListener(n, heard); };
   app.dialog((close) => {
     shut = close;
     paint();
-    return el('div', { class: 'sheet todo' }, el('div', { class: 'kbtop' }, el('h2', {}, 'To do'), views(app, 'list')), add, el('button', { type: 'button', class: 'link lone', on: { click: () => app.go('calendar') } }, icon('date'), 'Something for every week, or for later? Put it on the calendar'), list,
+    return el('div', { class: 'sheet todo' }, el('div', { class: 'kbtop' }, el('h2', {}, 'To do'), views(app, 'list'), run.button), run.node, add, el('button', { type: 'button', class: 'link lone', on: { click: () => app.go('calendar') } }, icon('date'), 'Something for every week, or for later? Put it on the calendar'), list,
       autoTick(app));
   }, { wide: true });
-  for (const n of ['plan', 'office']) document.addEventListener(n, heard);
+  for (const n of ['plan', 'office', 'run']) document.addEventListener(n, heard);
 }
 
 // In someone's chat: the job from the list that is about them, and what you can do with it.
@@ -156,6 +159,8 @@ export function jobStrip(app, id) {
   const strip = (title, text, ...rest) => el('div', { class: 'floor job', title: text }, el('p', {}, el('b', {}, title), el('span', {}, text)), more, rest);
   const b = (text, body, kind = '') => el('button', { type: 'button', class: kind, on: { click: (e) => { e.target.disabled = true; app.call('todo', body).catch(() => { e.target.disabled = false; }); } } }, text);
   const words = t && app.chat.names(t.text).replace(/^./, (c) => c.toUpperCase());
+  const off = breakOf(app, id);
+  if (off) return strip(breakWords(off), off.over ? 'Say when the team may go on.' : 'What you write now waits on their desk.', el('button', { type: 'button', on: { click: () => app.quiet('run', { act: 'wake' }) } }, off.over ? 'Go on' : 'Try now'));
   if (app.status(id).doing === DOING.asks) return strip(`${p.name} is waiting for your answer`, t?.state === 'asks' ? words : 'Write it below.', b('No answer needed', { act: 'leave', who: id }));
   if (t?.state === 'ready') return strip(`${p.name} has finished this`, words, b('Tick off', { act: 'done', ids: [t.id] }, 'go'));
   if (t?.state === 'doing') return strip('Working on', words);

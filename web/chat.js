@@ -14,6 +14,7 @@ import { proposed, words } from './dates.js';
 import { notebookDialog, lessonCard } from './notebook.js';
 import { wordsIn, droppedFiles } from './hand.js';
 import { did } from './job.js';
+import { breakOf } from './run.js';
 
 const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -591,6 +592,8 @@ export class Chat {
       if (!id || this.old) return;
       const now = app.status(id), room = app.open === 'all', p = app.known(id);
       if (!p || !(now.doing > 0 && now.doing < DOING.ready)) return;
+      // Nobody thinks in a coffee break. The line above the field says until when.
+      if (breakOf(app, id)) { this.live?.remove(); this.live = null; return; }
       const near = this.#near(), here = now.room === room;
       // They may still be busy with something in another room.
       const doing = !here && now.doing > DOING.thinking ? (room ? `${p.name} finishes something else first` : `${p.name} is speaking in the meeting room`) : now.step || (now.draft ? '' : room && app.state.meeting.writing ? `${p.name} is writing the notes` : `${p.name} is thinking`);

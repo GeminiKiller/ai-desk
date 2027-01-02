@@ -16,6 +16,8 @@ pub const DOING_TALK: u32 = 3
 pub const DOING_READY: u32 = 4
 pub const DOING_STUCK: u32 = 5
 pub const DOING_ASKS: u32 = 6
+/// A coffee break, because nobody can work until the AI plan can be used again.
+pub const DOING_COFFEE: u32 = 7
 
 @derive(Copy)
 pub struct Place { pub x: f32, pub z: f32, pub yaw: f32 }
@@ -432,7 +434,11 @@ pub fn Stage.dismiss(mut s: Stage, desk: u32) { s.send(desk, .Leave) }
 pub fn Stage.set_doing(mut s: Stage, desk: u32, doing: u32) {
     if desk >= DESKS { return }
     let i = desk.to_u64()
+    let before = s.people[i].doing
     s.people[i].doing = doing
+    if doing == DOING_COFFEE && before != doing && !s.meeting && s.picked != desk && (s.people[i].errand is .Desk | .Window) { s.send(desk, .Kopi) }
+    // The break is over, so back to work, or at least to the desk.
+    if before == DOING_COFFEE && doing != before && s.people[i].errand.leisure() { s.send(desk, .Desk) }
     let busy = doing == DOING_THINK || doing == DOING_WORK
     if busy && s.people[i].errand.leisure() { s.send(desk, .Desk) }
 }
@@ -488,7 +494,8 @@ priv fn Stage.send(mut s: Stage, desk: u32, errand: Errand) {
     let face: f32 = 0.0
     let goal: Spot = match errand {
         .Desk => seat_spot(s.people[desk.to_u64()].home)
-        .Kopi => Spot.new(5.9 + (desk % 4).to_f32() * 0.55, -5.05)
+        // In a break they all stand there, so there is a second and a third row.
+        .Kopi => Spot.new(5.9 + (desk % 4).to_f32() * 0.55, -5.05 + (if s.people[desk.to_u64()].doing == DOING_COFFEE { (desk / 4).to_f32() * 0.62 } else { 0.0 }))
         .Thing { id, side } => {
             let t = s.things[s.thing(id) ?? return]
             if t.away { return }
@@ -769,6 +776,12 @@ priv fn Stage.gaze_for(s: Stage, p: Person, eye: Spot) -> Option<Spot> {
     .None
 }
 
+/// What people do in a break: another coffee, the window, or one of the things in the office.
+priv fn linger(mut dice: u32) -> Errand {
+    let r = roll(mut dice)
+    if r < 0.5 { .Kopi } else if r < 0.65 { .Window } else { Errand.Thing { id: NOBODY, side: 0 } }
+}
+
 /// Moves one person forward and returns a new errand when they decide to stretch their legs.
 priv fn Person.step(mut p: Person, dt: f32, gaze: Option<Spot>, mut dice: u32) -> Option<Errand> {
     p.clock += dt
@@ -792,7 +805,7 @@ priv fn Person.step(mut p: Person, dt: f32, gaze: Option<Spot>, mut dice: u32) -
             p.yaw += turn_between(p.yaw, face) * (1.0 - std.f32.exp(-6.0 * dt))
             p.cup = (p.errand is .Kopi && p.timer < 6.0) || (p.errand is .Bring && p.timer > 0.6)
             if p.timer <= 0.0 && !(p.errand is .Leave) {
-                errand = .Some(if p.at_kind == IS_COFFEE && (p.errand is .Thing { .. }) { .Bring } else { .Desk })
+                errand = .Some(if p.at_kind == IS_COFFEE && (p.errand is .Thing { .. }) { .Bring } else if p.doing == DOING_COFFEE { linger(mut dice) } else { .Desk })
             }
         }
         .Seated => {
@@ -806,7 +819,11 @@ priv fn Person.step(mut p: Person, dt: f32, gaze: Option<Spot>, mut dice: u32) -
             p.yaw += turn_between(p.yaw, want) * (1.0 - std.f32.exp(-5.0 * dt))
             if p.errand is .Thing { .. } {
                 p.timer -= dt
-                if p.timer <= 0.0 { errand = .Some(.Desk) }
+                if p.timer <= 0.0 { errand = .Some(if p.doing == DOING_COFFEE { linger(mut dice) } else { .Desk }) }
+            }
+            if p.doing == DOING_COFFEE && gaze is .None && p.errand is .Desk {
+                p.timer -= dt
+                if p.timer <= 0.0 { p.timer = 12.0; errand = .Some(linger(mut dice)) }
             }
             if p.doing == DOING_IDLE && gaze is .None && p.errand is .Desk {
                 // Those who are filming stay longer, or there would be nothing to see.
@@ -1242,6 +1259,26 @@ test "work calls people back from the kopi counter" {
     run(mut s, 4)
     s.set_doing(3, DOING_THINK)
     assert s.people[3].errand is .Desk
+}
+
+test "in a coffee break everyone goes for coffee, nobody stands in someone else's place, and work calls them back" {
+    for layout in 0..LAYOUTS {
+        let s = Stage.new()
+        s.arrange(layout)
+        for i in 0..DESKS { s.add(i, Look.plain(), false) }
+        run(mut s, 1)
+        for i in 0..DESKS { s.set_doing(i, DOING_COFFEE) }
+        let met: u32 = 0
+        for _ in 0..30 { run(mut s, 1); for p in s.people { if p.errand is .Kopi && p.stance is .Standing { met = met | (1 << p.desk) } } }
+        assert met == 0xfff
+        for i in 0..DESK_COUNT {
+            if !(s.people[i].stance is .Standing && s.people[i].errand is .Kopi) { continue }
+            for j in 0..i { if s.people[j].stance is .Standing { assert s.people[i].at.distance(s.people[j].at) > 0.4 } }
+        }
+        for i in 0..DESKS { s.set_doing(i, DOING_WORK) }
+        run(mut s, 30)
+        for p in s.people { assert p.at_desk() }
+    }
 }
 
 test "the person you talk to stays at their desk" {

@@ -139,8 +139,24 @@ try:
     click(".kbadd button", "Add")
     drag(".kbcard .kbhead", "Otto", '.kbcol[data-id="doing"]')
     until("Otto has done it", lambda: find('.kbcol[data-id="yours"] .kbcard', "Sweep the floor"), 20)
+    time.sleep(1)  # Until the card has slid there.
     click('.kbcol[data-id="yours"] .kbcard button', "Tick off")
     until("it is ticked off", lambda: find('.kbcol[data-id="done"] .kbcard', "Sweep the floor"))
+
+    # A card that is removed comes back. Then the team works through the board by itself.
+    write(".kbadd textarea", "Count the chairs")
+    run("document.querySelector('.kbadd select').value = 'dot'")
+    click(".kbadd button", "Add")
+    click('.kbcol[data-id="todo"] .kblook', "Count the chairs")
+    run("const d = document.querySelector('.kbcard input[type=date]'); d.value = '2027-01-01'; d.dispatchEvent(new Event('change'))")
+    until("it says that the card is late", lambda: find(".kbcard .kbhot", "late"))
+    click(".kbcard button", "Remove")
+    click("#note button", "Undo")
+    until("the card is back", lambda: find('.kbcol[data-id="todo"] .kbcard', "Count the chairs"))
+    click(".rungo")
+    click(".run button", "Start working")
+    until("the team has done it", lambda: find('.run[data-mode="end"]', "The team is done"), 40)
+    until("and somebody has checked it", lambda: find(".kbcard .kbfine"))
     shut()
 
     # The names in one window, and what is along the bottom.

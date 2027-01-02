@@ -8,6 +8,7 @@ import { resetDialog } from './board.js';
 import { canHear, voiceDialog } from './voice.js';
 import { LAYOUTS, layoutOf, PLACE, POST } from './world.js';
 import { row } from './setup.js';
+import { resumeTick } from './run.js';
 
 export const brainName = (b) => ({ claude: 'Claude', chatgpt: 'ChatGPT', command: 'your own program', practice: 'practice mode' }[b] ?? b);
 
@@ -260,6 +261,7 @@ export function settingsDialog(app) {
     el('button', { type: 'button', class: 'link', on: { click: () => namesDialog(app) } }, 'Change the names of the office, the co-workers and the pets'),
     !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
     el('label', { class: 'field' }, el('span', {}, 'Most answers in 24 hours'), limit, el('small', {}, `Keeps the team from using up your AI plan. ${used} so far in the last 24 hours. Practice mode does not count.`)),
+    resumeTick(app),
     keeping(app),
     knocking(app),
     startSwitch(app),

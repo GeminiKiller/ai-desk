@@ -53,6 +53,7 @@ pub fn State.call_meeting(mut s: State, text: str, names: Vec<str>, rounds: u64,
         }
     }
     if who.len() == 0 { return ("Call in at least one person.", lines) }
+    for id in who { if s.person(id) is .Some(c) { if s.rests(c) { return ("${c.name} has a coffee break, because the AI plan is used up for now. Meet when the break is over.", lines) } } }
     let often = std.num.max(1, std.num.min(rounds, MAX_ROUNDS))
     if often > 1 && who.len() < 2 { return ("A discussion needs at least two people. Call in one more.", lines) }
     if lead.is_empty() { lead = who[0].clone() }

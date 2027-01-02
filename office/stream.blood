@@ -27,6 +27,12 @@ pub struct Answer {
     pub touched: Vec<str> = [],
     /// It names every file it writes, because it has no other way to write one.
     pub sure: bool = false,
+    /// The AI plan is used up, and when it can be used again, in seconds since 1970, if the AI said so.
+    pub limit: bool = false,
+    pub until: u64 = 0,
+    /// How much of the plan is used. `paid` is 2 if this answer cost extra, 1 if not, and 0 if nobody said.
+    pub gauges: Vec<Gauge> = [],
+    pub paid: u32 = 0,
     /// What happened to the shared folder meanwhile. The office fills this in.
     pub files: Vec<Doc> = [],
 }
@@ -72,6 +78,18 @@ priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails
             }
             beats.push(Beat.Step { text: tool_step(part.str_or("name", "")?, input)? })
         }
+    } else if kind == "rate_limit_event" {
+        // Comes with every answer on a plan. Only what is understood is used.
+        let info = root.field("rate_limit_info")?
+        if info.str_or("status", "")? == "rejected" { a.until = info.u64_or("resetsAt", 0)? }
+        if info.get_field("isUsingOverage")? is .Some(_) { a.paid = if info.bool_or("isUsingOverage", false)? { 2 } else { 1 } }
+        if info.get_field("unifiedWindows")? is .Some(all) {
+            for (name, span) in [("five_hour", "session"), ("seven_day", "week")] {
+                let one = all.get_field(name)? ?? continue
+                let part = std.num.min(std.num.max(one.f64_or("utilization", 0.0)?, 0.0), 1.0)
+                set_gauge(mut a.gauges, span, (part * 100.0).to_u64(), one.u64_or("resetsAt", 0)?)
+            }
+        }
     } else if kind == "result" {
         a.done = true
         if root.bool_or("is_error", false)? && a.text.is_empty() && is_lost(line) { a.lost = true; return }
@@ -80,10 +98,26 @@ priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails
         let result = root.str_or("result", "")?
         if root.bool_or("is_error", false)? || root.str_or("subtype", "success")? != "success" {
             a.trouble = plain_trouble(if result.is_empty() { root.str_or("subtype", "")? } else { result })
+            a.limit = is_used_up(result)
         } else if !result.trim().is_empty() {
             a.text = result
         }
     }
+}
+
+/// Keeps the newest reading for each span.
+priv fn set_gauge(mut gauges: Vec<Gauge>, span: str, used: u64, until: u64) {
+    for i in 0..gauges.len() { if gauges[i].span == span { gauges[i].used = used; gauges[i].until = until; return } }
+    gauges.push(Gauge { span: span.clone(), used, until })
+}
+
+/// Whether an error says that the plan is used up, as in "You've hit your session limit". Too many
+/// questions at once is something else, and passes by itself.
+pub fn is_used_up(raw: str) -> bool {
+    let low = std.text.ascii_lower_str(raw)
+    if (low.contains("hit your") && low.contains("limit")) || low.contains("usage limit") { return true }
+    for span in ["5-hour", "session", "weekly", "opus", "sonnet", "spend"] { if low.contains("$span limit reached") { return true } }
+    false
 }
 
 /// Claude Code keeps its conversations for a while and then deletes them.
@@ -119,9 +153,8 @@ pub fn plain_trouble(raw: str) -> str {
         return "The AI isn't signed in. Open Settings, then Connect an AI, to see how to sign in."
     }
     if low.contains("is not recognized") || (low.contains("sh: ") && low.contains("not found")) { return "This computer does not know that command. It said: ${short(raw)}" }
-    if low.contains("usage limit") || low.contains("limit reached") || low.contains("rate limit") || low.contains("429") || low.contains("hit your limit") {
-        return "Your AI plan has reached its limit for now. It said: ${short(raw)}"
-    }
+    if is_used_up(raw) { return "Your AI plan is used up for now. It said: ${short(raw)}" }
+    if low.contains("rate limit") || low.contains("429") { return "The AI is getting too many questions at once. Try again in a minute. It said: ${short(raw)}" }
     if low.contains("credit balance") { return "The API account behind your AI is out of credit. It said: ${short(raw)}" }
     if low.contains("error_max_turns") { return "That took more steps than one reply allows. Ask for a smaller piece." }
     "Something went wrong. The AI said: ${short(raw)}"
@@ -291,13 +324,27 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
             }
         }
     } else if method == "error" {
-        if !params.bool_or("willRetry", false)? { c.fail(params.field("error")?.str_or("message", "")?) }
+        if !params.bool_or("willRetry", false)? {
+            let e = params.field("error")?
+            c.fail(e.str_or("message", "")?)
+            c.look_for_limit(e)?
+        }
+    } else if method == "account/rateLimits/updated" {
+        let all = params.field("rateLimits")?
+        for key in ["primary", "secondary"] {
+            let one = all.opt_field(key)? ?? continue
+            let long = one.u64_or("windowDurationMins", 0) ?? 0
+            let span = if long >= 7 * 1440 { "week" } else { "session" }
+            let used = std.num.min(one.u64_or("usedPercent", 0)?, 100)
+            set_gauge(mut c.answer.gauges, span, used, one.u64_or("resetsAt", 0) ?? 0)
+        }
     } else if method == "turn/completed" {
         let turn = params.field("turn")?
         let status = turn.str_or("status", "")?
         if status == "failed" && c.answer.trouble.is_empty() {
             let why = match (turn.get_field("error")?) { .Some(e) => e.str_or("message", "") ?? "", .None => "" }
             c.fail(why)
+            if turn.get_field("error")? is .Some(e) { c.look_for_limit(e)? }
         }
         c.answer.done = true
         c.stage = .Done
@@ -305,7 +352,18 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
     ""
 }
 
+/// Whether the error is about the plan. It can be used again when the last full part of it resets.
+priv fn Codex.look_for_limit(mut c: Codex, e: std.json.Cursor) fails { std.json.Bad } {
+    let info = if e.opt_field("codexErrorInfo")? is .Some(x) { std.bytes.to_str(x.raw()?) ?? "" } else { "" }
+    if !info.contains("usageLimitExceeded") && !c.answer.limit { return }
+    c.answer.limit = true
+    c.answer.until = 0
+    for g in c.answer.gauges { if g.used >= 100 && g.until > c.answer.until { c.answer.until = g.until } }
+    if !is_used_up(c.answer.trouble) { c.answer.trouble = "Your AI plan is used up for now. It said: ${short(e.str_or("message", "")?)}" }
+}
+
 priv fn Codex.fail(mut c: Codex, why: str) {
+    c.answer.limit = is_used_up(why)
     c.answer.trouble = plain_trouble(why)
     c.answer.done = true
     c.stage = .Done
@@ -321,6 +379,23 @@ test "a Claude reply builds up, and the last message wins" {
     assert a.claude_line("{\"type\":\"stream_event\",\"event\":{\"type\":\"message_start\"}}") == [Beat.Fresh]
     let _ = a.claude_line("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Done.\",\"session_id\":\"s2\"}")
     assert a.done && a.text == "Done." && a.session == "s2" && a.trouble == ""
+}
+
+test "a used-up plan is understood, with the time when it can be used again" {
+    let a = Answer {}
+    let _ = a.claude_line("{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\",\"resetsAt\":1798970400,\"rateLimitType\":\"seven_day\",\"unifiedWindows\":{\"seven_day\":{\"utilization\":0.44,\"resetsAt\":1798970400,\"status\":\"allowed\"}}}}")
+    assert a.gauges == [Gauge { span: "week", used: 44, until: 1798970400 }] && a.until == 0
+    let _ = a.claude_line("{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"resetsAt\":1798900000,\"rateLimitType\":\"five_hour\"}}")
+    let _ = a.claude_line("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"You've hit your session limit \\u00b7 resets 3:45pm\"}")
+    assert a.paid == 0
+    let _ = a.claude_line("{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\",\"isUsingOverage\":true}}")
+    assert a.paid == 2
+    assert a.limit && a.until == 1798900000 && a.trouble.contains("used up") && a.trouble.contains("3:45pm")
+    assert !is_used_up("API Error: 429 rate limit") && !is_used_up("Context limit reached") && is_used_up("Claude usage limit reached.")
+    let c = Codex.new(Coworker.parse("bex", ""), "", "/work", "", "Hi", "", "")
+    let _ = c.line("{\"method\":\"account/rateLimits/updated\",\"params\":{\"rateLimits\":{\"primary\":{\"usedPercent\":100,\"windowDurationMins\":300,\"resetsAt\":1730948100},\"secondary\":{\"usedPercent\":31,\"windowDurationMins\":10080,\"resetsAt\":1731000000}}}}")
+    let _ = c.line("{\"method\":\"error\",\"params\":{\"error\":{\"message\":\"Try again later.\",\"codexErrorInfo\":\"usageLimitExceeded\"},\"threadId\":\"t\",\"turnId\":\"u\",\"willRetry\":false}}")
+    assert c.answer.limit && c.answer.until == 1730948100 && c.answer.trouble.contains("used up") && c.answer.gauges.len() == 2
 }
 
 test "a signed-out Claude says what to do" {
