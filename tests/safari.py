@@ -244,6 +244,7 @@ try:
         click(f'#bar [data-do="{what}"]')
         window("")
         shut()
+    until("the page never stood still for 10 seconds", lambda: not run("return window.held.some((x) => / STILL \\d{5}/.test(x))"), 1)
     print(f"{bad} faults" if bad else "Safari can do all of it.")
     print("held up:", " / ".join(run("return window.held")) or "never", "| pictures:", run("return window.turns"), "in", run("return Math.round(performance.now() / 1000)"), "seconds")
 finally:
