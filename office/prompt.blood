@@ -44,16 +44,20 @@ priv fn first_other(c: Coworker, team: Vec<Coworker>) -> str {
 }
 
 /// Where finished work goes, and which kinds of file the office can show.
-priv const SAVING: str = "When you make something to keep, print or use, save it as a file there, because it then lies on your desk and opens with one click. These open best: .html for anything to look at or print, .csv for a table, .md for plain text. Pages are shown without the internet, so keep styles in the page itself and use pictures from the folder. The office keeps every earlier version, so change a file instead of making a second one."
+priv const SAVING: str = "When you make something to keep, print or use, save it as a file there, because it then lies on your desk and opens with one click. These open best: .html for anything to look at or print, .csv for a table, .md for text and for slides. Pages are shown without the internet, so keep styles in the page itself and use pictures from the folder. The office keeps every earlier version, so change a file instead of making a second one. $TURNS"
+
+/// How words and tables become a file for Word, Excel or PowerPoint: the page does it itself (see
+/// web/saveas.js), better than a co-worker can without those programs.
+priv const TURNS: str = "For Word, Excel or PowerPoint, you need no such file yourself: the button \"Save as ...\" under your answer makes one from what is in the answer, with real headings, tables and numbers. The window of a .md, .html or .csv file has the same button for that file. So write proper headings and tables, and when they want such a file, name the button that stands by your finished work. In an answer, put a letter or report between two lines of ---, apart from what you say about it, and only that goes into the file. Slides: one ## heading for each slide, as a whole sentence, under it up to five short lines or one small table, and then a line that starts with \"Notes:\" for what the speaker says."
 
 /// What the co-worker can touch, in words that match what the server lets through.
 priv fn reach(c: Coworker) -> str {
     let web = if c.web { " You can search the web. Give the link for anything you found there." } else { "" }
     let files = match c.access {
-        "talk" => "You cannot open files. Ask for the text if you need to see something.",
+        "talk" => "You cannot open files. Ask for the text if you need to see something. $TURNS",
         "write" => "The current folder is the office's shared folder. You can read it, and create and change files in it. $SAVING Say which files you touched.",
         "full" => "The current folder is the office's shared folder. You can read and change files in it and run commands. $SAVING Say what you changed and what you ran.",
-        _ => "The current folder is the office's shared folder. You can read what is in it, but not change it.",
+        _ => "The current folder is the office's shared folder. You can read what is in it, but not change it. $TURNS",
     }
     "$files$web"
 }

@@ -1,6 +1,7 @@
 // Speaking and listening. The browser turns speech into text and reads text aloud; the office only
 // ever gets text. It listens after a press of a button and stops when you are quiet.
 import { namesDialog } from './names.js';
+import { savedByVoice } from './saveas.js';
 import { el, icon, plain, withoutHandoffs } from './kit.js';
 import { best } from './orders.js';
 import { screenDialog } from './screens.js';
@@ -143,6 +144,7 @@ export function obey(app, readings, chat = null) {
   else if (o.do === 'music') app.decor.music(o.on);
   else if (o.do === 'talk') { app.chat.show(o.to.id); if (o.text) app.chat.spoken(o.text); else app.chat.hear(); }
   else if (o.do === 'meet') { app.chat.show('all'); if (!o.text) app.chat.hear(); else if (app.state.meeting) app.chat.spoken(o.text); else app.chat.offer('all', o.text); }
+  else if (o.do === 'save') { const done = savedByVoice(o.what); Promise.resolve(done).then((ok) => { if (!ok) app.note(ok === null ? 'There is nothing open here to save. Open a file or a chat first.' : 'This cannot be saved that way. "Save as ..." shows what it can become.'); }); }
   else if (o.do === 'never') {
     if (o.to) app.chat.show(o.to.id);
     app.note(o.what === 'fire' ? `Firing ${o.to.name} needs a click, because a computer can mishear you. Open the "..." menu next to their name.` : 'Clearing and resetting need a click, because a computer can mishear you. "Reset the office" is in Settings.');

@@ -55,6 +55,8 @@ const THINGS = [
 // "Make the office modern", "switch to the neon look".
 const LOOK = /^(?:make|turn|change|switch|set|paint|give)(?: (?:the|our|my|us|it|to))*(?: (?:office|room|look|style|design))?(?: (?:look|style))?(?: (?:to|into|in|a|an|the|more|look|like))* (tropical|modern|loft|industrial|brick|paper|japanese|neon)(?: (?:house|night|loft|look|style|office|one|design))*$/;
 const LOOKS = { industrial: 'loft', brick: 'loft', japanese: 'paper' };
+// "Save this as Word".
+const SAVE = /^(?:save|download|export) (?:(?:this|that|it|the (?:last |newest )?(?:answer|file|page|text|table|notes))(?: answer| file| page| text| table)? )?(?:as|to|in|into) (?:a |an )?(?:microsoft )?(word|docx?|document|excel|spread ?sheet|power ?point|slides?|slide show)(?: (?:file|document|sheet|slides|deck|presentation|doc))?$/;
 const MUSIC = /^(play|start|put on|turn on|stop|turn off|pause|switch off|switch on)(?: (?:the|some|our|a|bit|of))* (?:music|jukebox|song|tunes?)$/;
 
 // `strict` is for speaking to someone in particular: there only plain requests to open something
@@ -72,6 +74,8 @@ export function order(said, team, { strict = false } = {}) {
   const whose = asks && thing.match(/^(.+?) ?(?:screen|laptop|monitor)$/), seen = whose && named(tokens(whose[1].replace(/s$/, '')), 0, team, true) || whose && named(tokens(whose[1]), 0, team, true);
   if (seen) return { do: 'watch', to: seen.p };
   if (/^(?:close|leave|go back|back)(?: (?:the|this))?(?: (?:chat|window|panel|to the office))?$/.test(core)) return { do: 'close' };
+  const kept = core.match(SAVE);
+  if (kept) return { do: 'save', what: /^(?:word|doc)/.test(kept[1]) ? 'docx' : /^(?:excel|spread)/.test(kept[1]) ? 'xlsx' : 'pptx' };
   const look = !strict && core.match(LOOK), tune = !strict && core.match(MUSIC);
   if (look) return { do: 'look', what: LOOKS[look[1]] ?? look[1] };
   if (tune) return { do: 'music', on: /^(?:play|start|put on|turn on|switch on)$/.test(tune[1]) };

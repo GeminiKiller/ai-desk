@@ -40,6 +40,8 @@ for name in ("web", "team", "bench", "skills", "companies", "shared"):
 os.mkdir(os.path.join(place, ".office"))
 with open(os.path.join(place, ".office/settings.json"), "w") as f:
     f.write('{"brain":"practice","welcomed":true}')
+with open(os.path.join(place, "shared", "Sunday plan.md"), "w") as f:
+    f.write("# Open on Sundays\n\nFrom March on.\n\n## What it costs\n\n| Item | Sum |\n|---|---|\n| Wages | 420.00 |\n| Power | 69.50 |\n| Total | 489.50 |\n\n## We need one more person\n\n- On Sundays from 9 to 5\n\nNotes: ask Mary first.\n")
 office = subprocess.Popen([program, "--dir", place, "--no-open", "--port", str(PORT)], stderr=subprocess.DEVNULL)
 driver = subprocess.Popen(["safaridriver", "-p", DRIVER.rsplit(":", 1)[1]])
 session = None
@@ -157,6 +159,18 @@ try:
     click(".run button", "Start working")
     until("the team has done it", lambda: find('.run[data-mode="end"]', "The team is done"), 40)
     until("and somebody has checked it", lambda: find(".kbcard .kbfine"))
+    shut()
+
+    # A file turned into one for Word, Excel and PowerPoint, which the browser makes by itself.
+    run("window.made = []; const was = URL.createObjectURL; URL.createObjectURL = (b) => { window.made.push(b.type + ' ' + b.size); return was.call(URL, b); }")
+    click('#bar [data-do="files"]')
+    click(".cabinet button", "Sunday plan.md")
+    click("dialog button", "Save as")
+    for n, end in enumerate(("docx", "xlsx", "pptx")):
+        until(f"it can become {end}", lambda: find(f'.saveas [data-as="{end}"]'))
+        click(f'.saveas [data-as="{end}"]')
+        until(f"it says that the {end} is saved", lambda: find(".saveas [role=status]", f"Sunday plan.{end}"))
+    print(run("return window.made.join(', ')"))
     shut()
 
     # The names in one window, and what is along the bottom.

@@ -2,7 +2,7 @@
 name: Training company
 order: 3
 description: "Turns what you know into a course: outline, slides, trainer notes, exercises, and a quote that covers its costs."
-careful: "Slides come as a web page that you can show or print, not as a PowerPoint file. A person who knows the subject should read a course before it is taught."
+careful: "You get slides as text that one click turns into a PowerPoint file. Look through them in PowerPoint before you show them. A person who knows the subject should read a course before it is taught."
 desks: horseshoe
 ---
 

@@ -10,4 +10,25 @@ description: Turn an outline into slides that a trainer or speaker can use.
 4. An exercise gets its own slide: the task, the time, and what to hand in.
 5. What the speaker says goes in the notes and not on the slide.
 
-If you can write files: make one HTML file with nothing loaded from the internet, one slide on each screen, moving with the arrow keys and by tapping, and printing one slide on each page. Say how to open it. Otherwise give the text slide by slide, ready to paste.
+Write the slides like this, in a .md file if you can write files and otherwise in your answer:
+
+```
+# Title of the talk
+
+Who it is for, and how long it takes
+
+## The thought of the first slide, as a whole sentence
+
+- A short line
+- Another one
+
+Notes: what the speaker says here.
+
+## The next thought
+
+![What the picture shows](picture.png)
+```
+
+"Save as ..." turns that into a PowerPoint file, with the notes in their place, in the colours of the office. Tell them so. Pictures have to lie next to the file. A small table can stand in place of the lines.
+
+Only if they want to show the slides in a browser: make one HTML file with nothing loaded from the internet, one slide on each screen with its thought as an h2, moving with the arrow keys and by tapping, and printing one slide on each page.

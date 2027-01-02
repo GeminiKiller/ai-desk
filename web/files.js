@@ -2,6 +2,7 @@
 // office, with every earlier version.
 import { el, icon, prose, save } from './kit.js';
 import { textOf, sheets, slides } from './word.js';
+import { saveAs } from './saveas.js';
 
 const KINDS = {
   page: ['Web page', ['html', 'htm']],
@@ -37,6 +38,14 @@ function deed(app, v) {
 }
 
 export const address = (app, path, version = 'now') => `/show/${app.state.ticket}/${version}/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+// Where a picture is that a page or a text in the shared folder shows: next to it.
+function beside(app, path, src, version) {
+  if (/^(data|blob):/i.test(src)) return src;
+  const at = new URL(src, `http://folder/${path.split('/').map(encodeURIComponent).join('/')}`);
+  if (at.origin !== 'http://folder') throw new Error('Pictures from the internet are not fetched.');
+  return address(app, decodeURIComponent(at.pathname.slice(1)), version);
+}
 
 // A small sheet of paper with the kind of file on it.
 export const sheetIcon = (path) => el('span', { class: 'sheetlet', data: { kind: kindOf(path) }, 'aria-hidden': 'true' }, endingOf(path).slice(0, 4) || 'file');
@@ -141,6 +150,15 @@ export async function paperDialog(app, path, { set = [path], version = null } = 
     addEventListener('afterprint', () => page.remove(), { once: true });
     window.print();
   };
+  // What can also become a file for Word, Excel or PowerPoint. The rest is saved as it is.
+  const turns = kind === 'page' || kind === 'table' || ['md', 'markdown', 'txt'].includes(endingOf(path));
+  const fetched = async (to) => { const r = await fetch(to); if (!r.ok) throw new Error(r.status === 413 ? 'This file is too big for that.' : 'This file is not in the shared folder any more.'); return r; };
+  const [saver, kinds] = now.kept && turns ? saveAs(app, {
+    name: nameOf(path).replace(/\.\w+$/, ''), whole: nameOf(path), kind,
+    read: async () => { const text = (await (await fetched(url)).text()).replace(/^\uFEFF/, ''); return kind === 'page' ? { page: text } : kind === 'table' ? { rows: rowsOf(text, endingOf(path) === 'tsv' ? '\t' : ',') } : { text }; },
+    get: async (src) => (await fetched(beside(app, path, src, old ? now.id : 'now'))).blob(),
+    raw: async () => save(app, nameOf(path), await (await fetched(url)).blob()),
+  }) : [null, null];
   const act = (sign, text, fn, kindOfButton = '') => el('button', { type: 'button', class: kindOfButton, on: { click: fn } }, icon(sign), text);
   const dated = (v) => `${deed(app, v)}, ${when(v.at)}`;
   const earlier = one.all.length > 1 && el('details', { class: 'versions', open: old },
@@ -153,10 +171,10 @@ export async function paperDialog(app, path, { set = [path], version = null } = 
     old && el('p', { class: 'careful' }, el('b', {}, gone && !version ? 'This file was taken away. ' : 'This is an earlier version. '), now.kept ? 'Nothing changes until you put it back.' : 'Choose a version to look at it.'),
     body,
     earlier,
-    el('div', { class: 'row end stick' },
+    el('div', { class: 'row end stick' }, kinds,
       !(app.state.preview && (kind === 'page' || window.saving)) && !['pdf', 'other', 'sound', 'film'].includes(kind) && now.kept && act('print', 'Print', print),
-      now.kept && (!app.state.preview ? el('a', { class: 'button', href: url, download: nameOf(path) }, icon('save'), 'Save a copy')
-        : !window.saving?.off && act('save', 'Save a copy', async () => save(app, nameOf(path), await (await fetch(url)).blob()))),
+      saver ?? (now.kept && (!app.state.preview ? el('a', { class: 'button', href: url, download: nameOf(path) }, icon('save'), 'Save a copy')
+        : !window.saving?.off && act('save', 'Save a copy', async () => save(app, nameOf(path), await (await fetch(url)).blob())))),
       !old && !app.state.preview && opens(path) && act('screen', 'Open on this computer', () => app.quiet('open', { paths: [path] })),
       old ? now.kept && act('back', 'Put this version back', back, 'main')
         : maker && act('edit', `Ask ${maker.name} to change it`, () => { shut(); app.chat.offer(maker.id, `Please change ${path}: `); }, 'main'))), { wide: true });

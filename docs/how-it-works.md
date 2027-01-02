@@ -18,7 +18,7 @@ flowchart LR
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
-| `tests/` | Checks what the office makes of spoken words (`node tests/orders.mjs`), and when jobs from the calendar are due in five time zones (`node tests/dates.mjs`), and whether several devices of one person end up with the same office (`node tests/account.mjs`). On a Mac, `python3 tests/safari.py ./ai-desk` clicks through the office in the real Safari. |
+| `tests/` | Checks what the office makes of spoken words (`node tests/orders.mjs`), and when jobs from the calendar are due in five time zones (`node tests/dates.mjs`), and whether the files for Word, Excel and PowerPoint hold together (`node tests/saveas.mjs`), and whether several devices of one person end up with the same office (`node tests/account.mjs`). On a Mac, `python3 tests/safari.py ./ai-desk` clicks through the office in the real Safari. |
 | `preview/` | The office as plain web files, without a server, for showing it to someone. See below. |
 | `.office/` | Made when you first start: settings, the decoration, chats, notebooks, earlier versions of files, the to-do list, the calendar, the office log and which conversation belongs to whom. |
 
@@ -75,6 +75,27 @@ Your co-workers work in the shared folder, and the office watches it from outsid
 The page shows a file by its address, `/show/TICKET/VERSION/PATH`. The ticket is a random word, new each time the office starts. A web page that a co-worker made runs in a frame without rights: it cannot read the office, load anything from the internet or open windows. Word, Excel and PowerPoint files are unpacked in the page (`web/word.js`), and only their words and numbers are shown.
 
 A file you hand over is saved in the shared folder first. A name that is taken gets a number. The message then tells the co-worker the name, with the words of a Word, Excel or PowerPoint file, because the AIs cannot all open those. Somebody who may only talk gets words, and for a picture the office asks you first whether they may read files.
+
+### Saving as Word, Excel or PowerPoint
+
+![Six slides in the five looks of the office](pictures/slides.jpg)
+
+The page makes these files by itself (`web/make.js` for Word and Excel, `web/deck.js` for PowerPoint, `web/saveas.js` for the button). No AI, no other program and no internet is needed for it. The same button is under answers of more than 280 letters or with a heading or table in them, under the notes of a meeting, and in the window of `.md`, `.txt`, `.html` and `.csv` files. You only see the kinds that fit.
+
+- **Word** gets real headings, lists, tables, links and pictures, and page numbers, so you can go on writing in it.
+- **Excel** gets each table on a sheet of its own, named after the heading above it. What reads as a number becomes a number, with its currency or percent sign as the format: `RM 1,240.00`, `5,80 €`, `52.5%`, `(12)`. What could turn into something wrong stays text: `007`, a phone number, or `5,80` in a column that writes `4.50` everywhere else. A total that is the sum of the numbers above it becomes a sum that goes on counting. Other formulas are kept only if they do nothing but count, such as `=ROUND(B2*1.06,2)`. One that could fetch or start something, such as `=HYPERLINK(...)`, stays text.
+- **PowerPoint** gets one slide for each heading. Few words stand in large letters, and a long table or text goes on over several slides. A line that starts with "Notes:" goes into the speaker's notes, with what follows it. A heading with nothing under it stands alone on a slide of its own. The wall on the first slide is the wall of your office, drawn with shapes, and the fonts are ones that come with Windows and Mac.
+
+If an answer has a letter or report between two lines of `---`, only that goes into the file, without what was said before and after it. A tick box takes the rest along.
+
+Warnings:
+
+- The files were checked with LibreOffice and against the format's published schemas, not in Microsoft's programs.
+- A web page keeps its words, tables and pictures, not its exact look. A page that draws itself with a program has no words to take over.
+- Pictures from the internet are not fetched. Their description stands in their place.
+- Word and PowerPoint use the colours your office has at that moment. Change the look first if you want others.
+
+`node tests/saveas.mjs` takes the files apart again and checks the numbers, the sums and every part.
 
 ## The notebook
 

@@ -26,12 +26,14 @@ export function icon(name) {
 }
 
 // Saves something the page itself holds. `window.saving` is there when the page stands inside
-// another one that does the saving (see preview/office.js).
+// another one that does the saving (see preview/office.js): it gives '' when the
+// file is saved, what went wrong, or null when you said no. Says whether it was saved.
 export async function save(app, name, blob) {
-  if (window.saving) { const wrong = await window.saving.save(name, blob); if (wrong) app.note(wrong, true); return; }
+  if (window.saving) { const wrong = await window.saving.save(name, blob); if (wrong) app.note(wrong, true); return wrong === ''; }
   const link = el('a', { href: URL.createObjectURL(blob), download: name });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  return true;
 }
 
 // Says in the window itself what is still wrong, and points at the field it is about. No text takes
@@ -96,8 +98,8 @@ export function prose(text) {
       out.append(el('div', { class: 'code' }, copy, el('pre', {}, el('code', {}, body))));
       continue;
     }
-    const head = line.match(/^#{1,6}\s+(.*)/);
-    if (head) { out.append(el('h4', {}, spans(head[1]))); i++; continue; }
+    const head = line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
+    if (head) { out.append(el('h4', { data: { level: head[1].length } }, spans(head[2]))); i++; continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.append(el('hr')); i++; continue; }
     if (table(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
       const top = cells(line), rows = [];
@@ -146,7 +148,7 @@ function listFrom(lines, i, item) {
   return [list, i];
 }
 
-const INLINE = /(`+)(.+?)\1|\*\*(.+?)\*\*|(?<![\w*])\*(?!\s)([^*]+?)\*(?!\w)|(?<!\w)_(?!\s)([^_]+?)_(?!\w)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()\]]*[^\s<>()\].,;:!?'"])/g;
+const INLINE = /(`+)(.+?)\1|\*\*(.+?)\*\*|(?<![\w*])\*(?!\s)([^*]+?)\*(?!\w)|(?<!\w)_(?!\s)([^_]+?)_(?!\w)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()\]]*[^\s<>()\].,;:!?'"])|!\[([^\]\n]*)\]\(([^()\s]+)\)/g;
 
 function spans(text) {
   const out = [];
@@ -155,6 +157,7 @@ function spans(text) {
     if (m.index > at) out.push(text.slice(at, m.index));
     if (m[2] != null) out.push(el('code', {}, m[2]));
     else if (m[3] != null) out.push(el('strong', {}, spans(m[3])));
+    else if (m[10] != null) out.push(el('span', { class: 'figure', data: { src: m[10] } }, m[9] || m[10]));
     else if (m[4] != null || m[5] != null) out.push(el('em', {}, spans(m[4] ?? m[5])));
     else out.push(el('a', { href: m[7] ?? m[8], target: '_blank', rel: 'noopener noreferrer' }, m[6] ?? m[8].replace(/^https?:\/\//, '')));
     at = m.index + m[0].length;

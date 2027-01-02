@@ -33,6 +33,8 @@ const cases = {
   'make the landing page modern': 'unsure | make the landing page modern', 'Pim, make the page look modern': 'talk | pim | Make the page look modern',
   // Screens
   'show me Dot\'s screen': 'watch | dot', 'look at marlow\u2019s laptop': 'watch | marlo', 'open the screens': 'open | screens', 'show me all screens': 'open | screens', 'show me everyone\'s screens': 'open | screens',
+  // Saving what stands in front of you
+  'save this as Word': 'save | docx', 'Save it as a PowerPoint file, please.': 'save | pptx', 'save the last answer as excel': 'save | xlsx', 'export as slides': 'save | pptx', 'save the date': 'unsure | save the date', 'save this as a promise': 'unsure | save this as a promise',
   // Names
   'change the names': 'open | names', 'names': 'open | names', 'rename Becks to Nina.': 'rename | bex | Nina', "change Otto's name to olive": 'rename | otto | Olive', 'change the name of the writer to Mia Wong': 'rename | dot | Mia Wong', 'rename Marlow': 'rename | marlo | ', 'rename the file to menu': 'unsure | rename the file to menu', 'Pim, change the name on the sign': 'talk | pim | Change the name on the sign', 'Nina, are you there?': 'talk | saga | Are you there?',
   // Meetings
@@ -44,6 +46,7 @@ const cases = {
 };
 // What you say in someone's chat is for them, unless you clearly ask to go somewhere else.
 const chat = {
+  'save this as Word': 'save | docx', 'save our customers as a list': 'say | save our customers as a list',
   'ask Dot to write a poem': 'say | ask Dot to write a poem', 'Dot should write it': 'say | Dot should write it', 'fire Dot': 'say | fire Dot', 'call a meeting about prices': 'say | call a meeting about prices', 'write an SOP': 'say | write an SOP', 'find someone new': 'say | find someone new',
   'settings': 'say | settings', 'handbook': 'say | handbook', 'open the handbook': 'open | book', 'what is on the to-do list': 'say | what is on the to-do list', 'talk to Dot': 'talk | dot | ', 'talk to Dot about the menu': 'say | talk to Dot about the menu', 'go to Pim': 'talk | pim | ', 'close the chat': 'close', 'stop': 'stop', 'rename Dot to Mia': 'say | rename Dot to Mia', 'open the calendar': 'open | calendar',
 };

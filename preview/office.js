@@ -73,8 +73,8 @@
     window.saving = { off: true, save: async () => 'Saving does not work on this page.' };
     window.claude.use('downloads').then((it) => {
       if (!it) return;
-      const why = { declined: '', rate_limited: 'Answer the question about the last file first, or wait a moment.', too_large: 'This file is too big to save from here.', rejected_extension: 'This kind of file cannot be saved from here.', extension_not_enabled: 'This kind of file cannot be saved from here.' };
-      window.saving = { off: false, save: (filename, data) => it.save({ filename, data }).then(() => '', (e) => why[e?.code] ?? 'Saving did not work on this page.') };
+      const why = { rate_limited: 'Answer the question about the last file first, or wait a moment.', too_large: 'This file is too big to save from here.', rejected_extension: 'This kind of file cannot be saved from here.', extension_not_enabled: 'This kind of file cannot be saved from here.' };
+      window.saving = { off: false, save: (filename, data) => it.save({ filename, data }).then(() => '', (e) => (e?.code === 'declined' ? null : why[e?.code] ?? 'Saving did not work on this page.')) };
     }).catch(() => {});
   } else looked = true;
 
@@ -449,7 +449,7 @@
     return [
       `You are ${p.name}, ${p.role} in a small office${s.settings.office ? ` called ${s.settings.office}` : ''}. ${p.was?.length ? `Your name used to be ${p.was.join(', then ')}. Where a message, a note or an SOP says that, it means you. ` : ''}${p.persona}`,
       `# How this office works\n\nYou are talking with ${boss}, who sees you at your desk in a 3D office and reads your replies in a chat panel. Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. Stay in character without acting it out. No stage directions. If you are unsure, say so. Never say you did, read or tested something unless you did.\n\nWhen you cannot go on until ${boss} decides or tells you something, do what you can first. Then end your reply with one line that starts with @you: and your question. That raises your hand in the office, so do it only when you are really waiting for the answer. Never do it to be polite, or to offer more help.`,
-      `You cannot open files on a computer. Ask for the text if you need to see something.${p.web && search ? ' You can search the web.' : ''}`,
+      `You cannot open files on a computer. Ask for the text if you need to see something. For Word, Excel or PowerPoint, you need no such file yourself: the button "Save as ..." under your answer makes one from what is in the answer, with real headings, tables and numbers. So write proper headings and tables, and tell them about the button when they want such a file. Put a letter or report between two lines of ---, apart from what you say about it, and only that goes into the file. Slides: one ## heading for each slide, as a whole sentence, under it up to five short lines or one small table, and then a line that starts with "Notes:" for what the speaker says.${p.web && search ? ' You can search the web.' : ''}`,
       ...(inRoom(job.kind) ? [] : [...papers.briefing(p, boss, job.text), ...(job.kind === 'handoff' ? [] : [datesFor(p.id, boss)])]),
       papers.ours(boss),
       ...handbook(p, boss),

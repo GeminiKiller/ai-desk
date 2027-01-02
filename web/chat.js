@@ -1,6 +1,7 @@
 // The chat panel: one conversation at a time, with a co-worker or in the meeting room.
 import { nameTag } from './names.js';
 import { el, icon, prose, plain, copyReply, handoff, handsOver, forYou, forLater, withoutHandoffs, withoutNotes, save, goesBy } from './kit.js';
+import { saveAs, worthSaving } from './saveas.js';
 import { canHear, voice, voiceDialog, listen, listening, doneTalking, stopListening, speak, hush, obey } from './voice.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
@@ -418,11 +419,17 @@ export class Chat {
     if (l.kind === 'notes') return this.#notes(l, from, time);
     const room = app.open === 'all', body = linkFiles(app, el('div', {}, room ? prose(this.names(l.text)) : this.#reply(l.text)));
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': `Copy what ${from?.name ?? l.who} said`, on: { click: () => copyReply(room ? this.names(l.text) : l.text, body, copy) } }, 'Copy');
+    const [saver, kinds] = this.#saver(withoutHandoffs(withoutNotes(room ? this.names(l.text) : l.text), app.state.settings.boss), `Answer from ${from?.name ?? 'a co-worker'}`);
     if (!room) {
       const sop = sopIn(l.text);
-      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), this.#noted(l), l.lesson ? lessonCard(app, l) : null, copy, !this.old && el('button', { type: 'button', class: 'take', 'aria-label': `Say what was not right about this answer`, on: { click: () => this.#fix(l) } }, 'Not right?'), sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'));
+      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), this.#noted(l), l.lesson ? lessonCard(app, l) : null, copy, !this.old && el('button', { type: 'button', class: 'take', 'aria-label': `Say what was not right about this answer`, on: { click: () => this.#fix(l) } }, 'Not right?'), sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'), saver, kinds);
     }
-    return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, fileCards(app, l.files, false, l.text), copy));
+    return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, fileCards(app, l.files, false, l.text), copy, saver, kinds));
+  }
+
+  // A longer answer can become a file for Word, Excel or PowerPoint.
+  #saver(text, name) {
+    return worthSaving(text) ? saveAs(this.app, { name, calm: true, read: async () => ({ text }) }) : [null, null];
   }
 
   // What they wrote down about you, with the way to correct it.
@@ -456,7 +463,7 @@ export class Chat {
     };
     const body = el('div', {}, this.#reply(l.text, (to, job) => el('div', { class: 'slip' }, app.face(to, 56), el('div', {}, el('b', {}, to.name), prose(this.names(job)), step(to, job))), mine));
     const copy = el('button', { type: 'button', class: 'take', 'aria-label': 'Copy the notes', on: { click: () => copyReply(text, body, copy) } }, 'Copy the notes');
-    return el('div', { class: 'msg notes', title: time }, el('div', { class: 'by' }, from && app.face(from, 72), el('div', {}, el('b', {}, 'Notes from the meeting'), `Written by ${from?.name ?? l.who}`)), body, copy);
+    return el('div', { class: 'msg notes', title: time }, el('div', { class: 'by' }, from && app.face(from, 72), el('div', {}, el('b', {}, 'Notes from the meeting'), `Written by ${from?.name ?? l.who}`)), body, copy, ...this.#saver(text.replace(/^(\s*(?:[-*]\s+)?)@you\b\s*:?\s*/gim, '$1Open question: '), `Notes from the meeting, ${new Date(l.at).toLocaleDateString([], { dateStyle: 'medium' })}`));
   }
 
   // What they want to do later or again. It is on the calendar once you put it there.
