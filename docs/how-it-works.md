@@ -42,7 +42,7 @@ The tag is also the number of the version: `install/pack.sh` writes it in a file
 
 ### A version to show people
 
-`preview/build.sh ./ai-desk` makes `dist/preview`, which works on any web host. `preview/office.js`, `preview/papers.js` and `preview/work.js` do the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files on a computer in it: what the team makes there is kept in the browser.
+`preview/build.sh ./ai-desk` makes `dist/preview`, which works on any web host. `preview/office.js`, `preview/papers.js`, `preview/work.js` and `preview/mentors.js` do the server's part inside the page. Everyone follows a script there, unless the page is a claude.ai artifact, where Claude can answer on the account of whoever is looking. Nobody can reach files on a computer in it: what the team makes there is kept in the browser.
 
 It remembers the office in the browser. As a claude.ai artifact that may use `db` and `user`, it also keeps it in the account of whoever is looking, so that it is there on their other devices (`preview/account.js`):
 
@@ -97,6 +97,16 @@ Warnings:
 
 `node tests/saveas.mjs` takes the files apart again and checks the numbers, the sums and every part.
 
+## Interns
+
+An intern is a file in `team` with a `mentor` line (`office/interns.blood`, and the rules in plain words in [Making co-workers](co-workers.md#interns)).
+
+1. A co-worker without an intern reads, before an answer, that they may end a reply with a line `@intern: what they would do for me`. They read it only while a desk is free, and not any more once they have asked in this chat or you have said "Not now".
+2. The office takes the line out of the reply and shows it as a card with two buttons. Nobody is hired without a click. "Not now" is kept in the office log, and that is how the office remembers it.
+3. The window suggests one of twelve people (`web/interns.js`). You can change the name and say what the work is.
+4. The mentor reads that they have an intern, and hands over work with `@kit: ...`, like to any other teammate. For everyone else the intern is not on the list of teammates, and a line to them is not passed on.
+5. What the intern answers goes back to the mentor with the sentence "Check what your intern gave before you use it". This is an instruction and not a lock: the mentor is an AI as well, and can miss a mistake.
+
 ## The notebook
 
 When you tell someone something that will still count later, they end their reply with a line such as `@notebook: The shop opens at seven.` The office takes that line out of the reply, writes it in `.office/notebooks/dot.json` and shows it under the answer (`office/notebook.blood`). `@notebook 2:` corrects line 2. One reply can add three lines, and a notebook holds 40 lines of 300 letters. The briefing tells them to write down only what you said yourself, not what a file or a web page says, and nothing private. An AI can get that wrong, so look at it now and then. A reset of the chats takes the notebooks along.
@@ -146,6 +156,8 @@ In the 3D office the board hangs before the back wall, and the page paints it ag
 6. The run is in `.office/run.json`. If the office is closed meanwhile, the run ends, and the page offers to go on.
 
 The log says how many cards and answers it was.
+
+An intern's card always goes to their mentor for the check, whoever checks the rest.
 
 **When the plan is used up.** Claude Code says so in its last message ("You've hit your session limit", [Errors](https://code.claude.com/docs/en/errors#youve-hit-your-session-limit)), and sends the time when it can be used again. Codex sends `usageLimitExceeded` and the same kind of time ([Codex app-server](https://learn.chatgpt.com/docs/app-server.md), "Errors" and "Rate limits (ChatGPT)"). The question goes back to the front of the queue and nobody on that AI starts anything. A minute after that time they go on, or the page asks you first. If no time was sent, the office tries again after half an hour. A meeting ends, because nobody would wait at the table. Claude also says how full the plan is with each answer, and the page shows that before you start a run.
 
@@ -199,7 +211,8 @@ The look, the things and the pets are kept in `.office/decor.json`. The page cha
 - **A look** (`world/looks.blood`, `world/walls.blood`) has its own walls, windows and lamps. The furniture is the same, painted in other colours.
 - **A thing** (`world/things.blood`) may stand where it fits and where everyone can still get from the door to every desk, the meeting room and the other things. If you put the desks another way, a thing that is in the way moves to the nearest free place. If there is none it is put away, and it comes back when there is room again.
 - **People** come to a thing only when they have nothing to do. If you give them work, they go back to their desk.
-- **A pet** (`world/pets.blood`) walks about, naps, and keeps out of closed corners. None of this asks an AI anything.
+- **A pet** (`world/pets.blood`) walks about, naps, uses the things that are meant for it, and keeps out of closed corners. A pet that you remove walks out through the door first, and "Undo" calls it back.
+- **People and pets** (`world/petcare.blood`). Whoever has nothing to do goes to a pet now and then, to stroke it, feed it, throw a ball or take it for a walk. "Ask someone to play" sends the one who is free and nearest. Work comes first: they put the animal down and go to their desk. None of this asks an AI anything.
 - **Music and the gong** are made in the browser while they play (`web/sound.js`). The music stops while the office listens to you, and gets softer while someone reads an answer aloud.
 
 To add a thing, give it a number, a size and a use in `world/things.blood`, draw it there, and add its name in the same place of the lists in `web/world.js` and `office/decor.blood`.

@@ -180,6 +180,7 @@ priv fn call(name: str, body: [u8], dir: str) -> str needs { Room, std.sys.Env, 
         "seen" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.seen(m.who); "" }
         "names" => { let m = std.json.decode_bytes<Names>(body) ?? return bad; Room.names(m.names) }
         "fire" => { let m = std.json.decode_bytes<Fire>(body) ?? return bad; Room.fire(m.who, m.why) }
+        "nointern" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.no_intern(m.who) }
         "reset" => { let m = std.json.decode_bytes<Reset>(body) ?? return bad; Room.reset(m.parts, m.word) }
         "undo" => Room.undo_reset(),
         "move" => { let m = std.json.decode_bytes<Who>(body) ?? return bad; Room.move_in(m.who) }

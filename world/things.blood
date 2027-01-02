@@ -2,7 +2,7 @@
 /// stands or sits to use it, and where one may be put. `web/world.js` has their names in this order.
 namespace world
 
-pub const KINDS: u32 = 18
+pub const KINDS: u32 = 24
 pub const IS_MONSTERA: u32 = 0
 pub const IS_PALM: u32 = 1
 pub const IS_SNAKE_PLANT: u32 = 2
@@ -21,6 +21,12 @@ pub const IS_ARCADE: u32 = 14
 pub const IS_AQUARIUM: u32 = 15
 pub const IS_GONG: u32 = 16
 pub const IS_BED: u32 = 17
+pub const IS_BOWL: u32 = 18
+pub const IS_TREE: u32 = 19
+pub const IS_TUNNEL: u32 = 20
+pub const IS_POOL: u32 = 21
+pub const IS_TOYS: u32 = 22
+pub const IS_GRASS: u32 = 23
 /// Nothing at all.
 pub const NO_KIND: u32 = 99
 
@@ -60,12 +66,18 @@ pub fn size_of(kind: u32) -> (f32, f32) {
         14 => (0.35, 0.40)
         15 => (0.65, 0.24)
         16 => (0.60, 0.24)
-        _ => (0.38, 0.38)
+        17 => (0.38, 0.38)
+        18 => (0.34, 0.19)
+        19 => (0.34, 0.34)
+        20 => (0.80, 0.33)
+        21 => (0.58, 0.58)
+        22 => (0.27, 0.27)
+        _ => (0.62, 0.36)
     }
 }
 
 pub fn height_of(kind: u32) -> f32 {
-    match kind { 0 => 1.15, 1 => 1.55, 2 => 1.10, 3 => 1.0, 4 => 0.55, 5 => 0.03, 6 => 0.85, 7 => 0.70, 8 => 1.72, 9 => 1.60, 10 => 1.75, 11 => 1.50, 12 => 2.05, 13 => 0.80, 14 => 1.65, 15 => 1.15, 16 => 1.75, _ => 0.22 }
+    match kind { 0 => 1.15, 1 => 1.55, 2 => 1.10, 3 => 1.0, 4 => 0.55, 5 => 0.03, 6 => 0.85, 7 => 0.70, 8 => 1.72, 9 => 1.60, 10 => 1.75, 11 => 1.50, 12 => 2.05, 13 => 0.80, 14 => 1.65, 15 => 1.15, 16 => 1.75, 17 => 0.22, 18 => 0.13, 19 => 1.16, 20 => 0.62, 21 => 0.24, 22 => 0.40, _ => 0.34 }
 }
 
 /// Where someone is while they use a thing.
@@ -80,7 +92,7 @@ pub fn Stand.legs(s: Stand) -> Place {
 
 /// How many people can use it at once.
 pub fn places_at(kind: u32) -> u32 {
-    match kind { 0 | 1 | 2 | 3 | 7 | 8 | 12 | 14 | 15 => 1, 6 | 11 | 13 => 2, _ => 0 }
+    match kind { 0 | 1 | 2 | 3 | 7 | 8 | 12 | 14 | 15 | 18 | 22 => 1, 6 | 11 | 13 => 2, _ => 0 }
 }
 
 pub fn stand_at(kind: u32, d: Place, side: u32) -> Stand {
@@ -95,6 +107,9 @@ pub fn stand_at(kind: u32, d: Place, side: u32) -> Stand {
         12 => (0.0, 0.72, std.f32.PI, false)
         13 => (k * 1.52, 0.0, -k * std.f32.HALF_PI, false)
         14 => (0.0, 0.66, std.f32.PI, false)
+        // Beside the bowls, because the pets want to get to the front.
+        18 => (0.68, 0.08, -std.f32.HALF_PI, false)
+        22 => (0.0, 0.60, std.f32.PI, false)
         _ => (0.0, 0.66, std.f32.PI, false)
     }
     let p = ahead(d.x, d.z, d.yaw, out, right)
@@ -122,6 +137,12 @@ priv fn favourite(kind: u32) -> Place {
         15 => (7.4, 4.75, 0.0)
         16 => (4.3, 4.9, -0.2)
         17 => (-4.6, 5.7, 0.0)
+        18 => (-4.2, 5.4, 0.0)
+        19 => (-3.4, 5.6, 0.0)
+        20 => (-1.2, 5.3, 0.15)
+        21 => (1.4, 5.2, 0.0)
+        22 => (0.4, 5.6, 0.0)
+        23 => (2.6, 5.4, 0.0)
         _ => (4.7, 5.7, 0.0)
     }
     Place { x, z, yaw }
@@ -166,6 +187,10 @@ pub fn Floor.fits(f: Floor, s: Stage, id: u32, kind: u32, d: Place) -> u32 {
         // Elbows need room as well.
         let air = elbows(kind)
         if f.is_blocked(t.at) || f.has_room(Place { x: t.at.x, z: t.at.z, yaw: 0.0 }, air, air, kind) == TAKEN { return TAKEN }
+    }
+    for p in pet_ways(kind, d) {
+        if std.f32.abs(p.x) > ROOM_X - 0.2 || std.f32.abs(p.z) > ROOM_Z - 0.2 { return OUTSIDE }
+        if f.is_blocked(p) { return TAKEN }
     }
     // Pretend it stands there, and see whether everyone still gets everywhere.
     let floor = Floor.new(s.layout)
@@ -394,7 +419,13 @@ priv fn thing_part(mut m: Mesh, kind: u32) {
         14 => arcade(mut m)
         15 => aquarium(mut m)
         16 => gong(mut m)
-        _ => pet_bed(mut m)
+        17 => pet_bed(mut m)
+        18 => bowls(mut m)
+        19 => cat_tree(mut m)
+        20 => tunnel(mut m)
+        21 => pool(mut m)
+        22 => toy_basket(mut m)
+        _ => grass(mut m)
     }
     m.at(0.0, 0.0, 0.0, 0.0)
 }
@@ -730,9 +761,10 @@ priv fn pet_bed(mut m: Mesh) {
 
 /// The things of `DECOR` in web/world.js.
 priv fn first_things() -> Vec<f32> {
-    let kinds: [(u32, f32, f32, f32); 10] = [
+    let kinds: [(u32, f32, f32, f32); 11] = [
         (IS_RUG, -6.75, 4.75, 0.0), (0, -9.25, -3.55, 0.0), (1, 4.375, -5.875, 0.0), (0, 9.25, 5.55, 0.0), (IS_SNAKE_PLANT, -9.3, 1.15, 0.0),
         (IS_SNAKE_PLANT, 9.35, -4.9, 0.0), (1, -9.125, 5.625, 0.0), (IS_CHAIR, -7.55, 4.3, 0.95), (IS_CHAIR, -5.95, 4.13, -0.55), (IS_TABLE, -6.625, 3.625, 0.0),
+        (IS_BOWL, -3.0, 5.625, 0.0),
     ]
     let list: Vec<f32> = []
     let id: f32 = 1.0
@@ -745,33 +777,33 @@ priv fn stands_as_put(t: Thing) -> bool { !t.away && t.at.x == t.want.x && t.at.
 test "the office comes with things that all stand where they were put" {
     let s = Stage.new()
     s.furnish(first_things())
-    assert s.things.len() == 10
+    assert s.things.len() == 11
     for t in s.things { assert stands_as_put(t) }
 }
 
 test "what does not fit goes back where it was, and the rest is kept" {
     let s = Stage.new()
     let list = first_things()
-    for n in [11.0f32, IS_SOFA.to_f32(), -2.0, 4.5, 0.0, 0.0] { list.push(n) }
+    for n in [12.0f32, IS_SOFA.to_f32(), 0.5, 4.5, 0.0, 0.0] { list.push(n) }
     s.furnish(list)
-    let i = s.thing(11) ?? 0
+    let i = s.thing(12) ?? 0
     assert stands_as_put(s.things[i])
     // Into the first desk, wherever it was taken hold of.
     let desk = desk_place(s.layout, 0)
-    s.hold(11)
+    s.hold(12)
     s.carry(Spot.new(-2.5, 4.0))
     s.carry(Spot.new(desk.x - 0.5, desk.z - 0.5))
     assert s.drop() == TAKEN
-    assert s.things[i].at.x == -2.0 && s.things[i].at.z == 4.5
+    assert s.things[i].at.x == 0.5 && s.things[i].at.z == 4.5
     // Out of the building.
-    assert s.shift(11, 0.0, 9.0) == OUTSIDE
+    assert s.shift(12, 0.0, 9.0) == OUTSIDE
     // A little to the side. It goes as far as the pointer does.
-    s.hold(11)
+    s.hold(12)
     s.carry(Spot.new(1.0, 1.0))
     s.carry(Spot.new(1.5, 1.0))
     assert s.drop() == FITS
-    assert s.things[i].want.x == -1.5 && s.things[i].want.z == 4.5
-    assert s.turn(11) && s.things[i].want.yaw > 0.7
+    assert s.things[i].want.x == 1.0 && s.things[i].want.z == 4.5
+    assert s.turn(12) && s.things[i].want.yaw > 0.7
     for t in s.things { assert stands_as_put(t) }
 }
 

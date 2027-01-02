@@ -4,6 +4,7 @@ import { Renderer } from './gl.js';
 import { el, icon, call, questionIn, withoutHandoffs } from './kit.js';
 import { Chat } from './chat.js';
 import { hireDialog } from './hire.js';
+import { askForIntern, MENTOR_ONLY } from './interns.js';
 import { settingsDialog, brainName } from './connect.js';
 import { welcomeDialog } from './setup.js';
 import { boardDialog } from './board.js';
@@ -37,6 +38,13 @@ export const app = {
   status: (id) => (app.state.status[id] ??= { doing: 0, draft: '', step: '', room: false, steps: [] }),
   preview: null,
   plan: (layout) => world?.plan(layout),
+  intern: (id) => askForIntern(app, id),
+  // The free desk that is nearest to another one.
+  deskNear(desk) {
+    const plan = world?.plan(layoutOf(app.state.settings.desks)), taken = new Set(app.state.team.map((p) => p.desk));
+    const far = (d) => (plan ? Math.hypot(plan[d * PLACE] - plan[desk * PLACE], plan[d * PLACE + 1] - plan[desk * PLACE + 1]) : Math.abs(d - desk));
+    return [...Array(DESKS).keys()].filter((d) => !taken.has(d)).sort((a, b) => far(a) - far(b))[0] ?? DESKS;
+  },
   // Takes the camera to someone's screen, or back to where it was.
   watch: (id, wall) => { if (id) world?.watch(app.person(id).desk, wall); else look(); },
   lost: () => lost(true),
@@ -218,7 +226,9 @@ function take(s) {
   const first = !app.state;
   app.state = s;
   s.team = s.team.filter((p) => p.desk < DESKS);
-  s.team.sort((a, b) => a.name.localeCompare(b.name));
+  // An intern comes right after their mentor.
+  const lead = (p) => s.team.find((m) => m.id === p.mentor)?.name ?? p.name;
+  s.team.sort((a, b) => lead(a).localeCompare(lead(b)) || !!a.mentor - !!b.mentor);
   if (world) {
     const layout = layoutOf(s.settings.desks);
     world.arrange(layout);
@@ -228,14 +238,15 @@ function take(s) {
   const here = new Set();
   for (const p of s.team) {
     here.add(p.desk);
-    const look = JSON.stringify([p.id, p.looks]);
+    const look = JSON.stringify([p.id, dressed(p)]);
     if (seated.get(p.desk) !== look) {
       const known = [...seated.values()].some((v) => JSON.parse(v)[0] === p.id);
       seated.set(p.desk, look);
-      world?.add(p.desk, p.looks, !first && !known);
+      world?.add(p.desk, dressed(p), !first && !known);
     }
     world?.doing(p.desk, seen(p.id));
   }
+  for (const p of s.team) world?.mentor(p.desk, app.person(p.mentor)?.desk);
   for (const desk of seated.keys()) if (!here.has(desk)) { seated.delete(desk); world?.dismiss(desk); }
   world?.binders((s.about ? 1 : 0) + s.sops.length);
   callIn();
@@ -254,6 +265,9 @@ function take(s) {
   document.dispatchEvent(new CustomEvent('office', { detail: s }));
   document.dispatchEvent(new CustomEvent('trial'));
 }
+
+// An intern wears a backpack.
+const dressed = (p) => (p.mentor ? { ...p.looks, wears: p.looks.wears | MENTOR_ONLY } : p.looks);
 
 // Sends people to the meeting room, or back to their desks.
 function callIn() { world?.meet((app.state.meeting?.who ?? []).map(app.person).filter(Boolean).map((p) => p.desk)); }
@@ -294,7 +308,9 @@ function roster() {
     }
     c.pic.replaceChildren(face(p));
     c.name.textContent = tags.get(p.id).name.textContent = p.name;
-    c.role.textContent = p.role;
+    const mentor = app.person(p.mentor);
+    c.role.textContent = mentor ? `${mentor.name}’s intern` : p.role;
+    c.root.dataset.intern = !!mentor;
     list.append(c.root);
     show(p.id);
   }
@@ -381,7 +397,7 @@ function photographer() {
 }
 
 function face(p, size = 112) {
-  const look = p.looks, key = JSON.stringify(look);
+  const look = dressed(p), key = JSON.stringify(look);
   let master = faces.get(key);
   if (!master) {
     master = el('canvas', { width: 224, height: 224 });
@@ -659,9 +675,11 @@ document.body.append(drop);
 export function inset() {
   if (!world) return;
   const w = innerWidth, h = innerHeight, panel = app.open || decor.open ? $(app.open ? 'chat' : 'decor').getBoundingClientRect() : null;
-  if (narrow.matches) { world.inset(0, panel ? (h - panel.top) / h - 0.1 : -0.02, 1); return; }
+  // The card of a pet covers the floor in front of it.
+  const card = decor.pet ? (h - $('pet').getBoundingClientRect().top) / h : 0;
+  if (narrow.matches) { world.inset(0, panel ? (h - panel.top) / h - 0.1 : card ? card * 0.8 : -0.02, 1); return; }
   const left = $('rack').getBoundingClientRect().right, right = panel ? w - panel.left : 0;
-  world.inset((left - right) / w, 0.02, (w - left - right) / w);
+  world.inset((left - right) / w, card ? card * 0.8 : 0.02, (w - left - right) / w);
 }
 app.moved = () => {
   // A chat takes the place of the Decorate panel, and takes you away from a pet.
@@ -725,6 +743,7 @@ function go(what) {
   if (what === 'talk') talk(app);
   if (what === 'meet') chat.show('all');
   if (what === 'hire') hire();
+  if (what === 'intern') askForIntern(app);
   if (what === 'book') handbookDialog(app);
   if (what === 'sop') sopDialog(app);
   if (what === 'board') boardDialog(app);

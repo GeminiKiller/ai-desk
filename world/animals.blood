@@ -15,7 +15,11 @@ pub fn coat_of(kind: u32, coat: u32) -> (u32, u32, u32) {
         // The shell, the skin, the lines on the shell.
         3 => match c { 0 => (0x7a6a3a, 0x8fa05c, 0x574a26), 1 => (0x4f7a4a, 0xa3b56a, 0x365a34), 2 => (0xa9713c, 0xb7a46a, 0x7a4e26), _ => (0x3f6d86, 0x9cb39a, 0x2b4f64) }
         // White, mallard, yellow, black.
-        _ => match c { 0 => (0xf8f6ef, 0xffffff, 0xdcd6c6), 1 => (0xb9a88e, 0x1f6b4a, 0x6b5238), 2 => (0xf6cf4a, 0xfbe08a, 0xdcae2c), _ => (0x34343c, 0x4a4a55, 0x202027) }
+        4 => match c { 0 => (0xf8f6ef, 0xffffff, 0xdcd6c6), 1 => (0xb9a88e, 0x1f6b4a, 0x6b5238), 2 => (0xf6cf4a, 0xfbe08a, 0xdcae2c), _ => (0x34343c, 0x4a4a55, 0x202027) }
+        // Green, scarlet, blue and gold, grey: the body, the head, the wings.
+        5 => match c { 0 => (0x4fae3e, 0xf2c530, 0x2f8fc4), 1 => (0xd8392f, 0xd8392f, 0x2f6fc4), 2 => (0xf2b92e, 0x2f8fc4, 0x2f7fc0), _ => (0x9aa0a8, 0xb9bec4, 0x7f858e) }
+        // The spines, the face and belly, the tips: brown, grey, cinnamon, snow.
+        _ => match c { 0 => (0x6a4f3a, 0xe9cfa8, 0xcdb594), 1 => (0x55575f, 0xded6cc, 0xb9bcc4), 2 => (0xa8663a, 0xf5dfc0, 0xe2b88c), _ => (0xe9e2d6, 0xfbf3e6, 0xfffdf8) }
     }
 }
 
@@ -23,17 +27,21 @@ pub fn Sheet.pet(mut s: Sheet, p: Pet) {
     // A trick lasts from 1 down to 0.
     let show: f32 = if p.mood is .Showing { std.f32.clamp(p.timer / (if p.kind == TORTOISE { 3.6 } else { 2.0 }), 0.0, 1.0) } else { 0.0 }
     let place = mul(move_to(v3(p.at.x, p.up, p.at.z)), spin(p.yaw))
+    // Up on its hind legs against the post, or shaking off the water.
+    if p.mood is .Scratching { place = mul(place, mul(move_to(v3(0.0, 0.03, -0.02)), math.Mat4.from_rotation_x(-0.92 + 0.07 * std.f32.sin(p.clock * 19.0)))) }
+    if p.mood is .Bathing && p.kind != DUCK { place = mul(place, math.Mat4.from_rotation_z(0.13 * std.f32.sin(p.clock * 21.0) * std.f32.smoothstep(0.2, 0.8, std.f32.sin(p.clock * 1.7)))) }
     match p.kind {
         0 => s.cat(place, p, show)
         1 => s.dog(place, p, show)
         2 => s.rabbit(place, p, show)
         3 => s.tortoise(place, p, show)
-        _ => s.duck(place, p, show)
+        4 => s.duck(place, p, show)
+        5 => s.parrot(place, p, show)
+        _ => s.hedgehog(place, p, show)
     }
-    if p.mood is .Eating {
-        // Their own bowl, which is gone when it is empty.
-        let far: f32 = match p.kind { 1 => 0.42, 0 => 0.32, 3 => 0.36, _ => 0.27 }
-        let bowl = mul(place, move_to(v3(0.0, 0.0, far)))
+    if p.mood is .Eating && p.on == NOBODY {
+        // A bowl from you, which is gone when it is empty.
+        let bowl = mul(place, move_to(v3(0.0, 0.0, mouth_of(p.kind))))
         s.dot(bowl, v3(0.0, 0.022, 0.0), 0.085, 0.026, 0.085, 0xc9472f)
         s.dot(bowl, v3(0.0, 0.036, 0.0), 0.066, 0.022 * std.f32.clamp(p.timer / 4.0, 0.15, 1.0), 0.066, 0x8a5a34)
     }
@@ -269,10 +277,131 @@ pub fn Sheet.duck(mut s: Sheet, place: math.Mat4, p: Pet, show: f32) {
     }
 }
 
+/// Upright, with a long tail and a beak like a hook. Where others walk it flies.
+pub fn Sheet.parrot(mut s: Sheet, place: math.Mat4, p: Pet, show: f32) {
+    let (body, head, wing) = coat_of(PARROT, p.coat)
+    let n = p.nap
+    let t = p.clock
+    let air = if p.path.len() > 0 && !(p.mood is .Held) { std.f32.smoothstep(0.03, 0.25, p.lift) } else { 0.0 }
+    // The trick is a dance: bowing left and right with the wings out.
+    let dance = std.f32.smoothstep(0.0, 0.15, show) * (1.0 - std.f32.smoothstep(0.85, 1.0, show))
+    let sway = std.f32.sin(t * 9.0)
+    let root = mul(place, mul(move_to(v3(0.0, 0.035 * dance * std.f32.abs(sway), 0.0)), mul(math.Mat4.from_rotation_z(0.34 * dance * sway), math.Mat4.from_rotation_x(0.95 * air))))
+    let eats: f32 = if p.mood is .Eating { 1.0 } else { 0.0 }
+    let glad: f32 = if p.mood is .Loved | .Held { 1.0 } else { 0.0 }
+    let lean = 0.9 * eats
+    let trunk = mul(root, mul(move_to(v3(0.0, 0.05, 0.0)), math.Mat4.from_rotation_x(lean)))
+    s.dot(trunk, v3(0.0, 0.095, -0.004), 0.058, 0.092, 0.062, body)
+    s.dot(trunk, v3(0.0, 0.090, 0.030), 0.045, 0.072, 0.040, mix(body, 0xffffff, 0.14))
+    // Three long feathers.
+    for i in 0..3u32 {
+        let k = i.to_f32() - 1.0
+        s.add(PART_BALL, mul(trunk, mul(move_to(v3(0.014 * k, -0.045, -0.062 - 0.02 * air)), mul(math.Mat4.from_rotation_x(0.42), mul(math.Mat4.from_rotation_z(0.10 * k), grow(0.013, 0.120, 0.006))))), if i == 1 { body } else { wing }, 0.0)
+    }
+    let hx = 0.05 * glad * std.f32.sin(t * 2.6)
+    let hy = 0.212 - 0.035 * n
+    let hz = 0.018 - 0.015 * n
+    s.dot(trunk, v3(0.0, 0.165, 0.004), 0.043, 0.050, 0.044, head)
+    let cock = mul(trunk, mul(move_to(v3(hx, hy, hz)), mul(math.Mat4.from_rotation_z(-hx * 5.0), math.Mat4.from_rotation_x(-0.55 * air + 0.5 * n - 0.15 * eats))))
+    s.dot(cock, v3(0.0, 0.0, 0.0), 0.049, 0.048, 0.050, head)
+    // A white cheek, and the hook of the beak.
+    for side in 0..2u32 { let k = side_of(side); s.dot(cock, v3(0.030 * k, -0.002, 0.024), 0.019, 0.022, 0.018, 0xfbf6ea) }
+    let talk: f32 = if p.mood is .Loved | .Showing { std.f32.max(0.0, std.f32.sin(t * 12.0)) } else { 0.0 }
+    s.dot(cock, v3(0.0, 0.002, 0.056), 0.017, 0.019, 0.020, 0x2b2b30)
+    s.dot(cock, v3(0.0, -0.016, 0.064), 0.010, 0.016, 0.010, 0x2b2b30)
+    s.dot(cock, v3(0.0, -0.024 - 0.008 * talk, 0.046), 0.011, 0.008, 0.012, 0x45454c)
+    s.eyes(cock, v3(0.0, 0.010, 0.032), 0.035, 0.009, p)
+    for i in 0..3u32 { let k = i.to_f32() - 1.0; s.add(PART_BALL, mul(cock, mul(move_to(v3(0.007 * k, 0.050 + 0.014 * dance, -0.012 - 0.006 * k)), mul(math.Mat4.from_rotation_x(-0.75 + 0.5 * dance), grow(0.006, 0.026, 0.006)))), head, 0.0) }
+    for side in 0..2u32 {
+        let k = side_of(side)
+        let beat_ = air * (1.15 + 0.75 * std.f32.sin(t * 24.0)) + dance * (0.85 + 0.35 * sway * k) + 0.10 * glad * std.f32.max(0.0, std.f32.sin(t * 7.0))
+        let open = std.f32.min(beat_, 1.0)
+        let joint = mul(move_to(v3(0.050 * k, 0.140, -0.012)), math.Mat4.from_rotation_z(k * beat_))
+        s.add(PART_BALL, mul(trunk, mul(joint, mul(move_to(v3(0.006 * k, -0.060, -0.010)), grow(0.014, 0.085 + 0.055 * open, 0.040 + 0.022 * open)))), wing, 0.0)
+        s.add(PART_BALL, mul(trunk, mul(joint, mul(move_to(v3(0.009 * k, -0.020, -0.006)), grow(0.014, 0.036 + 0.02 * open, 0.036 + 0.014 * open)))), body, 0.0)
+        if air > 0.5 { continue }
+        let foot = v3(0.026 * k, 0.008, 0.012)
+        s.tube(root, v3(0.024 * k, 0.065, 0.006), foot, 0.007, 0x6f6a66)
+        for toe in 0..2u32 { s.dot(root, v3(foot.x + 0.009 * side_of(toe), foot.y, foot.z + 0.012), 0.006, 0.005, 0.018, 0x6f6a66) }
+    }
+}
+
+/// A round back full of spines and a pointed nose. Curled up there are only spines.
+pub fn Sheet.hedgehog(mut s: Sheet, place: math.Mat4, p: Pet, show: f32) {
+    let (spine, pale, tip) = coat_of(HEDGEHOG, p.coat)
+    let t = p.clock
+    let going = p.path.len() > 0
+    // For a trick it curls up and rolls on the spot, twice round.
+    let ball = std.f32.max(p.nap, std.f32.smoothstep(0.0, 0.18, show) * (1.0 - std.f32.smoothstep(0.82, 1.0, show)))
+    let round = std.f32.smoothstep(0.15, 0.85, show) * 2.0 * std.f32.TAU * (if show > 0.0 { 1.0 } else { 0.0 })
+    let out = 1.0 - ball
+    let sway = if going { 0.05 * std.f32.sin(p.stride * 44.0) } else { 0.0 }
+    let breath = 1.0 + 0.025 * std.f32.sin(t * 2.2)
+    let mid = v3(0.0, 0.082, -0.01)
+    let root = mul(place, mul(move_to(mid), mul(math.Mat4.from_rotation_z(sway), mul(math.Mat4.from_rotation_x(-round), move_to(v3(-mid.x, -mid.y, -mid.z))))))
+    let long = 0.085 + 0.028 * out
+    s.dot(root, mid, 0.083 * breath, 0.074 * breath, long, spine)
+    if out > 0.1 { s.dot(root, v3(0.0, 0.058, 0.012), 0.074, 0.050, 0.094 * out + 0.03, pale) }
+    // The spines stand out on every side that is not face or belly.
+    for ring_ in 0..5u32 {
+        let up = 0.06 + ring_.to_f32() * 0.31
+        let many: u32 = match ring_ { 0 => 13, 1 => 12, 2 => 11, 3 => 8, _ => 4 }
+        for i in 0..many {
+            let a = (i.to_f32() + 0.5 * (ring_ % 2).to_f32()) / many.to_f32() * std.f32.TAU
+            let (x, y, z) = (std.f32.sin(a) * std.f32.cos(up), std.f32.sin(up), std.f32.cos(a) * std.f32.cos(up))
+            // Nothing in front of the eyes while the face is out.
+            if out > 0.4 && z > 0.45 && y < 0.50 { continue }
+            let at = v3(mid.x + x * 0.074, mid.y + y * 0.065, mid.z + z * (long - 0.010))
+            // They lie back a little, and stand up when it rolls itself together.
+            let way = math.Vec3.normalize_or_zero(v3(x, y + 0.15, z - 0.75 * out))
+            s.add(PART_EAR, mul(root, bone(at, math.Vec3.add(at, math.Vec3.scale(way, 0.050)), 0.0125)), if (i + ring_) % 2 == 0 { tip } else { spine }, 0.0)
+        }
+    }
+    if out > 0.1 {
+        let eats: f32 = if p.mood is .Eating { 1.0 } else { 0.0 }
+        let sniff = 0.006 * std.f32.sin(t * 6.0) * out
+        let hy = 0.066 - 0.018 * eats + sniff + (if p.mood is .Loved | .Held { 0.016 } else { 0.0 })
+        let hz = 0.040 + 0.065 * out
+        s.dot(root, v3(0.0, hy, hz), 0.050 * out, 0.044 * out, 0.050 * out, pale)
+        s.dot(root, v3(0.0, hy - 0.010, hz + 0.045 * out), 0.022 * out, 0.018 * out, 0.032 * out, pale)
+        s.dot(root, v3(0.0, hy - 0.004, hz + 0.076 * out), 0.0105 * out, 0.0095 * out, 0.009 * out, EYE_INK)
+        if out > 0.6 { s.eyes(root, v3(0.0, hy + 0.012, hz + 0.036), 0.026, 0.0095, p) }
+        for side in 0..2u32 {
+            let k = side_of(side)
+            s.dot(root, v3(0.038 * k, hy + 0.034, hz - 0.006), 0.014 * out, 0.014 * out, 0.007, mix(pale, 0xe0503c, 0.22))
+            for end in 0..2u32 {
+                let front = side_of(end)
+                let step = if going { std.f32.sin(p.stride * 44.0 + (side + end).to_f32() * std.f32.PI) * 0.018 } else { 0.0 }
+                s.dot(root, v3(0.040 * k, 0.012 + 0.02 * ball, 0.052 * front * out + step), 0.015, 0.013, 0.021, mix(pale, 0x8a5a34, 0.25))
+            }
+        }
+    }
+}
+
+/// The lead between a person and the dog they are out with.
+pub fn Sheet.lead(mut s: Sheet, stage: Stage, p: Person) {
+    let (id, how) = match p.errand { .Care { id, how } => (id, how), _ => return }
+    let i = stage.pet(id) ?? return
+    if how != WALKIES || stage.pets[i].kind != DOG || !(stage.pets[i].mood is .Following) { return }
+    let q = stage.pets[i]
+    let hand = math.Mat4.transform_point3(p.root(), p.pose.hand_r)
+    let neck = v3(q.at.x + std.f32.sin(q.yaw) * 0.19, q.up + 0.385, q.at.z + std.f32.cos(q.yaw) * 0.19)
+    // It hangs through more the closer they are.
+    let sag = std.f32.clamp(0.9 - math.Vec3.distance(hand, neck), 0.05, 0.5) * 0.45
+    let prev = hand
+    for k in 1..=5u32 {
+        let f = k.to_f32() / 5.0
+        let next = math.Vec3.lerp(hand, neck, f)
+        next.y -= sag * 4.0 * f * (1.0 - f)
+        s.tube(math.Mat4 {}, prev, next, 0.0065, 0xc9472f)
+        prev = next
+    }
+}
+
 test "every animal can be drawn in every coat and mood" {
     for kind in 0..PET_KINDS {
         for coat in 0..COATS {
-            for mood in [Mood.Free, Mood.Loved, Mood.Eating, Mood.Showing] {
+            for mood in [Mood.Free, Mood.Loved, Mood.Eating, Mood.Showing, Mood.Scratching, Mood.Bathing, Mood.Held, Mood.Following] {
                 let p = Pet.new_for_photo(kind, coat, 1.0)
                 p.mood = mood
                 p.timer = 1.0

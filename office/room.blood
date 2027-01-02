@@ -20,6 +20,8 @@ pub struct Line {
     /// The lesson they suggest, and its number in the notebook, where your answer to it stands.
     pub learned: str = "",
     pub lesson: u64 = 0,
+    /// What an intern would do for them, if they ask for one.
+    pub wants: str = "",
 }
 
 @derive(std.Json)
@@ -53,7 +55,7 @@ pub struct Settings {
 @derive(std.Json)
 pub struct Entry {
     pub at: u64,
-    /// `hired`, `changed`, `fired`, `skill`, `handbook`, `notice`, `lesson`, `meeting`, `calendar`, `run`, `reset`, `moved` or `undo`.
+    /// `hired`, `changed`, `fired`, `nointern`, `skill`, `handbook`, `notice`, `lesson`, `meeting`, `calendar`, `run`, `reset`, `moved` or `undo`.
     pub kind: str,
     /// The co-worker it is about, if any.
     pub who: str,
@@ -406,6 +408,8 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
         s.set_on(job.who, s.todo_of(job))
         if job.kind is .Turn | .Notes { job.text = s.meeting_words(job) }
         let brain = s.brain_for(c)
+        // Small jobs need no big AI. Claude has a smaller one under a name that stays the same.
+        if !c.mentor.is_empty() && c.model.is_empty() && brain == "claude" { c.model = INTERN_MODEL }
         let session = ""
         for x in s.sessions { if x.who == c.id && x.brain == brain { session = x.id.clone() } }
         // An AI that does not know this chat, because it is an old one or another AI began it, reads it first.
@@ -417,7 +421,7 @@ pub fn State.take(mut s: State) -> Option<(Job, Coworker, Plan)> {
             command: s.settings.command.clone(),
             // Someone who may only talk works in an empty room.
             folder: if c.access == "talk" { std.path.join(s.dir, ".office/empty") } else { s.folder() },
-            briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes(), "${team_notebook_text(s.notes_of(TEAM), s.settings.boss)}${notebook_text(s.notes_of(c.id), s.settings.boss)}${if job.kind is .Ask | .WrapUp { s.dates_for(c.id) } else { "" }}", s.settings.office),
+            briefing: briefing(c, s.team, s.skills, s.about, s.sops, s.settings.boss, s.settings.notice, s.last_notes(), "${team_notebook_text(s.notes_of(TEAM), s.settings.boss)}${notebook_text(s.notes_of(c.id), s.settings.boss)}${if job.kind is .Ask | .WrapUp { s.dates_for(c.id) } else { "" }}", s.settings.office, (job.kind is .Ask | .WrapUp) && s.may_ask(c)),
             paper: std.path.join(s.dir, ".office/briefings/${c.id}.md"),
             session,
             retell,
@@ -654,9 +658,9 @@ pub fn State.new(dir: str) -> State {
     }
 }
 
-pub fn State.say(mut s: State, chat: str, who: str, text: str, kind: str, at: u64, files: Vec<Doc> = [], noted: Vec<str> = [], learned: str = "", lesson: u64 = 0) -> Line {
+pub fn State.say(mut s: State, chat: str, who: str, text: str, kind: str, at: u64, files: Vec<Doc> = [], noted: Vec<str> = [], learned: str = "", lesson: u64 = 0, wants: str = "") -> Line {
     s.next += 1
-    let line = Line { id: s.next, who: who.clone(), text: text.clone(), at, kind: kind.clone(), files: files.clone(), noted: noted.clone(), learned: learned.clone(), lesson }
+    let line = Line { id: s.next, who: who.clone(), text: text.clone(), at, kind: kind.clone(), files: files.clone(), noted: noted.clone(), learned: learned.clone(), lesson, wants: wants.clone() }
     let found = false
     for i in 0..s.chats.len() {
         if s.chats[i].who != chat { continue }
@@ -692,18 +696,21 @@ pub fn State.settle(mut s: State, job: Job, a: Answer, at: u64) -> Vec<(str, Lin
     // The meeting was ended while they spoke.
     if job.kind.in_meeting() && !s.standing.contains(job.id) { s.set_doing(job.who, if s.busy(job.who) { THINKING } else { IDLE }, ""); return out }
     let trouble = if stopped { "" } else { a.trouble }
-    let (words, notes, lesson) = take_notes(a.text)
+    let (said, wish) = wish_in(a.text)
+    let (words, notes, lesson) = take_notes(said)
     let text = words.trim().clone()
     if job.kind is .Check && !text.is_empty() && trouble.is_empty() { text = plain_verdict(text) }
     // Only what you said to them yourself is worth remembering.
     let noted: Vec<str> = if (job.kind is .Ask | .WrapUp) && !stopped { s.jot(job.who, notes, at) } else { [] }
     let ask = if (job.kind is .Ask | .WrapUp) && !stopped && trouble.is_empty() { s.suggest(job.who, lesson, at) } else { 0u64 }
     if text.is_empty() && (noted.len() > 0 || ask != 0) { text = "Noted." }
+    if !(job.kind is .Ask | .WrapUp) || stopped || !s.may_ask(me) { wish = "" }
+    if text.is_empty() && !wish.is_empty() { text = "I could do with some help." }
     // An answer given in the meeting room goes in the chat with everyone, which has the question.
     let chat = if job.kind.in_meeting() { "all" } else { job.who.clone() }
     let kind = if job.kind is .Notes { "notes" } else if job.kind is .Turn && is_pass(text) { "pass" } else { "say" }
     if text.is_empty() && a.files.len() > 0 { text = "Here is what I have so far." }
-    if !text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, if kind == "pass" { "Nothing to add." } else { text }, kind, at, a.files, noted, if ask == 0 { "" } else { lesson }, ask))) }
+    if !text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, if kind == "pass" { "Nothing to add." } else { text }, kind, at, a.files, noted, if ask == 0 { "" } else { lesson }, ask, wish))) }
     if !trouble.is_empty() { out.push((chat.clone(), s.say(chat, job.who, trouble, "trouble", at))) }
     if stopped && text.is_empty() { out.push((chat.clone(), s.say(chat, job.who, if s.closing { "The office was closed before I had finished." } else { "Stopped." }, "trouble", at))) }
 
@@ -824,7 +831,8 @@ pub fn State.answered(mut s: State, job: Job, name: str, text: str, at: u64, fil
         let owner = s.rounds[i].owner.clone()
         out.push((owner.clone(), s.say(owner, job.who, text, "team", at, files)))
         s.tell("\"kind\":\"visit\",\"who\":${js(job.who)},\"to\":${js(owner)}")
-        s.rounds[i].answers.push((name.clone(), text.clone()))
+        let small = if s.person(job.who) is .Some(p) { !p.mentor.is_empty() && p.mentor == owner } else { false }
+        s.rounds[i].answers.push((if small { "$name$INTERN_SAYS" } else { name.clone() }, text.clone()))
         s.rounds[i].left -= 1
         if s.rounds[i].left == 0 {
             let ask = wrap_up(s.rounds[i].answers)

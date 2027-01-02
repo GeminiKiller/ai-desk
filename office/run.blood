@@ -218,6 +218,8 @@ pub fn State.hand_in(mut s: State, id: u64, me: Coworker, at: u64) -> Vec<(str, 
     let out: Vec<(str, Line)> = []
     let t = s.todo(id) ?? return out
     if s.run.on { s.run.fails = 0 }
+    // An intern's work goes to their mentor, whoever checks the rest.
+    if s.person(me.mentor) is .Some(m) { t.checker = m.id.clone(); for i in 0..s.plan.len() { if s.plan[i].id == id { s.plan[i].checker = m.id.clone() } } }
     if t.checker.is_empty() || t.checker == me.id { s.hand_over(id, t.verdict, t.fine, at); return out }
     let c = s.person(t.checker) ?? { s.unchecked(id, "Whoever should check this is not here any more.", at); return out }
     if !s.fits(if s.costs(c) { 1 } else { 0 }, at) { s.unchecked(id, s.over_limit(), at); return out }

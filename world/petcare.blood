@@ -1,0 +1,708 @@
+/// What belongs to the pets, and who looks after them: bowls, a cat tree, a tunnel, a pool, a basket of
+/// toys and a patch of grass, how each animal uses them, and how people play with the animals.
+namespace world
+
+/// Where an animal is while it uses place `side` of a thing, and how high up that is.
+@derive(Copy)
+pub struct Nest { pub at: Spot, pub yaw: f32, pub lift: f32 }
+
+/// The top of the cat tree and its lower step.
+priv const TREE_TOP: f32 = 1.03
+priv const TREE_STEP: f32 = 0.53
+
+/// How many animals can be at it at once.
+pub fn nests_at(kind: u32) -> u32 { match kind { 17 => 1, 18 => 2, 19 => 3, 20 => 2, 21 => 1, 23 => 2, _ => 0 } }
+
+pub fn nest_at(kind: u32, d: Place, side: u32, pet: u32) -> Nest {
+    let k: f32 = if side == 0 { -1.0 } else { 1.0 }
+    let (right, out, turn, up): (f32, f32, f32, f32) = match kind {
+        17 => (0.0, 0.0, 0.0, 0.06)
+        // With its mouth over the bowl.
+        18 => (k * 0.165, mouth_of(pet), std.f32.PI, 0.0)
+        19 => match side { 0 => (0.0, 0.0, 0.5, TREE_TOP), 1 => (0.0, 0.40, std.f32.PI, 0.0), _ => (0.20, 0.06, 0.9, TREE_STEP) }
+        20 => (k * 1.06, 0.0, -k * std.f32.HALF_PI, 0.0)
+        21 => (0.0, 0.0, 0.4, if pet == DUCK { 0.06 } else { 0.03 })
+        _ => (k * 0.29, 0.10, std.f32.PI + k * 0.3, 0.05)
+    }
+    let p = ahead(d.x, d.z, d.yaw, out, right)
+    Nest { at: Spot.new(p.x, p.z), yaw: d.yaw + turn, lift: up }
+}
+
+/// The floor that has to stay free for the animals: both ends of the tunnel.
+pub fn pet_ways(kind: u32, d: Place) -> Vec<Spot> {
+    if kind == IS_TUNNEL { return [nest_at(kind, d, 0, CAT).at, nest_at(kind, d, 1, CAT).at] }
+    []
+}
+
+/// Whether this animal cares for that thing.
+pub fn likes(pet: u32, thing: u32) -> bool {
+    match thing {
+        17 => pet != DOG && pet != DUCK && pet != PARROT
+        18 => true
+        19 => pet == CAT || pet == PARROT
+        20 => pet == CAT || pet == DOG || pet == RABBIT || pet == HEDGEHOG
+        21 => pet == DOG || pet == DUCK
+        22 => pet != TORTOISE
+        23 => pet == RABBIT || pet == TORTOISE || pet == DUCK || pet == HEDGEHOG
+        _ => false
+    }
+}
+
+/// What kind of thing `id` is, or `NO_KIND`.
+pub fn Stage.thing_kind(s: Stage, id: u32) -> u32 { if s.thing(id) is .Some(j) { s.things[j].kind } else { NO_KIND } }
+
+/// Where a pet will be once it has got to where it is going.
+priv fn Pet.goal(p: Pet) -> Spot { if p.path.len() > 0 { p.path[p.path.len() - 1] } else { p.at } }
+
+/// How high above the floor a pet should be right now.
+pub fn Stage.perch(s: Stage, i: u64) -> f32 {
+    let p = s.pets[i]
+    let going = p.path.len() > 0
+    // A parrot does not walk if it can fly.
+    let air: f32 = if p.kind == PARROT && going { std.f32.min(0.62, p.at.distance(p.goal()) * 0.9) } else { 0.0 }
+    let j = s.thing(p.on) ?? return air
+    let n = nest_at(s.things[j].kind, s.things[j].at, p.side, p.kind)
+    let near: f32 = if n.lift > 0.3 { 0.42 } else { 0.2 }
+    if p.at.distance(n.at) < near { n.lift * s.things[j].up } else { air }
+}
+
+/// Whether pet `i` is, or will be, where its thing has it.
+pub fn Stage.nested(s: Stage, i: u64) -> bool {
+    let p = s.pets[i]
+    let j = s.thing(p.on) ?? return false
+    !s.things[j].away && p.goal().distance(nest_at(s.things[j].kind, s.things[j].at, p.side, p.kind).at) < 0.06
+}
+
+/// Sends pet `i` to place `side` of thing `j`. False if it is taken or there is no way there.
+pub fn Stage.pet_to(mut s: Stage, i: u64, j: u64, side: u32) -> bool {
+    let (id, kind, d) = (s.things[j].id, s.things[j].kind, s.things[j].at)
+    if s.things[j].away || s.held == id { return false }
+    for k in 0..s.pets.len() { if k != i && s.pets[k].on == id && (s.pets[k].side == side || kind == IS_TUNNEL) { return false } }
+    let n = nest_at(kind, d, side, s.pets[i].kind)
+    s.pet_goes(i, n.at)
+    let last = s.pets[i].path.len()
+    // It may stand there already.
+    if last == 0 { if s.pets[i].at.distance(n.at) > 0.06 { return false } } else if s.pets[i].path[last - 1].distance(n.at) > 0.02 { s.pets[i].path = []; return false }
+    s.pets[i].on = id
+    s.pets[i].side = side
+    s.pets[i].face = n.yaw
+    s.pets[i].sleepy = false
+    s.pets[i].timer = 8.0
+    if kind == IS_TUNNEL {
+        // In at this end and out at the other.
+        let other = nest_at(kind, d, 1 - side, CAT)
+        s.pets[i].path.push(other.at)
+        s.pets[i].side = 1 - side
+    }
+    if last == 0 { s.arrived(i) }
+    true
+}
+
+/// Sends pet `i` to any free place of thing `j`.
+pub fn Stage.pet_uses(mut s: Stage, i: u64, j: u64) -> bool {
+    let kind = s.things[j].kind
+    let n = nests_at(kind)
+    if n == 0 { return false }
+    let first = (roll(mut s.dice) * (n.to_f32() - 0.01)).to_u32()
+    for k in 0..n {
+        let side = (first + k) % n
+        // Nobody else has claws to sharpen.
+        if kind == IS_TREE && side == 1 && s.pets[i].kind != CAT { continue }
+        if kind == IS_TUNNEL {
+            // In at the nearer end.
+            let a = nest_at(kind, s.things[j].at, 0, CAT).at
+            let b = nest_at(kind, s.things[j].at, 1, CAT).at
+            return s.pet_to(i, j, if s.pets[i].at.distance(a) < s.pets[i].at.distance(b) { 0 } else { 1 })
+        }
+        if s.pet_to(i, j, side) { return true }
+    }
+    false
+}
+
+/// One of the things in the office that this pet likes.
+pub fn Stage.favourite_for(mut s: Stage, i: u64) -> Option<u64> {
+    let n = s.things.len()
+    if n == 0 { return .None }
+    let first = (roll(mut s.dice) * (n.to_f32() - 0.01)).to_u64()
+    for k in 0..n {
+        let j = (first + k) % n
+        let t = s.things[j]
+        if !t.away && nests_at(t.kind) > 0 && t.id != s.pets[i].on && likes(s.pets[i].kind, t.kind) { return .Some(j) }
+    }
+    .None
+}
+
+/// What it does at the thing it has come to.
+pub fn Stage.settle_in(mut s: Stage, i: u64) {
+    if s.pets[i].on == NOBODY { return }
+    if !s.nested(i) { s.pets[i].on = NOBODY; return }
+    let j = s.thing(s.pets[i].on) ?? return
+    let (kind, d, side) = (s.things[j].kind, s.things[j].at, s.pets[i].side)
+    s.pets[i].face = nest_at(kind, d, side, s.pets[i].kind).yaw
+    s.pets[i].sleepy = false
+    match kind {
+        // In a bed there is only one thing to do.
+        17 => { s.pets[i].sleepy = true; s.pets[i].timer += 14.0 }
+        18 => { s.pets[i].mood = .Eating; s.pets[i].timer = 5.0 }
+        19 => if side == 1 { s.pets[i].mood = .Scratching; s.pets[i].timer = 3.6 } else { s.pets[i].sleepy = s.pets[i].kind == CAT && roll(mut s.dice) < 0.6; s.pets[i].timer += 14.0 }
+        20 => {
+            // Once more, because it was fun.
+            s.pets[i].face = s.pets[i].yaw
+            s.pets[i].timer = 1.5
+            if roll(mut s.dice) < 0.55 { s.pets[i].side = 1 - side; s.pets[i].path = [nest_at(kind, d, 1 - side, CAT).at] } else { s.pets[i].on = NOBODY; s.pets[i].mood = .Loved }
+        }
+        21 => { s.pets[i].mood = .Bathing; s.pets[i].timer = 9.0 }
+        _ => { s.pets[i].mood = .Eating; s.pets[i].timer = 6.5 }
+    }
+}
+
+/// A duck swims in circles. Everyone else just splashes.
+pub fn Stage.swim(mut s: Stage, i: u64) {
+    if s.pets[i].kind != DUCK { return }
+    let j = s.thing(s.pets[i].on) ?? return
+    let d = s.things[j].at
+    let t = s.pets[i].clock * 0.9
+    // Out from the middle at the start, and back there at the end.
+    let r = 0.25 * std.f32.clamp(std.f32.min(9.0 - s.pets[i].timer, s.pets[i].timer), 0.0, 1.0)
+    s.pets[i].at = Spot.new(d.x + std.f32.sin(t) * r, d.z + std.f32.cos(t) * r)
+    s.pets[i].face = t + std.f32.HALF_PI
+}
+
+/// Calls up to `most` of the pets that like thing `j`, the nearest first. Says how many come.
+pub fn Stage.call_pets(mut s: Stage, j: u64, most: u32) -> u32 {
+    let (kind, d) = (s.things[j].kind, s.things[j].at)
+    let asked: Vec<u32> = []
+    let come: u32 = 0
+    while come < most {
+        let best: Option<u64> = .None
+        let least: f32 = 1000.0
+        for i in 0..s.pets.len() {
+            let p = s.pets[i]
+            if p.leaving || !(p.mood is .Free) || p.on == s.things[j].id || asked.contains(p.id) || !likes(p.kind, kind) { continue }
+            let far = p.at.distance(Spot.new(d.x, d.z)) / pace_of(p.kind).0
+            if far < least { least = far; best = .Some(i) }
+        }
+        let i = best ?? break
+        asked.push(s.pets[i].id)
+        if s.pet_uses(i, j) { come += 1 }
+    }
+    come
+}
+
+/// What came of using one of the pets' things.
+pub fn Stage.use_pet_thing(mut s: Stage, j: u64) -> u32 {
+    let (id, kind, at) = (s.things[j].id, s.things[j].kind, s.things[j].at)
+    let fans: u32 = 0
+    let there = false
+    for p in s.pets { if !p.leaving && likes(p.kind, kind) { fans += 1; if p.on == id { there = true } } }
+    if fans == 0 { return USED_NO_PET }
+    if kind == IS_TOYS {
+        if s.toy.out && s.toy.by != NOBODY { return USED_ALREADY }
+        let best: Option<u64> = .None
+        let least: f32 = 1000.0
+        for i in 0..s.pets.len() {
+            let p = s.pets[i]
+            if p.leaving || !(p.mood is .Free) || !likes(p.kind, kind) { continue }
+            if p.at.distance(Spot.new(at.x, at.z)) < least { least = p.at.distance(Spot.new(at.x, at.z)); best = .Some(i) }
+        }
+        let i = best ?? return USED_ALREADY
+        if s.someone_free(at, NOBODY) is .Some(who) { s.goes_to_pet(who, i, PLAYING); return 100 + who }
+        // Then you throw it yourself.
+        s.off_it(i)
+        s.throw(i, v3(at.x, 0.5, at.z))
+        return USED_ON
+    }
+    if kind == IS_BOWL {
+        s.things[j].act = 24.0
+        let come = s.call_pets(j, 2)
+        if !s.in_use(id, 0) { if s.someone_free(at, NOBODY) is .Some(who) { s.send(who, Errand.Thing { id, side: 0 }); return 100 + who } }
+        return if come > 0 { USED_ON } else { USED_ALREADY }
+    }
+    if s.call_pets(j, if kind == IS_TREE || kind == IS_GRASS { 2 } else { 1 }) > 0 { return USED_ON }
+    if there && kind == IS_BED {
+        for i in 0..s.pets.len() { if s.pets[i].on == id && (s.pets[i].mood is .Free) { s.pets[i].sleepy = true; s.pets[i].timer = 30.0 } }
+        return USED_ON
+    }
+    USED_ALREADY
+}
+
+// People and pets
+
+// How someone looks after a pet.
+pub const PETTING: u32 = 0
+pub const CARRYING: u32 = 1
+pub const PLAYING: u32 = 2
+pub const WALKIES: u32 = 3
+
+/// How often the ball is thrown, and how many stops a walk has.
+priv const ROUNDS: u32 = 3
+priv const STOPS: u32 = 4
+
+/// What this animal and a person do together.
+priv fn way_with(kind: u32, r: f32) -> u32 {
+    let ways: [u32; 4] = match kind {
+        0 => [PETTING, CARRYING, CARRYING, PLAYING]
+        1 => [PETTING, PLAYING, WALKIES, WALKIES]
+        2 => [PETTING, CARRYING, CARRYING, PETTING]
+        3 => [PETTING, PETTING, CARRYING, PETTING]
+        4 => [WALKIES, WALKIES, CARRYING, PETTING]
+        5 => [CARRYING, CARRYING, PLAYING, CARRYING]
+        _ => [CARRYING, CARRYING, PETTING, PLAYING]
+    }
+    ways[(std.f32.clamp(r, 0.0, 0.999) * 4.0).to_u64()]
+}
+
+/// Whoever is with pet `id` right now.
+pub fn Stage.carer_of(s: Stage, id: u32) -> Option<u32> {
+    for p in s.people { if p.here { if p.errand is .Care { id: whose, .. } { if whose == id { return .Some(p.desk) } } } }
+    .None
+}
+
+/// Makes a pet come down or out, if it is on something, and go back to the floor beside that.
+pub fn Stage.off_it(mut s: Stage, i: u64) {
+    if s.pets[i].on == NOBODY { s.pets[i].path = []; return }
+    s.pets[i].path = []
+    s.pet_goes(i, s.floor.step_out(s.floor.from_the_door(), s.pets[i].at))
+}
+
+/// Sends `who` to pet `i`, which waits where it is.
+pub fn Stage.goes_to_pet(mut s: Stage, who: u32, i: u64, how: u32) {
+    s.off_it(i)
+    s.pets[i].mood = .Waiting
+    s.pets[i].sleepy = false
+    s.pets[i].timer = 30.0
+    s.send(who, Errand.Care { id: s.pets[i].id, how })
+}
+
+/// You ask for someone to look after a pet. Returns who comes, as `use_thing` does.
+pub fn Stage.mind(mut s: Stage, id: u32) -> u32 {
+    let i = s.pet(id) ?? return USED_NOT
+    if s.carer_of(id) is .Some(_) { return USED_ALREADY }
+    if s.pets[i].mood is .Chasing | .Bringing { return USED_ALREADY }
+    let p = s.pets[i].at
+    let who = s.someone_free(Place { x: p.x, z: p.z, yaw: 0.0 }, NOBODY) ?? return USED_NOBODY
+    let how = way_with(s.pets[i].kind, roll(mut s.dice))
+    s.goes_to_pet(who, i, if how == PLAYING && s.toy.out && s.toy.by != NOBODY { PETTING } else { how })
+    100 + who
+}
+
+/// A free pet for someone who wants to play, and how.
+pub fn Stage.pet_for(mut s: Stage) -> Option<(u64, u32)> {
+    let n = s.pets.len()
+    if n == 0 { return .None }
+    let first = (roll(mut s.dice) * (n.to_f32() - 0.01)).to_u64()
+    for k in 0..n {
+        let i = (first + k) % n
+        let p = s.pets[i]
+        // Let sleeping dogs lie, most of the time.
+        if p.leaving || !(p.mood is .Free) || s.petted == p.id || (p.nap > 0.5 && k > 0) { continue }
+        let how = way_with(p.kind, roll(mut s.dice))
+        return .Some((i, if how == PLAYING && s.toy.out { PETTING } else { how }))
+    }
+    .None
+}
+
+/// Where someone stands who is going to look after pet `i`.
+pub fn Stage.beside_pet(s: Stage, i: u64, from: Spot, how: u32) -> Spot {
+    if how == PLAYING {
+        // At the basket, if there is one.
+        for t in s.things { if t.kind == IS_TOYS && !t.away { return stand_at(t.kind, t.at, 0).at } }
+    }
+    let q = s.pets[i].goal()
+    let far = std.f32.max(from.distance(q), 0.01)
+    let gap: f32 = match how { 1 => 0.42, 2 => 1.10, _ => 0.55 }
+    s.floor.stand(Spot.new(q.x + (from.x - q.x) / far * gap, q.z + (from.z - q.z) / far * gap))
+}
+
+/// Sends whoever is with this pet back to their desk, because you want it, or it is leaving.
+pub fn Stage.take_from(mut s: Stage, id: u32) { if s.carer_of(id) is .Some(who) { s.send(who, .Desk) } }
+
+/// The person lets go: whatever they held stands on the floor again, and is free.
+pub fn Stage.let_go(mut s: Stage, who: u64, id: u32) {
+    let i = s.pet(id) ?? return
+    let mood = s.pets[i].mood
+    if mood is .Held {
+        let p = s.people[who]
+        let down = ahead(p.at.x, p.at.z, p.yaw, 0.38, 0.0)
+        s.pets[i].at = s.floor.step_out(s.floor.from_the_door(), Spot.new(down.x, down.z))
+        s.pets[i].yaw = p.yaw
+        s.pets[i].face = p.yaw
+    }
+    if mood is .Held | .Following | .Waiting | .Loved {
+        s.pets[i].mood = .Free
+        s.pets[i].path = []
+        s.pets[i].timer = 4.0 + roll(mut s.dice) * 5.0
+    }
+}
+
+/// Moves on whatever the person at `k` does with a pet.
+pub fn Stage.step_care(mut s: Stage, k: u64) {
+    let (id, how) = match s.people[k].errand { .Care { id, how } => (id, how), _ => return }
+    let who = k.to_u32()
+    let i = s.pet(id) ?? { s.send(who, .Desk); return }
+    let on_foot = s.people[k].stance is .Walking
+    if on_foot && !(s.pets[i].mood is .Following) { s.pets[i].timer = std.f32.max(s.pets[i].timer, 3.0); return }
+    let (at, yaw, up) = (s.people[k].at, s.people[k].yaw, s.people[k].up)
+    if !on_foot { s.people[k].face = yaw_to(at, s.pets[i].at) }
+    match how {
+        1 => {
+            s.people[k].bird = s.pets[i].kind == PARROT
+            if s.pets[i].mood is .Waiting && s.pets[i].path.len() == 0 && s.people[k].timer < 10.4 { s.pets[i].mood = .Held; s.pets[i].on = NOBODY }
+            if s.pets[i].mood is .Held {
+                // They show it to you, if you are there.
+                s.people[k].face = if s.petted == id { yaw_to(at, s.lens) } else { yaw }
+                let bird = s.pets[i].kind == PARROT
+                // A parrot sits on a hand. The others lie across the arms.
+                let p = if bird { ahead(at.x, at.z, yaw, 0.225, -0.345) } else { ahead(at.x, at.z, yaw, 0.235, 0.0) }
+                let size = s.people[k].size()
+                let high = (if bird { 0.835 } else if s.pets[i].kind == DOG { 0.60 } else { 0.715 }) * size
+                let k2: f32 = 0.35
+                s.pets[i].at = Spot.new(std.f32.lerp(s.pets[i].at.x, p.x, k2), std.f32.lerp(s.pets[i].at.z, p.z, k2))
+                s.pets[i].up = std.f32.lerp(s.pets[i].up, up + high, k2)
+                s.pets[i].lift = s.pets[i].up - up
+                let turn: f32 = match s.pets[i].kind { 5 => 0.35, 6 | 3 => std.f32.PI, _ => std.f32.HALF_PI }
+                s.pets[i].yaw = yaw + turn
+            }
+        }
+        2 => {
+            // The ball flies, comes back, and flies again.
+            let back = s.toy.by == NOBODY && s.pets[i].mood is .Waiting | .Free | .Loved && s.pets[i].path.len() == 0 && (s.pets[i].mood is .Waiting || s.pets[i].timer < 0.6 || (s.pets[i].mood is .Free))
+            if !back { s.people[k].timer = std.f32.max(s.people[k].timer, 2.0); return }
+            if s.people[k].side >= ROUNDS { return }
+            // First a moment to take aim.
+            if s.people[k].timer > 1.2 { s.people[k].timer = 1.2 }
+            if s.people[k].timer > 0.4 { s.pets[i].mood = .Waiting; s.pets[i].timer = 5.0; return }
+            s.people[k].side += 1
+            s.people[k].swing = 0.7
+            s.people[k].timer = 2.5
+            let hand = ahead(at.x, at.z, yaw, 0.30, 0.20)
+            s.throw(i, v3(hand.x, up + 1.15, hand.z))
+        }
+        3 => {
+            if s.pets[i].mood is .Waiting && s.pets[i].path.len() == 0 { s.pets[i].mood = .Following; s.pets[i].on = NOBODY }
+            if !(s.pets[i].mood is .Following) { s.people[k].timer = std.f32.max(s.people[k].timer, 1.0); return }
+            // It goes where its person went, a little later.
+            let n = s.pets[i].path.len()
+            let last = if n > 0 { s.pets[i].path[n - 1] } else { s.pets[i].at }
+            if last.distance(at) > 0.22 && n < 40 { s.pets[i].path.push(at) }
+            if on_foot || s.people[k].timer > 0.15 || s.people[k].side >= STOPS { return }
+            let reached = s.floor.from_the_door()
+            let goal = at
+            for _ in 0..30u32 {
+                let p = Spot.new(roll(mut s.dice) * 13.0 - 8.8, roll(mut s.dice) * 11.0 - 5.4)
+                if s.floor.gets_right_to(reached, p) && at.distance(p) > 2.0 && at.distance(p) < 6.0 { goal = p; break }
+            }
+            s.people[k].side += 1
+            s.people[k].path = s.floor.route(at, goal)
+            s.people[k].stance = .Walking
+        }
+        _ => if s.pets[i].mood is .Waiting && s.pets[i].path.len() == 0 { s.pets[i].mood = .Loved; s.pets[i].timer = s.people[k].timer }
+    }
+}
+
+/// Behind its person. It keeps its distance and sits down when they stop.
+pub fn Stage.follow(mut s: Stage, i: u64, dt: f32) {
+    let who = s.carer_of(s.pets[i].id) ?? { s.pets[i].mood = .Free; s.pets[i].path = []; s.pets[i].timer = 3.0; return }
+    let at = s.people[who.to_u64()].at
+    let gap = s.pets[i].at.distance(at)
+    if gap < 0.72 {
+        // Close enough. It looks up at them.
+        if !(s.people[who.to_u64()].stance is .Walking) { s.pets[i].path = []; s.pets[i].face = yaw_to(s.pets[i].at, at); s.pets[i].turn(dt) }
+        return
+    }
+    if s.pets[i].path.len() > 0 { let _ = s.pets[i].walk(std.f32.clamp(gap * 1.25, 0.5, 2.4) * dt) }
+}
+
+// How the things look
+
+priv fn bowls(mut m: Mesh) {
+    m.paint(0x3f8f7c, MAT_WEAVE)
+    m.block(0.0, 0.007, 0.0, 0.66, 0.014, 0.36, 0.006)
+    for x in [-0.165f32, 0.165] {
+        m.raw(if x < 0.0 { 0xd8553c } else { 0x3f8fb0 }, MAT_GLOSS)
+        m.lathe(x, 0.014, 0.0, [(0.0, 0.022), (0.072, 0.024), (0.088, 0.066), (0.096, 0.068), (0.112, 0.0), (0.0, 0.0)], 30)
+    }
+    m.raw(0xbfe6f5, MAT_GLOSS)
+    m.lathe(0.165, 0.014, 0.0, [(0.0, 0.056), (0.085, 0.056)], 26)
+    // A bone on the food bowl's side.
+    m.raw(0xfff6e2, MAT_PAINT)
+    m.brick(-0.165, 0.046, 0.101, 0.045, 0.011, 0.012)
+    for x in [-0.188f32, -0.142] { for y in [0.040f32, 0.053] { m.ball(x, y, 0.103, 0.0085, 0.0085, 0.006, 8) } }
+}
+
+priv fn cat_tree(mut m: Mesh) {
+    m.paint(TEAK, MAT_WOOD)
+    m.block(0.0, 0.03, 0.0, 0.62, 0.06, 0.62, 0.02)
+    // Posts wound with rope.
+    m.raw(0xd9b98a, MAT_WEAVE)
+    m.rod(0.0, 0.06, 0.0, 0.058, 0.058, 0.92, 20)
+    m.rod(0.235, 0.06, 0.10, 0.045, 0.045, 0.43, 18)
+    m.raw(0xbf9a68, MAT_WEAVE)
+    for i in 0..13u32 { m.rod(0.0, 0.10 + i.to_f32() * 0.068, 0.0, 0.0605, 0.0605, 0.012, 20) }
+    m.paint(CUSTARD, MAT_CLOTH)
+    m.block(0.20, TREE_STEP - 0.03, 0.06, 0.34, 0.06, 0.42, 0.025)
+    // The top is a round nest with a soft rim.
+    m.paint(CORAL, MAT_CLOTH)
+    m.lathe(0.0, TREE_TOP - 0.06, 0.0, [(0.0, 0.050), (0.19, 0.052), (0.205, 0.10), (0.235, 0.125), (0.27, 0.10), (0.27, 0.02), (0.24, 0.0), (0.0, 0.0)], 36)
+    m.paint(JADE, MAT_CLOTH)
+    m.ball(-0.16, 0.085, 0.16, 0.045, 0.030, 0.075, 12)
+    m.raw(0xf4f1e6, MAT_CLOTH)
+    m.ball(-0.16, 0.090, 0.245, 0.030, 0.022, 0.030, 10)
+}
+
+priv const TUNNEL_R: f32 = 0.29
+
+priv fn tunnel(mut m: Mesh) {
+    let inks: [u32; 5] = [CORAL, CUSTARD, JADE, CUSTARD, CORAL]
+    m.with(math.Mat4.mul(math.Mat4.from_translation(v3(0.0, TUNNEL_R + 0.02, 0.0)), math.Mat4.from_rotation_z(-std.f32.HALF_PI)))
+    for i in 0..5u32 {
+        let a = -0.76 + i.to_f32() * 0.304
+        let b = a + 0.304
+        let mid = (a + b) * 0.5
+        m.paint(inks[i.to_u64()], MAT_CLOTH)
+        // The cloth sags a little between the hoops.
+        m.lathe(0.0, 0.0, 0.0, [(TUNNEL_R, b), (TUNNEL_R - 0.018, mid), (TUNNEL_R, a)], 40)
+        m.raw(0x5a4636, MAT_CLOTH)
+        m.lathe(0.0, 0.0, 0.0, [(TUNNEL_R - 0.006, a), (TUNNEL_R - 0.024, mid), (TUNNEL_R - 0.006, b)], 40)
+    }
+    m.paint(0x274b6d, MAT_GLOSS)
+    for i in 0..6u32 {
+        let y = -0.76 + i.to_f32() * 0.304
+        let fat: f32 = if i == 0 || i == 5 { 0.020 } else { 0.012 }
+        m.lathe(0.0, 0.0, 0.0, [(TUNNEL_R, y + fat), (TUNNEL_R + fat, y), (TUNNEL_R, y - fat), (TUNNEL_R - fat, y), (TUNNEL_R, y + fat)], 40)
+    }
+    m.at(0.0, 0.0, 0.0, 0.0)
+}
+
+priv const WATER_Y: f32 = 0.145
+
+priv fn pool(mut m: Mesh) {
+    let flat = math.Mat4.from_rotation_x(std.f32.HALF_PI)
+    let inks: [u32; 3] = [0x2f8fc4, 0xffd257, 0x2f8fc4]
+    for i in 0..3u64 {
+        m.raw(inks[i], MAT_GLOSS)
+        m.with(math.Mat4.mul(math.Mat4.from_translation(v3(0.0, 0.050 + i.to_f32() * 0.068, 0.0)), flat))
+        m.ring(0.0, 0.0, 0.0, 0.515, 0.045, 0.0, std.f32.TAU, 44)
+    }
+    m.at(0.0, 0.0, 0.0, 0.0)
+    m.raw(0x7fd0ee, MAT_GLOSS)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, WATER_Y), (0.50, WATER_Y)], 44)
+    // Fish on the outside.
+    for i in 0..8u32 {
+        let a = i.to_f32() / 8.0 * std.f32.TAU
+        m.at(std.f32.sin(a) * 0.562, 0.118, std.f32.cos(a) * 0.562, a)
+        m.raw(if i % 2 == 0 { 0xf0652f } else { 0xffffff }, MAT_PAINT)
+        m.ball(0.0, 0.0, 0.0, 0.038, 0.020, 0.008, 12)
+        m.ball(-0.042, 0.0, 0.0, 0.014, 0.018, 0.006, 8)
+    }
+    m.at(0.0, 0.0, 0.0, 0.0)
+}
+
+priv fn toy_basket(mut m: Mesh) {
+    m.paint(RATTAN, MAT_WEAVE)
+    m.lathe(0.0, 0.0, 0.0, [(0.205, 0.05), (0.235, 0.27), (0.262, 0.285), (0.262, 0.25), (0.215, 0.0), (0.0, 0.0)], 36)
+    m.raw(0x6b4a2c, MAT_WEAVE)
+    m.lathe(0.0, 0.0, 0.0, [(0.0, 0.16), (0.222, 0.17)], 30)
+    for k in [-1.0f32, 1.0] { m.ring(0.0, 0.285, k * 0.245, 0.060, 0.011, 0.0, std.f32.PI, 16) }
+    let balls: [(f32, f32, f32, f32, u32); 7] = [
+        (-0.09, 0.250, 0.05, 0.062, 0x2f9d6b), (0.08, 0.255, 0.09, 0.055, 0xdb5a42), (0.05, 0.260, -0.09, 0.064, 0xf4c84a), (-0.08, 0.245, -0.10, 0.056, 0x2f7dd0),
+        (0.00, 0.325, 0.00, 0.060, 0xf6f6f0), (0.14, 0.240, -0.01, 0.050, 0x8f5fb0), (-0.15, 0.240, -0.02, 0.046, 0xe87a9a),
+    ]
+    for (x, y, z, r, ink) in balls { m.raw(ink, MAT_CLOTH); m.ball(x, y, z, r, r, r, 16) }
+    // A rope with two knots hangs over the edge.
+    m.raw(0xf0e2c4, MAT_WEAVE)
+    m.strut(v3(0.10, 0.27, 0.17), v3(0.16, 0.315, 0.225), 0.014, 8)
+    m.strut(v3(0.16, 0.315, 0.225), v3(0.185, 0.17, 0.262), 0.014, 8)
+    m.ball(0.187, 0.155, 0.264, 0.026, 0.026, 0.026, 10)
+}
+
+priv fn grass(mut m: Mesh) {
+    m.paint(TEAK, MAT_WOOD)
+    m.block(0.0, 0.045, 0.0, 1.22, 0.09, 0.70, 0.02)
+    m.raw(0x5f9a3c, MAT_LEAF)
+    m.block(0.0, 0.088, 0.0, 1.14, 0.03, 0.62, 0.012)
+    // Blades, short in the middle where they have been eaten.
+    for i in 0..380u32 {
+        let u = std.f32.rem_euclid(i.to_f32() * 0.754877, 1.0)
+        let v = std.f32.rem_euclid(i.to_f32() * 0.569840, 1.0)
+        let x = (u - 0.5) * 1.10
+        let z = (v - 0.5) * 0.58
+        let eaten = std.f32.exp(-((std.f32.abs(x) - 0.29) * (std.f32.abs(x) - 0.29) + (z + 0.12) * (z + 0.12)) * 26.0)
+        let tall = (0.075 + 0.085 * std.f32.rem_euclid(i.to_f32() * 0.381966, 1.0)) * (1.0 - 0.65 * eaten) * (if z > 0.02 { 0.45 } else { 1.0 })
+        let lean = (std.f32.rem_euclid(i.to_f32() * 0.267, 1.0) - 0.5) * 0.06
+        m.raw(match i % 3 { 0 => 0x6fae4a, 1 => 0x8cc45a, _ => 0x4f8f3c }, MAT_LEAF)
+        m.strut(v3(x, 0.095, z), v3(x + lean, 0.095 + tall, z + lean * 0.6), 0.0085, 4)
+    }
+    for (x, z) in [(-0.50f32, -0.20f32), (0.02, -0.24), (0.46, -0.16), (0.50, 0.20), (-0.06, 0.16)] {
+        m.raw(0x6fae4a, MAT_LEAF)
+        m.strut(v3(x, 0.095, z), v3(x, 0.235, z), 0.005, 5)
+        m.raw(0xffffff, MAT_PAINT)
+        m.ball(x, 0.240, z, 0.027, 0.006, 0.027, 10)
+        m.raw(0xf4c84a, MAT_PAINT)
+        m.ball(x, 0.246, z, 0.010, 0.007, 0.010, 8)
+    }
+}
+
+/// A small bag with two straps, worn by whoever is new.
+/// Where a strap lies on the shape of `torso`: `a` goes from behind the shoulder down to the chest.
+priv fn on_chest(k: f32, a: f32) -> math.Vec3 {
+    let d = v3(0.52 * k, 0.854 * std.f32.sin(a), 0.854 * std.f32.cos(a))
+    let out = boxy(d, 2.7) * (1.0 - 0.10 * d.y)
+    v3(0.168 * d.x * out + 0.004 * k, 0.215 + 0.262 * d.y * out + 0.005, (0.122 * out + 0.005) * d.z)
+}
+
+priv fn backpack(mut m: Mesh) {
+    m.paint(WHITE, MAT_CLOTH)
+    m.block(0.0, 0.235, -0.155, 0.225, 0.275, 0.115, 0.045)
+    m.block(0.0, 0.175, -0.222, 0.165, 0.120, 0.045, 0.020)
+    m.raw(0xfff6e2, MAT_CLOTH)
+    m.block(0.0, 0.225, -0.246, 0.060, 0.012, 0.008, 0.003)
+    m.paint(WHITE, MAT_CLOTH)
+    for k in [-1.0f32, 1.0] {
+        for i in 0..11u32 {
+            let a = 2.15 - i.to_f32() * 0.225
+            m.strut(on_chest(k, a), on_chest(k, a - 0.235), 0.0125, 8)
+        }
+    }
+}
+
+/// What moves at the pets' things, or changes.
+pub fn Sheet.pet_things(mut s: Sheet, t: Thing, place: math.Mat4, time: f32) {
+    match t.kind {
+        18 => {
+            // Just filled there is a heap in it.
+            let f = std.f32.smoothstep(0.0, 20.0, t.act)
+            s.dot(place, v3(-0.165, 0.056 + 0.012 * f, 0.0), 0.070, 0.008 + 0.026 * f, 0.070, 0x8a5a34)
+            for i in 0..5u32 { let a = i.to_f32() * 1.256; s.dot(place, v3(-0.165 + 0.038 * std.f32.cos(a), 0.062 + 0.030 * f, 0.038 * std.f32.sin(a)), 0.012, 0.008, 0.012, 0xa9713c) }
+        }
+        19 => {
+            // A mouse on a string.
+            let swing = 0.20 * std.f32.sin(time * 1.9)
+            let top = v3(-0.20, TREE_TOP - 0.02, 0.14)
+            let low = v3(top.x + std.f32.sin(swing) * 0.34, top.y - std.f32.cos(swing) * 0.34, top.z)
+            s.tube(place, top, low, 0.004, 0xf4f1e6)
+            s.dot(place, low, 0.022, 0.034, 0.022, 0x8b9096)
+            for k in [-1.0f32, 1.0] { s.dot(place, v3(low.x + 0.014 * k, low.y - 0.018, low.z + 0.012), 0.010, 0.010, 0.005, 0xf0b9b4) }
+        }
+        21 => {
+            // Rings on the water, and a small duck of rubber.
+            for i in 0..2u32 {
+                let f = std.f32.rem_euclid(time * 0.35 + i.to_f32() * 0.5, 1.0)
+                let r = 0.06 + 0.36 * f
+                s.dot(place, v3(0.0, WATER_Y - 0.0035 + 0.001 * i.to_f32(), 0.0), r, 0.0045, r, if i == 0 { 0x93daf3 } else { 0x86d3ef })
+            }
+            let a = time * 0.25
+            let b = mul(place, mul(move_to(v3(std.f32.cos(a) * 0.38, WATER_Y + 0.022 + 0.005 * std.f32.sin(time * 2.3), std.f32.sin(a) * 0.38)), spin(-a)))
+            s.dot(b, v3(0.0, 0.0, 0.0), 0.030, 0.024, 0.042, 0xffd23f)
+            s.dot(b, v3(0.0, 0.038, 0.020), 0.021, 0.021, 0.021, 0xffd23f)
+            s.dot(b, v3(0.0, 0.034, 0.042), 0.011, 0.005, 0.011, 0xef7f2c)
+        }
+        _ => ()
+    }
+}
+
+priv fn spent(mut s: Stage, seconds: u32) { for _ in 0..seconds * 30 { s.step(1.0 / 30.0, Spot.new(20.0, 20.0)) } }
+
+/// An office with every thing the pets have, one pet of each kind, and `staff` people.
+priv fn zoo(staff: u32) -> Stage {
+    let s = Stage.new()
+    for i in 0..staff { s.add(i, Look.plain(), false) }
+    let list: Vec<f32> = []
+    for kind in IS_BED..KINDS {
+        let d = s.find_room(kind) ?? { assert false; return s }
+        for n in [(kind + 1).to_f32(), kind.to_f32(), d.x, d.z, d.yaw, 0.0] { list.push(n) }
+        s.furnish(list)
+    }
+    let pets: Vec<f32> = []
+    for kind in 0..PET_KINDS { for n in [(kind + 1).to_f32(), kind.to_f32(), 0.0] { pets.push(n) } }
+    s.keep_pets(pets)
+    s.step(0.03, Spot.new(20.0, 20.0))
+    s
+}
+
+test "every pet gets to each of the things it likes, does something there, and comes off again" {
+    for kind in 0..PET_KINDS {
+        for thing in IS_BED..KINDS {
+            if thing == IS_TOYS || !likes(kind, thing) { continue }
+            let s = zoo(0)
+            let i = s.pet(kind + 1) ?? { assert false; return }
+            let j = s.thing(thing + 1) ?? { assert false; return }
+            assert s.pet_uses(i, j)
+            let busy = false
+            let high: f32 = 0.0
+            for _ in 0..6000u32 {
+                s.step(0.03, Spot.new(20.0, 20.0))
+                high = std.f32.max(high, s.pets[i].lift)
+                if s.pets[i].mood is .Eating | .Bathing | .Scratching | .Loved || (s.pets[i].sleepy && s.pets[i].path.len() == 0 && s.pets[i].on != NOBODY) || (thing == IS_TREE && high > 0.5) { busy = true; break }
+            }
+            assert busy
+            let out = false
+            for _ in 0..9000u32 { s.step(0.03, Spot.new(20.0, 20.0)); if s.pets[i].on != thing + 1 { out = true; break } }
+            assert out
+        }
+    }
+}
+
+test "a pet that is let go walks out of the door, and one that is wanted back turns round" {
+    let s = zoo(0)
+    s.keep_pets([1.0, 0.0, 0.0])
+    assert s.pets.len() == PET_KINDS.to_u64() && s.pet(2) is .None && s.pet(1) is .Some(_)
+    spent(mut s, 2)
+    s.keep_pets([1.0, 0.0, 0.0, 2.0, 1.0, 0.0])
+    assert s.pet(2) is .Some(_)
+    spent(mut s, 120)
+    assert s.pets.len() == 2
+}
+
+/// One person and one pet, until the person is back at their desk.
+priv fn looked_after(kind: u32, how: u32) -> bool {
+    let s = zoo(1)
+    let id = kind + 1
+    let i = s.pet(id) ?? return false
+    s.goes_to_pet(0, i, how)
+    let held = false
+    let walked = false
+    let threw: u32 = 0
+    for _ in 0..9000u32 {
+        let out = s.toy.out && s.toy.by == id
+        s.step(0.03, Spot.new(20.0, 20.0))
+        if s.pets[i].mood is .Held | .Loved { held = true }
+        if s.pets[i].mood is .Following { walked = true; if s.pets[i].at.distance(s.people[0].at) > 2.4 { return false } }
+        if !out && s.toy.out && s.toy.by == id { threw += 1 }
+        if s.people[0].at_desk() { break }
+    }
+    if !s.people[0].at_desk() || s.carer_of(id) is .Some(_) || s.pets[i].mood is .Held | .Following || (s.floor.is_blocked(s.pets[i].at) && s.pets[i].on == NOBODY) { return false }
+    match how { 0 | 1 => held, 2 => threw == ROUNDS, _ => walked }
+}
+
+test "someone free strokes each kind of pet" { for kind in 0..PET_KINDS { assert looked_after(kind, PETTING) } }
+test "someone free carries each kind of pet, and puts it down again" { for kind in 0..PET_KINDS { assert looked_after(kind, CARRYING) } }
+test "someone free throws the ball for each kind of pet" { for kind in 0..PET_KINDS { assert looked_after(kind, PLAYING) } }
+test "someone free goes for a walk with the dog, the duck and others" { for kind in [CAT, DOG, RABBIT, DUCK, HEDGEHOG] { assert looked_after(kind, WALKIES) } }
+
+test "work comes first, and the pet is on its feet again" {
+    for how in [PETTING, CARRYING, PLAYING, WALKIES] {
+        let s = zoo(1)
+        let i = s.pet(1) ?? { assert false; return }
+        s.goes_to_pet(0, i, how)
+        for _ in 0..1500u32 { s.step(0.03, Spot.new(20.0, 20.0)); if s.people[0].stance is .Standing { break } }
+        spent(mut s, 2)
+        s.set_doing(0, DOING_WORK)
+        assert s.people[0].errand is .Desk && s.carer_of(1) is .None
+        spent(mut s, 1)
+        assert !(s.pets[i].mood is .Held | .Following | .Waiting)
+        spent(mut s, 20)
+        assert s.people[0].at_desk() && s.pets[i].lift < 0.7
+    }
+}
+
+test "the pets' things say who comes, or that nobody would use them" {
+    let s = zoo(2)
+    for kind in IS_BED..KINDS { let said = s.use_thing(kind + 1); assert said == USED_ON || said == USED_ALREADY || said >= 100 }
+    spent(mut s, 90)
+    s.keep_pets([4.0, 3.0, 0.0])
+    spent(mut s, 60)
+    assert s.use_thing(IS_POOL + 1) == USED_NO_PET && s.use_thing(IS_TOYS + 1) == USED_NO_PET
+    assert s.mind(4) >= 100
+    assert s.mind(4) == USED_ALREADY && s.mind(99) == USED_NOT
+}

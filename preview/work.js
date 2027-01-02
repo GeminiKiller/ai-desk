@@ -89,6 +89,8 @@ window.makeRun = (office, { tell, tellPlan, tellRunSaved, person, brain, costs, 
     const t = one(id);
     if (!t) return false;
     if (run().on) run().fails = 0;
+    // An intern's work goes to their mentor, whoever checks the rest.
+    if (p.mentor && person(p.mentor)) t.checker = p.mentor;
     if (!t.checker || t.checker === p.id) { handOver(t, t.verdict || '', !!t.fine); return false; }
     const c = person(t.checker);
     if (!c) { handOver(t, 'Whoever should check this is not here any more.', false, ''); return false; }

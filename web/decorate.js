@@ -17,8 +17,17 @@ const GOES = {
   chair: (who) => `${who} is taking a break in the lounge chair.`, sofa: (who) => `${who} is taking a break on the sofa.`, beanbag: (who) => `${who} is taking a break on the beanbag.`,
   bookshelf: (who) => `${who} is off to find a book.`, coffee: (who) => `${who} is making you a coffee.`, arcade: (who) => `${who} is off to beat the high score.`,
   tennis: (who, other) => `${who} plays against ${other}.`,
+  feedingmat: (who) => `${who} is going to fill the bowls.`, toybasket: (who) => `${who} is going to throw the ball.`,
 };
-const HAPPENS = { aquarium: 'The fish have been fed.', gong: 'Everyone who is free stops to cheer.', petbed: 'Time for a nap.' };
+const HAPPENS = {
+  aquarium: 'The fish have been fed.', gong: 'Everyone who is free stops to cheer.', petbed: 'Time for a nap.', feedingmat: 'The bowls are full.', cattree: 'The best view in the office.',
+  tunnel: 'In at one end, out at the other.', pool: 'Time for a splash.', toybasket: 'Nobody is free, so you threw the ball yourself.', grass: 'Lunch is served.',
+};
+// Who uses it, for when there is no such pet.
+const FOR = {
+  petbed: 'a cat, a rabbit, a tortoise or a hedgehog', cattree: 'a cat or a parrot', tunnel: 'a cat, a dog, a rabbit or a hedgehog', pool: 'a duck or a dog',
+  toybasket: 'any pet but a tortoise', grass: 'a rabbit, a tortoise, a duck or a hedgehog',
+};
 
 export class Decor {
   // `view` has the 3D world, the drawing of the page and the one for small pictures.
@@ -111,9 +120,10 @@ export class Decor {
     } else if (said === USED.on) {
       if (t.kind === 'gong') sound.gong();
       this.app.note(HAPPENS[t.kind] ?? kind.name);
-    } else if (said === USED.already) this.app.note(`Someone is at ${the(t.kind)} already.`);
+    } else if (said === USED.noPet) this.app.note(this.now.pets.length ? `None of your pets uses it. It is for ${FOR[t.kind]}.` : 'There is no pet yet. Add one under Decorate, Pets.');
+    else if (said === USED.already && kind.pet) this.app.note('The pets that use it are busy right now. Try again in a moment.');
+    else if (said === USED.already) this.app.note(`Someone is at ${the(t.kind)} already.`);
     else if (said === USED.needsTwo) this.app.note('It takes two to play, and only one person is free right now.');
-    else if (said === USED.nobody && t.kind === 'petbed') this.app.note(this.now.pets.length ? 'None of the pets is tired right now.' : 'There is no pet yet. Add one under Decorate, Pets.');
     else if (said === USED.nobody) this.app.note('Nobody is free right now. Try again when someone has finished.');
     if (this.chosen === id) this.toolbar();
   }
@@ -278,12 +288,17 @@ export class Decor {
     ];
   }
 
+  shop(kinds) {
+    return el('div', { class: 'shop' }, kinds.map((t) => el('button', { type: 'button', 'aria-label': `Add ${a(t.name)}`, data: { key: `add-${t.id}` }, on: { click: () => this.add(t.id) } },
+      this.picture(thingOf(t.id)), el('b', {}, t.name), t.use && el('i', {}, t.use))));
+  }
   things() {
     const { world } = this.view, own = this.now.things;
     return [
       el('p', { class: 'soft' }, matchMedia('(pointer: coarse)').matches ? 'Tap something to add it. Then drag it where you want it.' : 'Click something to add it. Then drag it where you want it, or use the arrow keys.'),
-      el('div', { class: 'shop' }, THINGS.map((t, n) => el('button', { type: 'button', 'aria-label': `Add ${a(t.name)}`, data: { key: `add-${t.id}` }, on: { click: () => this.add(t.id) } },
-        this.picture(n), el('b', {}, t.name), t.use && el('i', {}, t.use)))),
+      this.shop(THINGS.filter((t) => !t.pet)),
+      el('h3', {}, 'For the pets'),
+      this.shop(THINGS.filter((t) => t.pet)),
       el('h3', {}, `In your office (${own.length})`),
       own.length ? el('ul', { class: 'owned' }, own.map((t) => {
         const kind = THINGS[thingOf(t.kind)], away = world.thing(t.id)?.away;
@@ -302,7 +317,7 @@ export class Decor {
     return [
       own.length > 0 && el('ul', { class: 'owned' }, own.map((p) => el('li', { data: { pet: p.id } },
         el('button', { type: 'button', class: 'whole', data: { key: `pet-${p.id}` }, on: { click: () => this.meet(p.id) } }, this.picture(PET + petOf(p.kind), p.coat), el('span', {}, el('b', {}, p.name), el('i', {}, 'Play'))),
-        el('button', { type: 'button', class: 'bin', 'aria-label': `Remove ${p.name}`, title: 'Remove', on: { click: () => this.change({ pets: own.filter((x) => x !== p) }, `${p.name} has moved out.`) } }, icon('bin'))))),
+        el('button', { type: 'button', class: 'bin said', 'aria-label': `Remove ${p.name}`, on: { click: () => this.letGo(p.id) } }, icon('bin'), 'Remove')))),
       el('h3', {}, 'Add a pet'),
       full ? el('p', { class: 'soft' }, `The office has room for ${MOST_PETS} pets.`) : el('form', { class: 'newpet', on: { submit: (e) => {
         e.preventDefault();
@@ -318,7 +333,22 @@ export class Decor {
           el('input', { type: 'radio', name: 'coat', 'aria-label': c, checked: n === f.coat, data: { key: `coat-${n}` }, on: { change: () => { f.coat = n; this.paint(); } } }), el('span', { style: `background:${kind.inks[n]}` })))),
         el('label', { class: 'field' }, el('span', {}, 'Name'), name),
         el('button', { type: 'submit', class: 'main' }, `Add the ${kind.name.toLowerCase()}`)),
+      el('h3', {}, 'Things for them'),
+      el('p', { class: 'soft' }, 'They use these by themselves. Your team does too, when someone has nothing to do.'),
+      this.shop(THINGS.filter((t) => t.pet)),
     ].filter(Boolean);
+  }
+  // It walks out of the door, and comes back if you change your mind.
+  letGo(id) {
+    const p = this.petBy(id), at = this.now.pets.indexOf(p);
+    if (!p) return;
+    this.change({ pets: this.now.pets.filter((x) => x.id !== id) });
+    this.app.note(`${p.name} is moving out.`, false, ['Undo', () => {
+      const now = this.now.pets;
+      if (this.petBy(id) || now.length >= MOST_PETS) return;
+      this.change({ pets: [...now.slice(0, at), p, ...now.slice(at)] });
+      this.app.note(`${p.name} stays.`);
+    }]);
   }
 
   // A small picture from the 3D office itself. They come one by one, so that the page stays quick.
@@ -378,7 +408,21 @@ export class Decor {
       el('div', { class: 'top' }, this.picture(PET + petOf(p.kind), p.coat),
         el('div', {}, el('h2', { tabIndex: -1 }, p.name), el('button', { type: 'button', class: 'link', on: { click: rename } }, 'Change the name')),
         el('button', { type: 'button', class: 'round', 'aria-label': 'Back to the office', on: { click: () => this.leave() } }, icon('close'))),
-      el('div', { class: 'keys' }, [[ASK.stroke, 'Stroke'], [ASK.treat, 'Give a treat'], [ASK.ball, 'Throw a ball'], [ASK.trick, kind.trick]].map(([what, text]) => el('button', { type: 'button', on: { click: () => this.ask(what) } }, text))));
+      el('div', { class: 'keys' }, [[ASK.stroke, 'Stroke'], [ASK.treat, 'Give a treat'], [ASK.ball, 'Throw a ball'], [ASK.trick, kind.trick]].map(([what, text]) => el('button', { type: 'button', on: { click: () => this.ask(what) } }, text))),
+      el('div', { class: 'more' },
+        el('button', { type: 'button', class: 'company', on: { click: () => this.company() } }, icon('people'), 'Ask someone to play'),
+        el('button', { type: 'button', class: 'away', 'aria-label': `Remove ${p.name}`, on: { click: () => this.letGo(p.id) } }, icon('bin'), 'Remove')));
+  }
+  // Somebody with nothing to do comes to play.
+  company() {
+    const p = this.petBy(this.pet), { said, who } = this.view.world.mindPet(p.id), name = this.app.state.team.find((x) => x.desk === who[0])?.name;
+    this.app.note(name ? `${name} is coming to play with ${p.name}.` : said === USED.already ? `${p.name} has company already.` : 'Nobody is free right now. Try again when someone has finished.');
+  }
+  // You said it aloud.
+  heard(id, what) {
+    if (!this.view.world) return this.missing();
+    if (this.pet !== id) this.meet(id);
+    if (what === 'company') this.company(); else if (ASK[what]) this.ask(ASK[what]);
   }
   ask(what) { if (!this.view.world.askPet(this.pet, what)) this.app.note(`${this.petBy(this.pet).name} is still busy. Give it a moment.`); }
   leave() {

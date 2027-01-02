@@ -334,8 +334,14 @@ pub fn practice(job: Job, c: Coworker, team: Vec<Coworker>, script: str) -> Answ
     let text = "$opener\n\nThis is practice mode: I'm following a script, not thinking. Connect Claude or ChatGPT in Settings and I'll answer properly."
     if !job.wrong.is_empty() {
         text = "Thanks for telling me. An AI would do it again now, the way you want it. I can only show you what comes after that: a lesson for next time, if you say yes to it.\n\nThis is practice mode: I'm following a script, not thinking. Connect Claude or ChatGPT in Settings and I'll answer properly.\n\n@lesson: ${job.wrong.replace("\n", " ")}"
+    } else if job.kind is .Ask && intern_of(team, c.id) is .Some(n) {
+        text = "$text\n\nHere's how a small job for an intern looks.\n\n@${n.id}: say hello and tell us what you do."
     } else if job.kind is .Ask && c.id == "marlo" && team.len() > 1 {
-        for t in team { if t.id != c.id && t.desk < DESKS { text = "$text\n\nHere's how passing work along looks.\n\n@${t.id}: say hello and tell us what you do."; break } }
+        for t in team { if can_ask(c, t) { text = "$text\n\nHere's how passing work along looks.\n\n@${t.id}: say hello and tell us what you do."; break } }
+    }
+    let low = std.text.ascii_lower_str(job.first)
+    for often in ["every day", "each day", "every week", "each week", "every month", "each month"] {
+        if job.kind is .Ask && low.contains(often) { text = "$text\n\n@intern: The routine part of jobs that keep coming back, like this one."; break }
     }
     if !script.is_empty() { text = script.clone() }
     std.sys.Clock.sleep(std.time.Duration { ns: SECOND })

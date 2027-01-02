@@ -124,6 +124,17 @@ pub fn View.crouch(mut v: View, p: Pet) {
     v.to_yaw = v.yaw + turn_between(v.yaw, 0.35 + swing)
 }
 
+/// Steps back from a pet, so that whoever is with it can be seen too, from the side if there is room.
+pub fn View.join(mut v: View, p: Pet, q: Person) {
+    v.to_pitch = 0.30
+    v.to_dist = std.f32.clamp(4.9 / std.f32.max(v.aspect * v.room, 0.45), 4.4, 8.0)
+    let across = yaw_to(p.at, q.at)
+    let one = turn_between(0.35, across + std.f32.HALF_PI)
+    let other = turn_between(0.35, across - std.f32.HALF_PI)
+    let side = if std.f32.abs(one) < std.f32.abs(other) { one } else { other }
+    v.to_yaw = v.yaw + turn_between(v.yaw, 0.35 + std.f32.clamp(if p.mood is .Held { turn_between(0.35, v.to_yaw) } else { side }, -0.85, 0.85))
+}
+
 /// Goes nearer to a place on the floor, from the side it is seen best from.
 pub fn View.go_near(mut v: View, p: math.Vec3, far: f32) {
     v.at_table = false
@@ -306,6 +317,7 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
     }
     for i in 0..s.pets.len() {
         let p = s.pets[i]
+        if p.leaving { continue }
         let c = hit_ball(v.eye, dir, v3(p.at.x, p.up + back_of(p.kind) * 0.6, p.at.z), if v.dist > 20.0 { 0.32 } else { 0.26 })
         if c < best { best = c; hit = HIT_PET + i.to_u32() }
     }

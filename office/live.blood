@@ -37,6 +37,8 @@ pub shareable service Room {
     fn names(names: Vec<Named>) -> str;
     /// Fires a co-worker, and files why. They can be hired back.
     fn fire(who: str, why: str) -> str;
+    /// Nobody wants an intern for `who` now, so they do not ask again.
+    fn no_intern(who: str) -> str;
     /// Takes parts of the office back to the first day. `word` must be "reset".
     fn reset(parts: Vec<str>, word: str) -> str;
     fn undo_reset() -> str;
@@ -287,6 +289,7 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
             for e in s.log { if e.kind == "fired" && e.who == known { was = true } }
             was
         }
+        let before = state.with { mut s => if s.person(known) is .Some(p) { p.mentor.clone() } else { "" } }
         let trouble = state.with { mut s => s.seat(mut c, replacing) }
         if !trouble.is_empty() { return trouble }
         let path = std.path.join(dir, "team/${c.id}.md")
@@ -297,7 +300,8 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
         }
         let came = bring_skills(dir, std.path.join(dir, "skills"), c.skills)
         state.with { mut s => for k in came { s.skills.push(k.clone()) } }
-        let (kind, text) = if replacing { ("changed", "${c.name}'s details were changed.") } else if back { ("hired", "${c.name} was hired back. Job: ${c.role}.") } else { ("hired", "${c.name} joined the office. Job: ${c.role}.") }
+        let mentor = state.with { mut s => if s.person(c.mentor) is .Some(p) { p.name.clone() } else { "" } }
+        let (kind, text) = if replacing && !before.is_empty() && c.mentor.is_empty() { ("hired", "${c.name} was taken on for good. Job: ${c.role}.") } else if replacing { ("changed", "${c.name}'s details were changed.") } else if !mentor.is_empty() { ("hired", if back { "${c.name} is back as $mentor's intern." } else { "${c.name} started as $mentor's intern." }) } else if back { ("hired", "${c.name} was hired back. Job: ${c.role}.") } else { ("hired", "${c.name} joined the office. Job: ${c.role}.") }
         let at = now_ms()
         file_entry(dir, state.with { mut s => s.record(kind, c.id, text, "", at) })
         publish(state)
@@ -321,24 +325,24 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
 
     fn fire(who: str, why: str) -> str {
         if slug(who) != who { return "Nobody here by that name." }
-        let from = std.path.join(dir, "team/$who.md")
-        let to = std.path.join(dir, "bench/$who.md")
-        let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, "bench"))
-        let moved: Option<()> = try std.sys.Fs.rename(from, to)
-        if moved is .None { return "Could not move $from." }
-        let at = now_ms()
         let reason = if why.len() > 2000 { "" } else { why }
-        let (lines, entry) = state.with { mut s =>
-            let name = who.clone()
-            let role = ""
-            if s.person(who) is .Some(c) { name = c.name.clone(); role = c.role.clone(); s.bench.push(c.clone()) }
-            s.unseat(who)
-            let lines = s.clear_desk(who, at)
-            (lines, s.record("fired", who, "$name was fired. Job: $role.", reason, at))
+        // Without their mentor, an intern has nobody to learn from.
+        let small = state.with { mut s => if intern_of(s.team, who) is .Some(n) { (n.id.clone(), if s.person(who) is .Some(m) { m.name.clone() } else { "" }) } else { ("", "") } }
+        if !small.0.is_empty() {
+            let trouble = send_off(state, dir, small.0, "${small.1} left.")
+            if !trouble.is_empty() { return trouble }
         }
-        file_lines(dir, lines)
-        file_entry(dir, entry)
+        let trouble = send_off(state, dir, who, reason)
         save_plan(state, dir)
+        publish(state)
+        trouble
+    }
+
+    fn no_intern(who: str) -> str {
+        let at = now_ms()
+        let entry = state.with { mut s => if s.person(who) is .Some(c) { Option<Entry>.Some(s.record("nointern", who, "${c.name} asked for an intern, and you said not now.", "", at)) } else { Option<Entry>.None } }
+        let .Some(e) = entry else { return "Nobody here by that name." }
+        file_entry(dir, e)
         publish(state)
         ""
     }
@@ -939,6 +943,30 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
     }
 }
 
+/// Clears the desk of one person and files why. They can be hired back.
+priv fn send_off(state: std.sync.Mutex<State>, dir: str, who: str, reason: str) -> str needs { std.sys.Clock, std.sys.Fs } {
+    let from = std.path.join(dir, "team/$who.md")
+    let to = std.path.join(dir, "bench/$who.md")
+    let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, "bench"))
+    let moved: Option<()> = try std.sys.Fs.rename(from, to)
+    if moved is .None { return "Could not move $from." }
+    let at = now_ms()
+    let (lines, entry) = state.with { mut s =>
+        let text = "$who was fired."
+        if s.person(who) is .Some(c) {
+            text = "${c.name} was fired. Job: ${c.role}."
+            if s.person(c.mentor) is .Some(m) { text = "${c.name}'s internship with ${m.name} ended." }
+            s.bench.push(c.clone())
+        }
+        s.unseat(who)
+        let lines = s.clear_desk(who, at)
+        (lines, s.record("fired", who, text, reason, at))
+    }
+    file_lines(dir, lines)
+    file_entry(dir, entry)
+    ""
+}
+
 priv fn append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
     defer { let _: Option<()> = try std.sys.Fs.close(move fd) }
@@ -962,6 +990,7 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
     keep_first_day(dir)
     let s = State.new(dir)
     s.team = load_team(std.path.join(dir, "team"))
+    fix_mentors(mut s.team)
     s.bench = load_team(std.path.join(dir, "bench"))
     s.skills = load_skills(std.path.join(dir, "skills"))
     let about: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, "company/about.md"))
@@ -1104,6 +1133,9 @@ priv fn State.seat(mut s: State, mut c: Coworker, replacing: bool) -> str {
     } else { forget_was(s.team, mut c) }
     let twice = if at is .Some(i) && s.team[i].name == c.name { "" } else { name_taken(s.team, c) }
     if !twice.is_empty() { return twice }
+    let wrong = mentor_trouble(s.team, c)
+    if !wrong.is_empty() { return wrong }
+    c.keep_small(s.team)
     if c.desk >= DESKS || taken.contains(c.desk) {
         c.desk = DESKS
         for d in [3u32, 8, 2, 9, 1, 4, 7, 10, 0, 5, 6, 11] { if !taken.contains(d) { c.desk = d; break } }

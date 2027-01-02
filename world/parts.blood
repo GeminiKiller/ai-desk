@@ -61,7 +61,9 @@ pub const PART_TANK_GLASS: u64 = 59
 pub const PART_GONG: u64 = 60
 /// The things people can put in the office run from here, in the order of `world/things.blood`.
 pub const PART_THING: u64 = 61
-pub const PART_COUNT: u64 = 82
+/// The bag on the back of an intern, or of anyone who wears one.
+pub const PART_PACK: u64 = 88
+pub const PART_COUNT: u64 = 89
 
 /// Where one part sits in the shared index buffer.
 @derive(Copy, Eq)
@@ -78,7 +80,7 @@ priv fn Kit.cut(mut k: Kit, first: u64) {
 pub fn build_parts(look: u32) -> Kit {
     let k = Kit { mesh: Mesh.new(), spans: [] }
     for part in 0..PART_COUNT {
-        let own = (part >= PART_TORSO && part < PART_CHAIR) || (part >= PART_KEEPSAKE && part <= PART_BOX)
+        let own = (part >= PART_TORSO && part < PART_CHAIR) || (part >= PART_KEEPSAKE && part <= PART_BOX) || part == PART_PACK
         k.mesh.look = if own { TROPICAL } else { look }
         let first = k.mesh.index.len()
         draw_part(mut k.mesh, part)
@@ -135,10 +137,11 @@ priv fn draw_part(mut m: Mesh, part: u64) {
         58 => { m.raw(WHITE, MAT_GLOW); m.ball(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 10) }
         59 => tank_glass(mut m)
         60 => gong_disc(mut m)
-        61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 => thing_part(mut m, (part - PART_THING).to_u32())
-        79 => sheet_part(mut m)
-        80 => drawer_part(mut m)
-        81 => kanban_part(mut m)
+        61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 84 => thing_part(mut m, (part - PART_THING).to_u32())
+        85 => sheet_part(mut m)
+        86 => drawer_part(mut m)
+        87 => kanban_part(mut m)
+        88 => backpack(mut m)
         _ => keepsake(mut m, part - PART_KEEPSAKE)
     }
 }

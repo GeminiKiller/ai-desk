@@ -51,7 +51,7 @@ export function breakCard(app) {
 
 // Who checks, and who hands out cards, if you choose nobody else.
 const CHECKS = [/^checker/i, /check/i, /tester|review|audit|proof|quality/i, /risk|small-print/i, /editor/i], LEADS = [/manager/i, /\blead\b|coordinator/i, /planner/i];
-const first = (app, roles, but) => { for (const about of roles) { const p = app.state.team.find((x) => x.id !== but && about.test(x.role)); if (p) return p; } return null; };
+const first = (app, roles, but) => { for (const about of roles) { const p = app.state.team.find((x) => x.id !== but && !x.mentor && about.test(x.role)); if (p) return p; } return null; };
 export const checkerOf = (app, but = '') => first(app, CHECKS, but);
 const leadOf = (app) => first(app, LEADS, '');
 
@@ -79,7 +79,7 @@ export function runPanel(app) {
     const tell = () => { say.textContent = price(); };
     const field = (name, control, more) => el('label', { class: 'field' }, el('span', {}, name), control, more && el('small', {}, more));
     const most = el('select', { on: { change: (e) => { want.most = +e.target.value; tell(); } } }, AMOUNTS.map((n) => el('option', { value: n, selected: n === want.most }, `${n} answers`)));
-    const who = el('select', { on: { change: (e) => { want.checker = e.target.value; tell(); } } }, s().team.map((p) => el('option', { value: p.id, selected: p.id === c?.id }, `${p.name}, ${p.role.toLowerCase()}`)), el('option', { value: '', selected: !c }, 'Nobody, I look at it myself'));
+    const who = el('select', { on: { change: (e) => { want.checker = e.target.value; tell(); } } }, s().team.filter((p) => !p.mentor).map((p) => el('option', { value: p.id, selected: p.id === c?.id }, `${p.name}, ${p.role.toLowerCase()}`)), el('option', { value: '', selected: !c }, 'Nobody, I look at it myself'));
     tell();
     const start = el('button', { type: 'button', class: 'go', on: { click: async (e) => {
       const b = e.currentTarget, by = checker();

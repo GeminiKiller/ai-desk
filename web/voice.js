@@ -134,7 +134,7 @@ const tell = (on) => document.dispatchEvent(new CustomEvent('speaking', { detail
 // Doing what was said. `chat` is where you were speaking, or nothing for the Talk button.
 
 export function obey(app, readings, chat = null) {
-  const o = best(readings, app.state.team, { strict: !!chat });
+  const o = best(readings, app.state.team, { strict: !!chat, pets: app.decor.now.pets });
   if (o.do === 'open') app.go(o.what);
   // A name is easily misheard, so it only fills in the form.
   else if (o.do === 'rename') namesDialog(app, { id: o.to.id, name: o.text });
@@ -142,12 +142,14 @@ export function obey(app, readings, chat = null) {
   else if (o.do === 'close') app.chat.close();
   else if (o.do === 'look') app.decor.repaint(o.what);
   else if (o.do === 'music') app.decor.music(o.on);
+  else if (o.do === 'pet') app.decor.heard(o.to.id, o.what);
+  else if (o.do === 'intern') app.intern(o.to?.id);
   else if (o.do === 'talk') { app.chat.show(o.to.id); if (o.text) app.chat.spoken(o.text); else app.chat.hear(); }
   else if (o.do === 'meet') { app.chat.show('all'); if (!o.text) app.chat.hear(); else if (app.state.meeting) app.chat.spoken(o.text); else app.chat.offer('all', o.text); }
   else if (o.do === 'save') { const done = savedByVoice(o.what); Promise.resolve(done).then((ok) => { if (!ok) app.note(ok === null ? 'There is nothing open here to save. Open a file or a chat first.' : 'This cannot be saved that way. "Save as ..." shows what it can become.'); }); }
   else if (o.do === 'never') {
-    if (o.to) app.chat.show(o.to.id);
-    app.note(o.what === 'fire' ? `Firing ${o.to.name} needs a click, because a computer can mishear you. Open the "..." menu next to their name.` : 'Clearing and resetting need a click, because a computer can mishear you. "Reset the office" is in Settings.');
+    if (o.what === 'pet') app.decor.meet(o.to.id); else if (o.to) app.chat.show(o.to.id);
+    app.note(o.what === 'pet' ? `${o.to.name} only leaves with a click, because a computer can mishear you. Press Remove on the card.` : o.what === 'fire' ? `${o.to.mentor ? `Ending ${o.to.name}’s internship` : `Firing ${o.to.name}`} needs a click, because a computer can mishear you. Open the "..." menu next to their name.` : 'Clearing and resetting need a click, because a computer can mishear you. "Reset the office" is in Settings.');
   }
   return o;
 }

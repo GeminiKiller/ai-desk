@@ -3,6 +3,7 @@
 import { el, icon } from './kit.js';
 import { brainName } from './connect.js';
 import { others } from './companies.js';
+import { askForIntern, canMentor } from './interns.js';
 
 const HAIR = ['Short', 'Bob', 'Bun', 'Curls', 'Long', 'Quiff', 'Headscarf', 'Bald'];
 const WEARS = ['Glasses', 'Headphones', 'Cap', 'Beanie', 'Scarf', 'Tie', 'Badge', 'Apron'];
@@ -36,8 +37,10 @@ const randomLooks = () => ({
   wears: Math.random() < 0.7 ? 1 << Math.floor(Math.random() * 8) : 0, wearColor: any(CLOTH), keepsake: Math.floor(Math.random() * 8),
 });
 
-export function hireDialog(app, { edit, desk } = {}) {
-  if (edit) form(app, structuredClone(edit), true);
+// `good` is for an intern who becomes a co-worker like the others.
+export function hireDialog(app, { edit, desk, good } = {}) {
+  if (edit && good) form(app, { ...structuredClone(edit), mentor: '', role: '', model: '', about: '' }, true, true);
+  else if (edit) form(app, structuredClone(edit), true);
   else choose(app, desk);
 }
 
@@ -46,19 +49,22 @@ function fired(app, p) {
   const last = app.state.log.findLast((e) => e.who === p.id);
   if (last?.kind !== 'fired') return null;
   const day = new Date(last.at).toLocaleDateString([], { dateStyle: 'medium' });
+  if (p.mentor) return `The internship ended on ${day}.`;
   return last.why ? `Fired on ${day}. Reason: ${last.why}` : `Fired on ${day}.`;
 }
 
 function choose(app, desk) {
   app.dialog((shut) => {
     const add = async (p) => {
-      try { await app.call('hire', { person: { ...p, desk: desk ?? p.desk } }); } catch { return; }
+      const mentor = canMentor(app, app.person(p.mentor)) ? p.mentor : '';
+      try { await app.call('hire', { person: { ...p, mentor, desk: desk ?? p.desk } }); } catch { return; }
       shut();
       app.note(`${p.name} is on the way in.`);
     };
     return el('div', { class: 'sheet' },
       el('h2', {}, 'Add a co-worker'),
       el('button', { type: 'button', class: 'own', on: { click: () => form(app, blank(desk), false) } }, icon('plus'), el('span', {}, el('b', {}, 'Make your own'), el('i', {}, 'Give them a name, a job, skills and a look.'))),
+      el('button', { type: 'button', class: 'own calm', on: { click: () => askForIntern(app) } }, icon('people'), el('span', {}, el('b', {}, 'Take on an intern'), el('i', {}, 'For small jobs. One of the team looks after them and checks their work.'))),
       app.state.bench.length > 0 && [
         el('h3', {}, 'Or bring in someone who is ready to start'),
         el('ul', { class: 'bench' }, app.state.bench.map((p) => el('li', {}, app.face(p, 128),
@@ -74,7 +80,7 @@ const blank = (desk) => ({
   pitch: 0.8 + Math.random() * 0.4, rate: 1, ask: [], persona: '',
 });
 
-function form(app, p, editing) {
+function form(app, p, editing, good) {
   const looks = p.looks;
   const field = (label, control, help) => el('label', { class: 'field' }, el('span', {}, label), control, help && el('small', {}, help));
   const text = (key, props) => el('input', { type: 'text', value: p[key], on: { input: (e) => { p[key] = e.target.value; } }, ...props });
@@ -117,24 +123,26 @@ function form(app, p, editing) {
       e.preventDefault();
       p.name = p.name.trim(); p.role = p.role.trim();
       if (!p.name) { fail('Give them a name first.'); return; }
+      if (!p.role && good) { fail('Say what their job is now.'); return; }
       if (!p.role) p.role = 'Co-worker';
       if (p.persona.length > 20000) { fail('That description is very long. Keep it under 20,000 characters.'); return; }
       try { await app.call('hire', { person: p, replacing: editing }); } catch (err) { fail(err.message); return; }
       shut();
-      app.note(editing ? `${p.name} is up to date.` : `${p.name} is on the way in.`);
+      app.note(good ? `${p.name} is one of the team now.` : editing ? `${p.name} is up to date.` : `${p.name} is on the way in.`);
     };
     return el('form', { class: 'sheet person', on: { submit: save }, noValidate: true },
       el('aside', {}, picture, el('button', { type: 'button', on: { click: () => { Object.assign(looks, randomLooks()); fillLooks(); } } }, 'Surprise me')),
       el('div', { class: 'fields' },
-        el('h2', {}, editing ? `Change ${p.name}` : 'Make your own co-worker'),
+        el('h2', {}, good ? `Take ${p.name} on for good` : editing ? `Change ${p.name}` : 'Make your own co-worker'),
+        good && el('p', { class: 'lead' }, `${p.name} gets a job of their own, works without a mentor, and uses the same AI as the rest of the office. Say what the job is.`),
         el('div', { class: 'pair' },
-          field('Name', text('name', { placeholder: 'Lina', maxLength: 40, autofocus: !editing })),
-          field('Job', text('role', { placeholder: 'Recipe tester', maxLength: 60 }))),
+          field('Name', text('name', { placeholder: 'Lina', maxLength: 40, autofocus: !editing && !good })),
+          field('Job', text('role', { placeholder: 'Recipe tester', maxLength: 60, autofocus: !!good }))),
         field('What do they help with?', text('about', { placeholder: 'Turns what is in the fridge into dinner.', maxLength: 200 }), 'One sentence. The rest of the team reads this to know what to ask them.'),
         el('fieldset', {}, el('legend', {}, 'What are they like?'), traits, persona, el('small', {}, 'Tap a word to add it, or write it yourself. Speak to them as "you".')),
         el('fieldset', {}, el('legend', {}, 'Skills'), skillList, newSkill(app, (id) => { p.skills.push(id); fillSkills(); }, fail)),
         el('fieldset', {}, el('legend', {}, 'What may they do?'),
-          !app.state.preview && el('div', { class: 'picks' }, ACCESS.map(([id, label, help]) => box(label, p.access === id, () => { p.access = id; }, help, 'radio', 'access'))),
+          !app.state.preview && el('div', { class: 'picks' }, ACCESS.slice(0, p.mentor ? 2 : 4).map(([id, label, help]) => box(label, p.access === id, () => { p.access = id; }, help, 'radio', 'access'))),
           box('Search the web', p.web, (on) => { p.web = on; }, 'Looks things up and gives you the links.')),
         el('fieldset', {}, el('legend', {}, 'Looks'), looksPart),
         !app.state.preview && el('details', { class: 'more' }, el('summary', {}, 'More choices'),
@@ -142,7 +150,7 @@ function form(app, p, editing) {
             field('Which AI answers for them', el('select', { on: { change: (e) => { p.brain = e.target.value; } } }, [['', 'Same as the office'], ['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['command', brainName('command')], ['practice', 'Practice mode']].map(([v, n]) => el('option', { value: v, selected: p.brain === v }, n)))),
             field('Model', text('model', { placeholder: 'The usual one', maxLength: 80 }), 'Leave this empty unless you know the name of the model you want.'))),
         wrong,
-        el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main' }, editing ? 'Save changes' : 'Add to the team'))));
+        el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main' }, good ? `Take ${p.name} on` : editing ? 'Save changes' : 'Add to the team'))));
   }, { wide: true });
   app.preview = (renderer, t) => renderer.live(picture, looks, 0xb7d3c4, { t, turn: Math.sin(t * 0.5) * 0.45, tall: 1.55 });
 }

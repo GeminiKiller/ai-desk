@@ -1,0 +1,191 @@
+/// Interns. An intern is a co-worker like the others, with the name of their mentor in their file.
+/// They do small jobs for you and for their mentor, on a smaller AI where there is one, and the
+/// mentor checks what they did. Nobody gets one without your yes.
+namespace office
+
+/// The model that an intern of a Claude co-worker uses, unless their file names another.
+pub const INTERN_MODEL: str = "haiku"
+
+/// Stands behind the name of an intern whose answer goes back to the mentor.
+pub const INTERN_SAYS: str = ", your intern,"
+
+/// Who learns from `id`, if anyone does.
+pub fn intern_of(team: Vec<Coworker>, id: str) -> Option<Coworker> {
+    for t in team { if t.mentor == id { return .Some(t.clone()) } }
+    .None
+}
+
+priv fn in_team(team: Vec<Coworker>, id: str) -> Option<Coworker> {
+    for t in team { if t.id == id { return .Some(t.clone()) } }
+    .None
+}
+
+/// Why `c` cannot be an intern of the mentor they name, or nothing.
+pub fn mentor_trouble(team: Vec<Coworker>, c: Coworker) -> str {
+    if c.mentor.is_empty() { return "" }
+    let boss = in_team(team, c.mentor) ?? return "Whoever should look after them is not here any more."
+    if boss.id == c.id { return "Nobody can be their own intern." }
+    if !boss.mentor.is_empty() { return "${boss.name} is an intern, and an intern cannot have one." }
+    if intern_of(team, c.id) is .Some(_) { return "${c.name} has an intern, so they cannot be one." }
+    if intern_of(team, boss.id) is .Some(other) { if other.id != c.id { return "${boss.name} has an intern already: ${other.name}." } }
+    ""
+}
+
+/// An intern never changes files or runs commands, and never sees more than their mentor.
+pub fn Coworker.keep_small(mut c: Coworker, team: Vec<Coworker>) {
+    if c.mentor.is_empty() { return }
+    c.access = if in_team(team, c.mentor) is .Some(m) { if m.access == "talk" { "talk" } else if c.access == "talk" { "talk" } else { "read" } } else { "read" }
+}
+
+/// Files can say anything. Whoever names a mentor that they cannot have is an ordinary co-worker.
+pub fn fix_mentors(mut team: Vec<Coworker>) {
+    for i in 0..team.len() {
+        let c = team[i].clone()
+        if c.mentor.is_empty() { continue }
+        let before: Vec<Coworker> = []
+        // Of two interns with one mentor, the first stays.
+        for k in 0..team.len() { if k <= i || team[k].mentor.is_empty() { before.push(team[k].clone()) } }
+        if !mentor_trouble(before, c).is_empty() { team[i].mentor = "" } else { c.keep_small(before); team[i] = c }
+    }
+}
+
+/// Whether `c` can hand work to `t`. An intern works for their mentor and for nobody else, and the
+/// mentor is the only one they can turn to.
+pub fn can_ask(c: Coworker, t: Coworker) -> bool {
+    if t.id == c.id || t.desk >= DESKS { return false }
+    if !t.mentor.is_empty() { return t.mentor == c.id }
+    c.mentor.is_empty() || c.mentor == t.id
+}
+
+/// What an intern, or someone who has one, or who could do with one, is told about that.
+pub fn intern_text(c: Coworker, team: Vec<Coworker>, boss: str, may_ask: bool) -> str {
+    if !c.mentor.is_empty() {
+        let m = in_team(team, c.mentor) ?? return ""
+        return "\n# You are an intern\n\n${m.name} (@${m.id}) is your mentor. You do small, clear jobs for ${m.name} and for $boss. Do exactly what was asked, and keep it short. If something is not clear, take the simplest reading and say in one line what you took it to mean. Never guess a figure, a name or a date: write \"I do not know\" instead. If a job is too big for you, say so and do the first part. You are here to learn, so be curious, not shy.\n"
+    }
+    if intern_of(team, c.id) is .Some(n) {
+        return "\n# Your intern\n\n${n.name} (@${n.id}) is your intern, quick and willing, but not as able as you are. Give them small jobs with one right answer: gather, sort, tidy up, count, a first draft, a check for typing mistakes. Say exactly what you want back. Keep for yourself whatever needs judgement. Check what they give you before you use it: you answer for it. Do small things yourself when that is quicker than explaining them.\n"
+    }
+    if may_ask {
+        return "\n# An intern\n\nInterns do small routine jobs, such as sorting, tidying up, gathering and first drafts. If that kind of work keeps coming back to you and gets in the way of your real work, you may ask $boss for one: end your reply with one line that starts with @intern: and what they would do for you. It is rare. Never do it in your first answers, and never in place of doing what was asked.\n"
+    }
+    ""
+}
+
+/// Takes out of a reply the line that asks for an intern: what stays, and what the intern would do.
+pub fn wish_in(reply: str) -> (str, str) {
+    let kept: Vec<str> = []
+    let wish = ""
+    let fenced = false
+    let taken = false
+    for raw in reply.split("\n") {
+        let line = raw.trim().clone()
+        if line.starts_with("```") { fenced = !fenced }
+        let found = if fenced { Option<(u64, str)>.None } else { tagged(line, "@intern") }
+        if found is .Some((_, text)) { taken = true; if wish.is_empty() { wish = one_line(text) }; continue }
+        kept.push(raw.clone())
+    }
+    (if taken { std.text.join(kept, "\n").trim().clone() } else { reply.clone() }, wish)
+}
+
+/// Whether `c` may ask you for an intern: there is a desk, they have none, and you have not said no.
+pub fn State.may_ask(s: State, c: Coworker) -> bool {
+    if !c.mentor.is_empty() || s.team.len() >= DESKS.to_u64() || intern_of(s.team, c.id) is .Some(_) { return false }
+    for e in s.log { if e.kind == "nointern" && e.who == c.id { return false } }
+    for chat in s.chats { if chat.who == c.id { for l in chat.lines { if !l.wants.is_empty() { return false } } } }
+    true
+}
+
+priv fn small_crew() -> Vec<Coworker> {
+    [
+        Coworker.parse("bex", "---\nname: Bex\nrole: Builder\ndesk: 1\naccess: full\n---\n"),
+        Coworker.parse("dot", "---\nname: Dot\nrole: Writer\ndesk: 2\naccess: write\n---\n"),
+        Coworker.parse("kit", "---\nname: Kit\nrole: Intern\ndesk: 3\naccess: full\nmentor: bex\n---\n"),
+    ]
+}
+
+test "an intern has one mentor, reads at most, and survives a trip through their file" {
+    let team = small_crew()
+    fix_mentors(mut team)
+    assert team[2].mentor == "bex" && team[2].access == "read" && Coworker.parse("kit", team[2].to_file()).mentor == "bex"
+    let other = Coworker.parse("lou", "---\nname: Lou\ndesk: 4\nmentor: bex\n---\n")
+    assert mentor_trouble(team, other).contains("has an intern already: Kit")
+    other.mentor = "kit"
+    assert mentor_trouble(team, other).contains("is an intern")
+    other.mentor = "nobody"
+    assert mentor_trouble(team, other).contains("not here any more")
+    let bex = team[0].clone()
+    bex.mentor = "dot"
+    assert mentor_trouble(team, bex).contains("has an intern")
+    // Two for one mentor, one for somebody who left, and one for themselves.
+    other.mentor = "bex"
+    let ann = Coworker.parse("ann", "---\ndesk: 5\nmentor: gone\n---\n")
+    let eve = Coworker.parse("eve", "---\ndesk: 6\nmentor: eve\n---\n")
+    team.push(other); team.push(ann); team.push(eve)
+    fix_mentors(mut team)
+    assert team[2].mentor == "bex" && team[3].mentor.is_empty() && team[4].mentor.is_empty() && team[5].mentor.is_empty()
+}
+
+test "only the mentor hands work to an intern" {
+    let team = small_crew()
+    assert handoffs("@kit: sort this", "dot", team).len() == 0 && handoffs("@kit: sort this", "bex", team).len() == 1
+    assert handoffs("@dot: look", "kit", team).len() == 0 && handoffs("@bex: look", "kit", team).len() == 1
+    let mentor = briefing(team[0], team, [], "", [], "Sam", "", "")
+    assert mentor.contains("# Your intern") && mentor.contains("@kit: Kit")
+    let writer = briefing(team[1], team, [], "", [], "Sam", "", "")
+    assert !writer.contains("@kit") && !writer.contains("# Your intern")
+    let intern = briefing(team[2], team, [], "", [], "Sam", "", "")
+    assert intern.contains("# You are an intern") && intern.contains("@bex") && !intern.contains("@dot")
+}
+
+test "asking for an intern is a wish, and no stays no" {
+    let (text, wish) = wish_in("Sorted.\n\n**@intern:** Sort the receipts each week.\n```\n@intern: in code\n```")
+    assert text == "Sorted.\n\n\n```\n@intern: in code\n```" || text == "Sorted.\n\n```\n@intern: in code\n```"
+    assert wish == "Sort the receipts each week." && wish_in("my @intern: no").1.is_empty()
+    let s = test_state()
+    let _ = s.queue("marlo", "Sort these", .Ask, 0)
+    let (job, _, plan) = s.take() ?? return
+    assert plan.briefing.contains("@intern:")
+    let lines = s.settle(job, Answer { text: "Sorted.\n@intern: Sort the receipts.", done: true }, 1)
+    assert lines[0].1.text == "Sorted." && lines[0].1.wants == "Sort the receipts."
+    // Once is enough.
+    let _ = s.queue("marlo", "And these", .Ask, 0)
+    let (job, _, plan) = s.take() ?? return
+    assert !plan.briefing.contains("@intern:")
+    let lines = s.settle(job, Answer { text: "Done.\n@intern: Sort.", done: true }, 2)
+    assert lines[0].1.text == "Done." && lines[0].1.wants.is_empty()
+    let _ = s.record("nointern", "bex", "", "", 3)
+    assert !s.may_ask(s.person("bex") ?? return)
+}
+
+test "an intern's card goes to the mentor for a look" {
+    let s = test_state()
+    let kit = Coworker.parse("kit", "---\nname: Kit\nrole: Intern\ndesk: 6\nmentor: bex\n---\n")
+    s.team.push(kit)
+    let (wrong, _) = s.change_todos("add", [], "kit", "Count the cups", 1)
+    assert wrong == ""
+    let id = s.plan[0].id
+    let (wrong, _) = s.start_todos([id], 2)
+    assert wrong == ""
+    let (job, c, _) = s.take() ?? return
+    assert c.id == "kit"
+    let _ = s.settle(job, Answer { text: "There are 12.", done: true }, 3)
+    let (look, m, _) = s.take() ?? return
+    assert m.id == "bex" && look.kind == JobKind.Check && look.text.contains("There are 12.")
+    let _ = s.settle(look, Answer { text: "@fine\nI counted too.", done: true }, 4)
+    assert s.plan[0].state == "ready" && s.plan[0].fine && s.plan[0].checker == "bex"
+}
+
+test "what an intern gives comes back to their mentor with a warning to check it" {
+    let s = test_state()
+    let kit = Coworker.parse("kit", "---\nname: Kit\nrole: Intern\ndesk: 6\nmentor: marlo\n---\n")
+    s.team.push(kit)
+    let _ = s.queue("marlo", "Plan the week", .Ask, 0)
+    let (job, _, _) = s.take() ?? return
+    let _ = s.settle(job, Answer { text: "On it.\n@kit: list the open jobs", done: true }, 1)
+    let (work, c, _) = s.take() ?? return
+    assert c.id == "kit"
+    let _ = s.settle(work, Answer { text: "Three.", done: true }, 2)
+    let (last, _, _) = s.take() ?? return
+    assert last.kind == JobKind.WrapUp && last.text.contains("Kit, your intern, says:") && last.text.contains("Check what your intern gave")
+}

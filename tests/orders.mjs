@@ -5,6 +5,7 @@ const team = [
   ['marlo', 'Marlo', 'Office manager'], ['bex', 'Bex', 'Builder'], ['otto', 'Otto', 'Checker'], ['saga', 'Saga', 'Researcher'], ['pim', 'Pim', 'Designer'],
   ['dot', 'Dot', 'Writer'], ['iqbal', 'Iqbal', 'Numbers person'], ['wen', 'Wen', 'Customer care'], ['mary-ann', 'Mary Ann', 'Planner'], ['zoe', 'Zoë', 'Teacher'],
 ].map(([id, name, role]) => ({ id, name, role, was: id === 'saga' ? ['Nina'] : [] }));
+const pets = [{ id: 1, kind: 'cat', name: 'Kopi' }, { id: 2, kind: 'dog', name: 'Biscuit' }, { id: 3, kind: 'rabbit', name: 'Dot' }];
 const short = (o) => [o.do, o.what, o.on, o.to?.id, o.text].filter((x) => x !== undefined).join(' | ');
 
 const cases = {
@@ -37,6 +38,14 @@ const cases = {
   'save this as Word': 'save | docx', 'Save it as a PowerPoint file, please.': 'save | pptx', 'save the last answer as excel': 'save | xlsx', 'export as slides': 'save | pptx', 'save the date': 'unsure | save the date', 'save this as a promise': 'unsure | save this as a promise',
   // Names
   'change the names': 'open | names', 'names': 'open | names', 'rename Becks to Nina.': 'rename | bex | Nina', "change Otto's name to olive": 'rename | otto | Olive', 'change the name of the writer to Mia Wong': 'rename | dot | Mia Wong', 'rename Marlow': 'rename | marlo | ', 'rename the file to menu': 'unsure | rename the file to menu', 'Pim, change the name on the sign': 'talk | pim | Change the name on the sign', 'Nina, are you there?': 'talk | saga | Are you there?',
+  // Pets, by name or by kind. Nobody is sent away by voice.
+  'play with Kopi': 'pet | play | 1', 'Feed the cat, please.': 'pet | treat | 1', 'stroke Dot': 'pet | stroke | 3', 'pet the dog': 'pet | stroke | 2', 'throw the ball for Biscuit': 'pet | ball | 2',
+  'ask someone to play with Kopi': 'pet | company | 1', 'have somebody look after the rabbit': 'pet | company | 3', 'play with the numbers': 'unsure | play with the numbers',
+  'remove Kopi': 'never | pet | 1', 'let Kopi go': 'never | pet | 1', 'get rid of the dog': 'never | pet | 2', 'remove the last line': 'unsure | remove the last line', 'feed the fish': 'unsure | feed the fish',
+  'ask Dot to feed the cat': 'talk | dot | Feed the cat',
+  // Interns
+  'hire an intern': 'intern', 'get another intern': 'intern', 'Find an intern for Bex.': 'intern | bex', 'get an intern for the writer': 'intern | dot', 'let Bex go': 'never | fire | bex',
+  'end Bex\'s internship': 'never | fire | bex', 'ask Bex to get an intern': 'talk | bex | Get an intern',
   // Meetings
   'call a meeting about raising our prices': 'meet | Raising our prices', 'Start a team meeting to discuss the open day': 'meet | The open day', 'everyone, what went wrong this week?': 'meet | What went wrong this week?', 'call a meeting': 'meet | ',
   // Never by voice
@@ -53,8 +62,8 @@ const chat = {
 
 let bad = 0;
 const check = (said, got, want) => { if (got !== want) { bad++; console.log(`WRONG  ${JSON.stringify(said)}\n  got   ${got}\n  want  ${want}`); } };
-for (const [said, want] of Object.entries(cases)) check(said, short(order(said, team)), want);
-for (const [said, want] of Object.entries(chat)) check(said, short(order(said, team, { strict: true })), want);
+for (const [said, want] of Object.entries(cases)) check(said, short(order(said, team, { pets })), want);
+for (const [said, want] of Object.entries(chat)) check(said, short(order(said, team, { strict: true, pets })), want);
 check('readings', short(best(['more low what is next', 'Marlow what is next'], team)), 'talk | marlo | What is next');
 check('readings', short(best(['when do we open', 'Wen do we open'], team)), 'unsure | when do we open');
 const twins = [{ id: 'jon', name: 'Jon', role: 'A' }, { id: 'john', name: 'Jan', role: 'B' }];

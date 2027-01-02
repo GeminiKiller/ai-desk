@@ -1,6 +1,7 @@
 // The notice board, the office log, and the two things that need a second thought: firing someone
 // and resetting the office.
 import { el } from './kit.js';
+import { internOf } from './interns.js';
 import { welcomeDialog } from './setup.js';
 
 const when = (at) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -31,17 +32,18 @@ export function boardDialog(app) {
 
 export function fireDialog(app, p) {
   const why = el('textarea', { rows: 2, maxLength: 500, placeholder: 'You can leave this empty' });
-  const busy = [1, 2, 3].includes(app.status(p.id).doing);
+  const busy = [1, 2, 3].includes(app.status(p.id).doing), mentor = app.person(p.mentor), intern = internOf(app, p.id);
   app.dialog((shut) => el('form', { class: 'sheet small', on: { submit: async (e) => {
     e.preventDefault();
     try { await app.call('fire', { who: p.id, why: why.value.trim() }); } catch { return; }
     shut();
     app.note(`${p.name} is packing up.`);
   } } },
-    el('h2', {}, `Fire ${p.name}?`),
-    el('p', {}, `${busy ? `${p.name} is still working, and stops now. ` : ''}The desk becomes free. Your chat is kept, and you can hire ${p.name} back from "Add a co-worker".`),
+    el('h2', {}, mentor ? `End ${p.name}’s internship?` : `Fire ${p.name}?`),
+    el('p', {}, `${busy ? `${p.name} is still working, and stops now. ` : ''}The desk becomes free. Your chat is kept, and you can ${mentor ? `take ${p.name}` : `hire ${p.name}`} back from "Add a co-worker".`),
+    intern && el('p', {}, el('b', {}, `${intern.name} leaves too. `), `An intern cannot stay without their mentor. To keep ${intern.name}, first choose "Take ${intern.name} on for good" in their chat.`),
     el('label', { class: 'field' }, el('span', {}, 'Why?'), why, el('small', {}, 'Goes in the office log, on the notice board.')),
-    el('div', { class: 'row end' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main danger' }, `Fire ${p.name}`))));
+    el('div', { class: 'row end' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main danger' }, mentor ? 'End the internship' : intern ? `Fire ${p.name}, and ${intern.name} leaves` : `Fire ${p.name}`))));
 }
 
 export function resetDialog(app) {

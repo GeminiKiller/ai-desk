@@ -73,8 +73,9 @@ export const questionIn = (text, boss) => text.split('\n').map(handoff).filter((
 export const handsOver = (text, boss) => text.split('\n').map(handoff).some((h) => h && !forYou(h.names, boss) && !forLater(h.names));
 // What someone wants to put on the calendar. Only you can do that.
 export const forLater = (names) => names.length === 1 && names[0] === 'calendar';
-// A line for a notebook, or a lesson they suggest. The office takes both out of a finished reply.
-export const withoutNotes = (text) => text.split('\n').filter((l) => !/^[\s*`-]*@(notebook|lesson)\b/i.test(l)).join('\n');
+// A line for a notebook, a lesson they suggest, or the wish for an intern. The office takes them out of
+// a finished reply.
+export const withoutNotes = (text) => text.split('\n').filter((l) => !/^[\s*`-]*@(notebook|lesson|intern)\b/i.test(l)).join('\n');
 // What is left to read when the lines for teammates are gone. A question for you stays.
 export const withoutHandoffs = (text, boss) => text.split('\n').flatMap((l) => { const h = handoff(l); return !h ? [l] : forYou(h.names, boss) ? [h.job] : []; }).join('\n');
 

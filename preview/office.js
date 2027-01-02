@@ -40,6 +40,7 @@
     s.settings = { ...fresh().settings, ...s.settings };
     next = s.next ?? 0;
     papers.settle();
+    interns.settle();
     // A run ends with the page, and you can start it again.
     if (s.run.on) Object.assign(s.run, { on: false, why: 'closed' });
     // Whoever was busy when the page closed is not any more, and whoever asked you something still waits.
@@ -57,6 +58,7 @@
 
   // Another device of the same person has changed something.
   function arrived() {
+    interns.settle();
     for (const [who, stop] of running) if (!person(who)) { running.delete(who); stop.abort(); }
     for (const p of s.team) { const st = status(p.id); if (st.doing === IDLE || st.doing === ASKS) st.doing = waits(p.id) ? ASKS : IDLE; }
     keep();
@@ -103,6 +105,8 @@
   const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '', steps: [], room: false, todo: 0 });
 
   const papers = window.makePapers({ get s() { return s; }, id: number, record }, { tell, keep, person, status });
+
+  const interns = window.makeInterns({ get s() { return s; } }, { person });
 
   const team = window.makeRun({ get s() { return s; }, cardsWaiting: () => waiting.filter((j) => todoOf(j)).length }, {
     tell, tellPlan: () => tellPlan(), tellRunSaved: keep, person, brain, costs: (id) => costs(id), fits: (n) => fits(n), overLimit: () => overLimit(), say: (...a) => say(...a), queue: (...a) => queue(...a), mark: (...a) => mark(...a), record: (...a) => record(...a),
@@ -444,7 +448,7 @@
 
   // Who they are and how the office works. The same words as office/prompt.blood, without the files.
   function briefing(p, job) {
-    const boss = s.settings.boss || 'the person who runs the office', others = s.team.filter((q) => q.id !== p.id);
+    const boss = s.settings.boss || 'the person who runs the office', others = s.team.filter((q) => interns.canAsk(p, q));
     const mine = s.skills.filter((k) => p.skills.includes(k.id));
     return [
       `You are ${p.name}, ${p.role} in a small office${s.settings.office ? ` called ${s.settings.office}` : ''}. ${p.was?.length ? `Your name used to be ${p.was.join(', then ')}. Where a message, a note or an SOP says that, it means you. ` : ''}${p.persona}`,
@@ -456,6 +460,7 @@
       s.settings.notice && `# On the notice board\n\n${boss} wrote this for the whole team. Keep to it.\n\n${s.settings.notice}`,
       lastNotes() && `# Notes from the last meeting\n\nThe team decided this. Keep to it, unless ${boss} says something else now.\n\n${lastNotes()}`,
       others.length ? `# Your teammates\n\n${others.map((q) => `- @${q.id}: ${q.name}, ${q.role}. ${q.about}${q.was?.length ? ` (Used to be called ${q.was.join(', then ')}. Say ${q.name} now.)` : ''}`).join('\n')}\n\nTo hand a teammate a piece of work, end your reply with a line that starts with their @id, like this:\n\n@${others[0].id}: what you need, with everything they need to know\n\nThey cannot see this chat, so put the facts in the line itself. Hand over only work that suits them better than you, to at most ${LIMIT} people. Their answers come back to you before you finish. When you mention a teammate, use their name or "they".` : '',
+      !inRoom(job.kind) && interns.text(p, boss, job.kind === 'ask' || job.kind === 'wrap'),
       mine.length ? `# Your skills\n\nUse the one that fits. Do not mention that you have a skill file.${s.sops.length ? ' Where a skill and an SOP differ, the SOP counts.' : ''}\n\n${mine.map((k) => `## ${k.name}\n\n${k.body}`).join('\n\n')}` : '',
     ].filter(Boolean).join('\n\n');
   }
@@ -490,12 +495,13 @@
     let text = { standup: `${p.name} here, ready to go.`, handoff: 'Got it, thanks for passing this over.', wrap: "The others have answered, so that's everything from us." }[job.kind]
       ?? `Hi, ${p.name} here. My role: ${p.role.toLowerCase()}. What I do: ${p.about.toLowerCase()}`;
     text += "\n\nThis is practice mode: I'm following a script, not thinking. In the version you download, I answer with Claude or ChatGPT.";
-    const other = s.team.find((q) => q.id !== p.id);
-    if (job.kind === 'ask' && p.id === 'marlo' && other) text += `\n\nHere's how passing work along looks.\n\n@${other.id}: say hello and tell us what you do.`;
+    const other = s.team.find((q) => interns.canAsk(p, q)), small = job.kind === 'ask' ? interns.script(p, job.text) : '';
+    if (small && !job.wrong) text += small;
+    else if (job.kind === 'ask' && p.id === 'marlo' && other) text += `\n\nHere's how passing work along looks.\n\n@${other.id}: say hello and tell us what you do.`;
     if (job.kind === 'turn' || job.kind === 'notes') text = meetingScript(job, p);
     else if (job.kind === 'check') text = team.script(job);
     else if (job.wrong) text = `Thanks for telling me. An AI would do it again now, the way you want it. I can only show you what comes after that: a lesson for next time, if you say yes to it.\n\nThis is practice mode: I'm following a script, not thinking.\n\n@lesson: ${job.wrong.replace(/\s+/g, ' ')}`;
-    else if (job.kind === 'ask' && !papers.cards().some((d) => d.path === EXAMPLE)) text += `\n\nI put an example page on my desk, so you can see how finished work arrives.\n\n@file: ${EXAMPLE}\n\`\`\`\n${examplePage(p)}\n\`\`\``;
+    else if (job.kind === 'ask' && !small && !papers.cards().some((d) => d.path === EXAMPLE)) text += `\n\nI put an example page on my desk, so you can see how finished work arrives.\n\n@file: ${EXAMPLE}\n\`\`\`\n${examplePage(p)}\n\`\`\``;
     await wait(900);
     let so = '';
     const cut = text.search(/^@file:/m), [spoken, rest] = cut < 0 ? [text, ''] : [text.slice(0, cut), text.slice(cut)];
@@ -520,7 +526,7 @@
 
   function handoffs(text, from) {
     const out = [];
-    for (const { names, job } of calledLines(text)) for (const p of s.team) if (p.id !== from && names.some((n) => goesBy(p, n)) && out.length < LIMIT && !out.some((h) => h.to === p.id)) out.push({ to: p.id, ask: job });
+    for (const { names, job } of calledLines(text)) for (const p of s.team) if (interns.canAsk(person(from), p) && names.some((n) => goesBy(p, n)) && out.length < LIMIT && !out.some((h) => h.to === p.id)) out.push({ to: p.id, ask: job });
     return out;
   }
 
@@ -534,11 +540,13 @@
     const kind = job.kind === 'notes' ? 'notes' : job.kind === 'turn' && isPass(text) ? 'pass' : 'say';
     const whole = text;
     if (job.kind === 'check' && text && !trouble) text = team.plainVerdict(text);
+    const asked = inRoom(job.kind) ? { text, wish: '' } : interns.wishIn(text), wants = job.kind !== 'handoff' && job.kind !== 'check' && !trouble && !stopped && interns.mayAsk(p) ? asked.wish : '';
+    text = asked.text;
     const got = inRoom(job.kind) ? { text, files: [], noted: [] } : papers.take(job.who, text);
     const lesson = got.lesson && !trouble && !stopped && job.kind !== 'handoff' ? papers.suggest(job.who, got.lesson) : 0;
-    text = got.text || (lesson ? 'Noted.' : got.files.length ? `It is ready: ${got.files.map((f) => `\`${f.path}\``).join(', ')}` : '');
+    text = got.text || (lesson || wants ? 'Noted.' : got.files.length ? `It is ready: ${got.files.map((f) => `\`${f.path}\``).join(', ')}` : '');
     if (job.kind === 'handoff') job.files = got.files;
-    if (text) say(chat, job.who, kind === 'pass' ? 'Nothing to add.' : text, kind, job.kind === 'handoff' ? {} : { files: got.files, noted: got.noted, ...(lesson ? { lesson, learned: got.lesson } : {}) });
+    if (text) say(chat, job.who, kind === 'pass' ? 'Nothing to add.' : text, kind, job.kind === 'handoff' ? {} : { files: got.files, noted: got.noted, ...(lesson ? { lesson, learned: got.lesson } : {}), ...(wants ? { wants } : {}) });
     if (trouble) say(chat, job.who, trouble, 'trouble');
     if (stopped && !text) say(chat, job.who, 'Stopped.', 'trouble');
     let given = [];
@@ -731,11 +739,13 @@
     if (!rounds.includes(r)) return;
     say(r.owner, job.who, answer, 'team', { files: job.files ?? [] });
     tell({ kind: 'visit', who: job.who, to: r.owner });
-    r.answers.push(`${name} says:\n${answer}`);
+    const small = person(job.who)?.mentor === r.owner;
+    if (small) r.small = true;
+    r.answers.push(`${name}${small ? ', your intern,' : ''} says:\n${answer}`);
     if (--r.left > 0) return;
     rounds.splice(rounds.indexOf(r), 1);
     if (!person(r.owner)) mark(r.todo, 'todo');
-    else queue(r.owner, `Your teammates have answered.\n\n${r.answers.join('\n\n')}\n\nNow finish your reply to the person who asked. Give them the result, say who did what, and point out anything your teammates disagreed on or could not check. Do not hand out more work.`, 'wrap', r.todo);
+    else queue(r.owner, `Your teammates have answered.\n\n${r.answers.join('\n\n')}\n\n${r.small ? 'Check what your intern gave before you use it, and put right what is wrong. ' : ''}Now finish your reply to the person who asked. Give them the result, say who did what, and point out anything your teammates disagreed on or could not check. Do not hand out more work.`, 'wrap', r.todo);
   }
 
   // Stops everything. Answers still on their way are thrown away.
@@ -835,20 +845,30 @@
       let desk = p.desk;
       if (!(desk >= 0 && desk < 12) || taken.has(desk)) desk = [...Array(12).keys()].find((d) => !taken.has(d));
       if (desk === undefined) return 'All twelve desks are taken. Someone has to leave first.';
-      const one = { ...p, id, desk, access: 'talk' };
+      const one = { ...p, id, desk, access: 'talk', mentor: p.mentor ?? '' }, wrong = interns.trouble(one), was = replacing && person(id)?.mentor && !one.mentor;
+      if (wrong) return wrong;
       s.skills = withSkills(s.skills, [one]);
       s.team = [...s.team.filter((q) => q.id !== id), one];
       s.bench = s.bench.filter((q) => q.id !== id);
       const back = s.log.some((e) => e.kind === 'fired' && e.who === id);
-      record(replacing ? 'changed' : 'hired', id, replacing ? `${one.name}'s details were changed.` : back ? `${one.name} was hired back. Job: ${one.role}.` : `${one.name} joined the office. Job: ${one.role}.`);
+      record(replacing && !was ? 'changed' : 'hired', id, (!replacing || was) && interns.started(one, back, was) ? interns.started(one, back, was) : replacing ? `${one.name}'s details were changed.` : back ? `${one.name} was hired back. Job: ${one.role}.` : `${one.name} joined the office. Job: ${one.role}.`);
+      return changed();
+    },
+    nointern({ who }) {
+      const p = person(who);
+      if (!p) return 'Nobody here by that name.';
+      record('nointern', who, `${p.name} asked for an intern, and you said not now.`);
       return changed();
     },
     fire({ who, why }) {
       const p = person(who);
       if (!p) return 'Nobody here by that name.';
+      // Without their mentor, an intern has nobody to learn from.
+      const small = interns.internOf(who), mentor = person(p.mentor);
+      if (small) calls.fire({ who: small.id, why: `${p.name} left.` });
       s.team = s.team.filter((q) => q !== p);
       s.bench = [...s.bench, p];
-      record('fired', who, `${p.name} was fired. Job: ${p.role}.`, (why ?? '').trim());
+      record('fired', who, mentor ? `${p.name}'s internship with ${mentor.name} ended.` : `${p.name} was fired. Job: ${p.role}.`, (why ?? '').trim());
       running.get(who)?.abort();
       const theirs = waiting.filter((j) => j.who === who);
       waiting.splice(0, waiting.length, ...waiting.filter((j) => j.who !== who));

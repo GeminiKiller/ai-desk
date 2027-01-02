@@ -65,6 +65,7 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
     for p in stage.people { if p.here && !stage.in_the_way(p.at, 1.3) { s.person(p) } }
     s.things(stage)
     for p in stage.pets { s.pet(p) }
+    for p in stage.people { if p.here { s.lead(stage, p) } }
     s.toy(stage)
     s.puffs(stage)
     s.papers(stage)
@@ -154,7 +155,7 @@ pub fn Sheet.thing(mut s: Sheet, stage: Stage, t: Thing, place: math.Mat4) {
             let swing = 0.42 * k * k * std.f32.sin((5.0 - t.act) * 7.5)
             s.add(PART_GONG, mul(place, mul(move_to(v3(0.0, GONG_Y, 0.0)), math.Mat4.from_rotation_x(swing))), 0xffffff, 0.0)
         }
-        _ => ()
+        _ => s.pet_things(t, place, time)
     }
 }
 
@@ -416,7 +417,17 @@ pub fn Sheet.dot(mut s: Sheet, root: math.Mat4, at: math.Vec3, x: f32, y: f32, z
     s.add(PART_BALL, mul(root, mul(move_to(at), grow(x, y, z))), rgb, 0.0)
 }
 
-pub fn Person.root(p: Person) -> math.Mat4 { mul(move_to(v3(p.at.x, p.up, p.at.z)), spin(p.yaw)) }
+pub fn Person.root(p: Person) -> math.Mat4 {
+    let k = p.size()
+    let root = mul(move_to(v3(p.at.x, p.up, p.at.z)), spin(p.yaw))
+    if k < 1.0 { mul(root, grow(k, k, k)) } else { root }
+}
+
+/// The bit in `wears` that says someone is an intern.
+pub const INTERN: u32 = 1 << 8
+
+/// An intern is a little shorter than the rest, except on a chair, where the table sets the height.
+pub fn Person.size(p: Person) -> f32 { if p.look.wears & INTERN != 0 { std.f32.lerp(0.90, 1.0, p.sit) } else { 1.0 } }
 
 priv fn Pose.spine_turn(q: Pose) -> math.Mat4 {
     mul(math.Mat4.from_rotation_y(q.spine.y), mul(math.Mat4.from_rotation_x(q.spine.x), math.Mat4.from_rotation_z(q.spine.z)))
@@ -441,6 +452,8 @@ priv fn Sheet.person(mut s: Sheet, p: Person) {
     let trunk = mul(move_to(q.hip), q.spine_turn())
     s.add(PART_TORSO, mul(root, trunk), look.top, 0.0)
     s.dot(root, v3(q.hip.x, q.hip.y - 0.004, q.hip.z), 0.150, 0.082, 0.112, look.bottom)
+
+    if look.wears & INTERN != 0 { s.add(PART_PACK, mul(root, trunk), look.wear_rgb, 0.0) }
 
     let covered = look.hair == 6
     let sleeve = if covered { look.top } else { look.skin }
@@ -503,6 +516,13 @@ priv fn Sheet.person(mut s: Sheet, p: Person) {
             s.add(PART_BALL, mul(root, mul(page, grow(0.060, 0.086, 0.007))), 0xc8472f, 0.0)
             s.add(PART_BALL, mul(root, mul(page, mul(move_to(v3(0.0, 0.0, -0.005)), grow(0.054, 0.079, 0.007)))), 0xfbf7ea, 0.0)
         }
+    }
+    if p.at_kind == IS_BOWL && (p.errand is .Thing { .. }) && p.stance is .Standing {
+        // A bag of food, tipped over the bowl.
+        let bag = mul(root, mul(move_to(math.Vec3.add(q.hand_r, v3(0.02, 0.10, 0.04))), mul(math.Mat4.from_rotation_x(1.25 + 0.12 * std.f32.sin(p.clock * 6.0)), math.Mat4.from_rotation_y(0.2))))
+        s.dot(bag, v3(0.0, 0.0, 0.0), 0.070, 0.105, 0.045, 0xe7c25a)
+        s.dot(bag, v3(0.0, 0.0, -0.012), 0.050, 0.060, 0.040, 0xdb5a42)
+        for i in 0..4u32 { let f = std.f32.rem_euclid(p.clock * 2.2 + i.to_f32() * 0.25, 1.0); s.dot(root, v3(q.hand_r.x + 0.02, q.hand_r.y + 0.06 - 0.26 * f * f, q.hand_r.z + 0.16 + 0.03 * f), 0.008, 0.008, 0.008, 0x8a5a34) }
     }
     if p.at_kind <= IS_SNAKE_PLANT && (p.errand is .Thing { .. }) && p.stance is .Standing {
         // A small watering can.

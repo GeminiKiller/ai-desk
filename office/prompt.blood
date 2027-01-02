@@ -10,7 +10,7 @@ pub struct Handoff { pub to: str, pub ask: str }
 
 /// The system prompt for `c`: who they are, how the office works, the company handbook, who else is
 /// there, their skills.
-pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str, notebook: str = "", office: str = "") -> str {
+pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str, notebook: str = "", office: str = "", may_ask: bool = false) -> str {
     let person = if boss.is_empty() { "the person who runs the office" } else { boss }
     let place = if office.is_empty() { "a small office" } else { "a small office called $office" }
     let before = if c.was.len() == 0 { "" } else { "Your name used to be ${std.text.join(c.was, ", then ")}. Where a message, a note or an SOP says that, it means you. " }
@@ -26,12 +26,13 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str
     if !notes.is_empty() { out = "${out}\n# Notes from the last meeting\n\nThe team decided this. Keep to it, unless $person says something else now.\n\n$notes\n" }
     out = "$out$notebook"
     let others: Vec<str> = []
-    for t in team { if t.id != c.id && t.desk < DESKS { others.push("- @${t.id}: ${t.name}, ${t.role}. ${t.about}${if t.was.len() == 0 { "" } else { " (Used to be called ${std.text.join(t.was, ", then ")}. Say ${t.name} now.)" }}") } }
+    for t in team { if can_ask(c, t) { others.push("- @${t.id}: ${t.name}, ${t.role}. ${t.about}${if t.was.len() == 0 { "" } else { " (Used to be called ${std.text.join(t.was, ", then ")}. Say ${t.name} now.)" }}") } }
     if others.len() > 0 {
         out = "${out}\n# Your teammates\n\n${std.text.join(others, "\n")}\n\n"
         out = "${out}To hand a teammate a piece of work, end your reply with a line that starts with their @id, like this:\n\n@${first_other(c, team)}: what you need, with everything they need to know\n\n"
         out = "${out}They cannot see this chat, so put the facts in the line itself. Hand over only work that suits them better than you, to at most $MAX_HANDOFFS people. Their answers come back to you before you finish. When you mention a teammate, use their name or \"they\".\n"
     }
+    out = "$out${intern_text(c, team, person, may_ask)}"
     let mine: Vec<str> = []
     for s in skills { if c.skills.contains(s.id) { mine.push("## ${s.name}\n\n${s.body}") } }
     if mine.len() > 0 { out = "${out}\n# Your skills\n\nUse the one that fits. Do not mention that you have a skill file.${if sops.len() > 0 { " Where a skill and an SOP differ, the SOP counts." } else { "" }}\n\n${std.text.join(mine, "\n\n")}\n" }
@@ -39,7 +40,7 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str
 }
 
 priv fn first_other(c: Coworker, team: Vec<Coworker>) -> str {
-    for t in team { if t.id != c.id && t.desk < DESKS { return t.id.clone() } }
+    for t in team { if can_ask(c, t) { return t.id.clone() } }
     "name"
 }
 
@@ -66,9 +67,13 @@ priv fn reach(c: Coworker) -> str {
 /// particular, or for the writer, stay ordinary text.
 pub fn handoffs(reply: str, from: str, team: Vec<Coworker>) -> Vec<Handoff> {
     let out: Vec<Handoff> = []
+    let me: Option<Coworker> = .None
+    for t in team { if t.id == from { me = .Some(t.clone()) } }
     for (names, ask) in called_lines(reply) {
         for t in team {
             if t.desk >= DESKS || t.id == from || !names_one(names, t) { continue }
+            // Only their mentor gives an intern work, and an intern turns to nobody else.
+            if me is .Some(c) { if !can_ask(c, t) { continue } } else if !t.mentor.is_empty() { continue }
             let again = false
             for h in out { if h.to == t.id { again = true } }
             if !again && out.len() < MAX_HANDOFFS { out.push(Handoff { to: t.id.clone(), ask: ask.clone() }) }
@@ -185,8 +190,10 @@ pub fn spoken_text(text: str) -> str {
 /// What the person who handed work out hears once everyone has answered.
 pub fn wrap_up(answers: Vec<(str, str)>) -> str {
     let parts: Vec<str> = []
-    for (name, text) in answers { parts.push("$name says:\n$text") }
-    "Your teammates have answered.\n\n${std.text.join(parts, "\n\n")}\n\nNow finish your reply to the person who asked. Give them the result, say who did what, and point out anything your teammates disagreed on or could not check. Do not hand out more work."
+    let small = false
+    for (name, text) in answers { parts.push("$name says:\n$text"); if name.ends_with(INTERN_SAYS) { small = true } }
+    let care = if small { "Check what your intern gave before you use it, and put right what is wrong. " } else { "" }
+    "Your teammates have answered.\n\n${std.text.join(parts, "\n\n")}\n\n${care}Now finish your reply to the person who asked. Give them the result, say who did what, and point out anything your teammates disagreed on or could not check. Do not hand out more work."
 }
 
 /// The question in a quick round, where everyone answers once and nobody hears the others.

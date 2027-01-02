@@ -5,6 +5,7 @@ import { saveAs, worthSaving } from './saveas.js';
 import { canHear, voice, voiceDialog, listen, listening, doneTalking, stopListening, speak, hush, obey } from './voice.js';
 import { DOING } from './world.js';
 import { hireDialog } from './hire.js';
+import { askForIntern, internOf, wishCard } from './interns.js';
 import { brainName } from './connect.js';
 import { fireDialog } from './board.js';
 import { sopDialog, sopIn } from './handbook.js';
@@ -260,7 +261,10 @@ export class Chat {
   }
 
   // The people who are called in, in the order of the list.
-  get guests() { return this.app.state.team.filter((p) => !this.away.has(p.id)); }
+  get guests() { return this.app.state.team.filter((p) => this.#comes(p)); }
+  // Everyone comes in unless you say so, but an intern only if you say so. `away` holds whoever you
+  // pressed.
+  #comes(p) { return this.away.has(p.id) === !!p.mentor; }
 
   // Everything in the panel that changes while a meeting goes on.
   meeting() {
@@ -299,7 +303,7 @@ export class Chat {
   #invite() {
     const { app } = this, few = this.guests.length < 2, way = few ? 1 : this.way;
     const seat = (p) => el('button', {
-      type: 'button', 'aria-pressed': String(!this.away.has(p.id)), title: p.role,
+      type: 'button', 'aria-pressed': String(this.#comes(p)), title: p.role,
       on: { click: () => { if (!this.away.delete(p.id)) this.away.add(p.id); this.meeting(); this.tray.querySelector(`[data-id="${p.id}"]`)?.focus(); } }, data: { id: p.id },
     }, app.face(p, 80), el('span', {}, p.name));
     const plan = el('details', { class: 'plan', open: this.planning ?? !app.state.chats.all?.length },
@@ -361,10 +365,12 @@ export class Chat {
       item('note', `${p.name}’s notebook`, () => notebookDialog(app, p.id)),
       item('files', `What ${p.name} made`, () => cabinetDialog(app, { who: p.id })),
       item('edit', 'Change name, job or look', () => hireDialog(app, { edit: p })),
+      p.mentor ? item('check', `Take ${p.name} on for good`, () => hireDialog(app, { edit: p, good: true }))
+        : internOf(app, p.id) ? item('people', `Talk to ${internOf(app, p.id).name}, the intern`, () => this.show(internOf(app, p.id).id)) : item('people', `Get ${p.name} an intern`, () => askForIntern(app, p.id)),
       voice(item),
       item('chat', 'Start a new chat', () => this.#anew()),
       !app.state.preview && item('save', 'Save this chat as a file', () => this.#save(p)),
-      item('box', `Fire ${p.name}`, () => fireDialog(app, p), 'fire'),
+      item('box', p.mentor ? 'End the internship' : `Fire ${p.name}`, () => fireDialog(app, p), 'fire'),
     ]);
   }
 
@@ -422,7 +428,7 @@ export class Chat {
     const [saver, kinds] = this.#saver(withoutHandoffs(withoutNotes(room ? this.names(l.text) : l.text), app.state.settings.boss), `Answer from ${from?.name ?? 'a co-worker'}`);
     if (!room) {
       const sop = sopIn(l.text);
-      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), this.#noted(l), l.lesson ? lessonCard(app, l) : null, copy, !this.old && el('button', { type: 'button', class: 'take', 'aria-label': `Say what was not right about this answer`, on: { click: () => this.#fix(l) } }, 'Not right?'), sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'), saver, kinds);
+      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), this.#noted(l), l.lesson ? lessonCard(app, l) : null, l.wants && !this.old ? wishCard(app, l) : null, copy, !this.old && el('button', { type: 'button', class: 'take', 'aria-label': `Say what was not right about this answer`, on: { click: () => this.#fix(l) } }, 'Not right?'), sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'), saver, kinds);
     }
     return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, fileCards(app, l.files, false, l.text), copy, saver, kinds));
   }

@@ -2,12 +2,14 @@
 /// people, and do what you ask of them.
 namespace world
 
-pub const PET_KINDS: u32 = 5
+pub const PET_KINDS: u32 = 7
 pub const CAT: u32 = 0
 pub const DOG: u32 = 1
 pub const RABBIT: u32 = 2
 pub const TORTOISE: u32 = 3
 pub const DUCK: u32 = 4
+pub const PARROT: u32 = 5
+pub const HEDGEHOG: u32 = 6
 pub const COATS: u32 = 4
 pub const MOST_PETS: u64 = 8
 
@@ -30,6 +32,14 @@ pub enum Mood {
     Showing,
     /// Waiting for someone who is on their way over.
     Waiting,
+    /// At the cat tree, on its hind legs.
+    Scratching,
+    /// In the paddling pool.
+    Bathing,
+    /// In someone's arms, or on their shoulder.
+    Held,
+    /// Right behind whoever takes it for a walk.
+    Following,
 }
 
 pub struct Pet {
@@ -50,6 +60,13 @@ pub struct Pet {
     pub sleepy: bool,
     pub up: f32,
     pub clock: f32,
+    /// The thing it is at or on the way to, or `NOBODY`, and which place there.
+    pub on: u32,
+    pub side: u32,
+    /// How far it is above the floor: on top of something, or in the air.
+    pub lift: f32,
+    /// You let it go, and it is on its way out of the door.
+    pub leaving: bool,
 }
 
 pub struct Toy {
@@ -75,16 +92,17 @@ pub const SPARK: u32 = 4
 
 /// Metres a second, walking and running.
 priv fn pace_of(kind: u32) -> (f32, f32) {
-    match kind { 0 => (0.62, 2.5), 1 => (0.90, 2.9), 2 => (0.75, 2.6), 3 => (0.13, 0.32), _ => (0.36, 1.15) }
+    match kind { 0 => (0.62, 2.5), 1 => (0.90, 2.9), 2 => (0.75, 2.6), 3 => (0.13, 0.32), 4 => (0.36, 1.15), 5 => (1.25, 2.7), _ => (0.34, 1.25) }
 }
 
 /// How often it would rather sleep than look about.
-priv fn sleeps(kind: u32) -> f32 { match kind { 0 => 0.75, 1 => 0.45, 2 => 0.35, 3 => 0.50, _ => 0.30 } }
+priv fn sleeps(kind: u32) -> f32 { match kind { 0 => 0.75, 1 => 0.45, 2 => 0.35, 3 => 0.50, 4 => 0.30, 5 => 0.20, _ => 0.60 } }
 
 /// Numbers for each pet in the page's list: id, kind and coat.
 pub const PET_FLOATS: u64 = 3
 
-/// Takes over the page's list. New ones come in through the door, except at the very start.
+/// Takes over the page's list. New ones come in through the door, except at the very start, and those
+/// that are not on it any more walk out.
 pub fn Stage.keep_pets(mut s: Stage, list: [f32]) {
     let next: Vec<Pet> = []
     let first = s.time == 0.0
@@ -96,12 +114,36 @@ pub fn Stage.keep_pets(mut s: Stage, list: [f32]) {
         if kind >= PET_KINDS { continue }
         let id = list[k].to_u32()
         let coat = list[k + 2].to_u32() % COATS
-        if s.pet(id) is .Some(j) {
-            if s.pets[j].kind == kind { let p = s.pets[j].clone(); p.coat = coat; next.push(move p); continue }
+        let here: Option<u64> = .None
+        for j in 0..s.pets.len() { if s.pets[j].id == id && s.pets[j].kind == kind { here = .Some(j) } }
+        if here is .Some(j) {
+            let p = s.pets[j].clone()
+            p.coat = coat
+            // Back from the door, if you changed your mind.
+            if p.leaving { p.leaving = false; p.path = []; p.timer = 1.0 }
+            next.push(move p)
+            continue
         }
         let at = if first { s.floor.step_out(reached, beds[i]) } else { Spot.new(-9.6, DOOR_Z) }
-        let p = Pet { id, kind, coat, at, yaw: 0.6 + i.to_f32(), face: 0.4, path: [], mood: .Free, timer: 6.0 + i.to_f32() * 5.0, stride: 0.0, nap: 0.0, sleepy: kind == CAT, up: 0.0, clock: i.to_f32() * 3.7 }
+        let p = Pet { id, kind, coat, at, yaw: 0.6 + i.to_f32(), face: 0.4, path: [], mood: .Free, timer: 6.0 + i.to_f32() * 5.0, stride: 0.0, nap: 0.0, sleepy: kind == CAT, up: 0.0, clock: i.to_f32() * 3.7, on: NOBODY, side: 0, lift: 0.0, leaving: false }
         if first { p.nap = if p.sleepy { 1.0 } else { 0.0 } } else { p.path = s.floor.route(at, s.floor.step_out(reached, beds[i])) }
+        next.push(move p)
+    }
+    // Whoever holds one that goes puts it down first.
+    for j in 0..s.pets.len() {
+        let id = s.pets[j].id
+        let stays = false
+        for p in next { if p.id == id { stays = true } }
+        if stays || first { continue }
+        s.take_from(id)
+        let p = s.pets[j].clone()
+        if !p.leaving {
+            p.leaving = true
+            p.mood = .Free
+            p.sleepy = false
+            p.on = NOBODY
+            p.path = s.floor.route(s.floor.step_out(reached, p.at), Spot.new(-9.9, DOOR_Z))
+        }
         next.push(move p)
     }
     s.pets = move next
@@ -110,12 +152,12 @@ pub fn Stage.keep_pets(mut s: Stage, list: [f32]) {
 }
 
 pub fn Stage.pet(s: Stage, id: u32) -> Option<u64> {
-    for i in 0..s.pets.len() { if s.pets[i].id == id { return .Some(i) } }
+    for i in 0..s.pets.len() { if s.pets[i].id == id && !s.pets[i].leaving { return .Some(i) } }
     .None
 }
 
 pub fn Pet.new_for_photo(kind: u32, coat: u32, t: f32) -> Pet {
-    Pet { id: 0, kind, coat: coat % COATS, at: Spot.new(0.0, 0.0), yaw: 0.0, face: 0.0, path: [], mood: .Free, timer: 9.0, stride: 0.0, nap: 0.0, sleepy: false, up: 0.0, clock: t }
+    Pet { id: 0, kind, coat: coat % COATS, at: Spot.new(0.0, 0.0), yaw: 0.0, face: 0.0, path: [], mood: .Free, timer: 9.0, stride: 0.0, nap: 0.0, sleepy: false, up: 0.0, clock: t, on: NOBODY, side: 0, lift: 0.0, leaving: false }
 }
 
 /// Sends a pet to `to`. It keeps to the floor that can be walked to from the door, and gets in and out
@@ -130,6 +172,7 @@ pub fn Stage.pet_goes(mut s: Stage, i: u64, to: Spot) {
     for p in s.floor.route(start, last) { path.push(p) }
     if last.distance(to) > 0.01 && last.distance(to) < 1.2 { path.push(to) }
     s.pets[i].path = move path
+    s.pets[i].on = NOBODY
 }
 
 /// Comes out from behind the furniture, to the nearest floor that can be seen from the way `yaw`.
@@ -154,6 +197,7 @@ pub fn Stage.come_out(mut s: Stage, i: u64, yaw: f32) {
 /// Does what you asked. `eye` is where you are looking from.
 pub fn Stage.ask_pet(mut s: Stage, id: u32, what: u32, eye: Spot) -> bool {
     let i = s.pet(id) ?? return false
+    s.take_from(id)
     let was = s.pets[i].mood
     if s.toy.by == id && (was is .Chasing | .Bringing) {
         // It is busy with the ball. Anything else makes it drop that.
@@ -165,18 +209,24 @@ pub fn Stage.ask_pet(mut s: Stage, id: u32, what: u32, eye: Spot) -> bool {
     s.pets[i].path = []
     s.pets[i].sleepy = false
     s.pets[i].face = yaw_to(s.pets[i].at, eye)
+    if s.pets[i].on != NOBODY && what != STROKE { s.pet_goes(i, s.pets[i].at) }
     match what {
         1 => { s.pets[i].mood = .Loved; s.pets[i].timer = 3.0 }
         2 => { s.pets[i].mood = .Eating; s.pets[i].timer = 4.6 }
-        3 => s.throw(i, eye)
+        3 => {
+            // From in front of the pet, on the side you are looking from.
+            let here = s.pets[i].at
+            let y = yaw_to(here, eye)
+            s.throw(i, v3(here.x + std.f32.sin(y) * 0.9, 0.9, here.z + std.f32.cos(y) * 0.9))
+        }
         4 => { s.pets[i].mood = .Showing; s.pets[i].timer = if s.pets[i].kind == TORTOISE { 3.6 } else { 2.0 } }
         _ => return false
     }
     true
 }
 
-/// Throws the ball from your side of the room to some open floor a few metres from the pet.
-pub fn Stage.throw(mut s: Stage, i: u64, eye: Spot) {
+/// Throws the ball from `from` to some open floor a few metres from the pet.
+pub fn Stage.throw(mut s: Stage, i: u64, from: math.Vec3) {
     let here = s.pets[i].at
     let slow = s.pets[i].kind == TORTOISE
     let goal = here
@@ -190,9 +240,7 @@ pub fn Stage.throw(mut s: Stage, i: u64, eye: Spot) {
         let score = 1.0 / (1.0 + std.f32.abs(far - want)) + (if s.floor.clear_line(here, p) { 0.6 } else { 0.0 }) + (if far > want * 0.6 { 1.0 } else { 0.0 })
         if score > best { best = score; goal = p }
     }
-    // From in front of the pet, on the side you are looking from.
-    let y = yaw_to(here, eye)
-    s.toy = Toy { out: true, from: v3(here.x + std.f32.sin(y) * 0.9, 0.9, here.z + std.f32.cos(y) * 0.9), to: goal, at: v3(here.x, 0.9, here.z), age: 0.0, with: NOBODY, by: s.pets[i].id }
+    s.toy = Toy { out: true, from, to: goal, at: from, age: 0.0, with: NOBODY, by: s.pets[i].id }
     s.pets[i].mood = .Chasing
     s.pets[i].timer = 40.0
     s.pet_goes(i, goal)
@@ -206,20 +254,34 @@ pub fn Stage.puff(mut s: Stage, kind: u32, at: math.Vec3, rgb: u32) {
 pub fn life_of(kind: u32) -> f32 { match kind { 1 => 2.2, 3 => 2.6, _ => 1.5 } }
 
 /// The height of a pet's back, which is where a hand goes.
-pub fn back_of(kind: u32) -> f32 { match kind { 0 => 0.26, 1 => 0.44, 2 => 0.22, 3 => 0.23, _ => 0.26 } }
+pub fn back_of(kind: u32) -> f32 { match kind { 0 => 0.26, 1 => 0.44, 2 => 0.22, 3 => 0.23, 4 => 0.26, 5 => 0.34, _ => 0.17 } }
+
+/// How far its mouth is in front of it when it eats.
+pub fn mouth_of(kind: u32) -> f32 { match kind { 0 => 0.32, 1 => 0.42, 3 => 0.36, 5 => 0.22, _ => 0.27 } }
 
 pub fn Stage.step_pets(mut s: Stage, dt: f32, eye: Spot) {
     s.step_toy(dt)
     for i in 0..s.pets.len() {
         s.pets[i].clock += dt
         s.pets[i].timer -= dt
-        s.pets[i].up = s.ground(s.pets[i].at)
+        let mood = s.pets[i].mood
+        // In someone's arms it goes where they go.
+        if mood is .Held {
+            s.pets[i].nap = ease(s.pets[i].nap, match s.pets[i].kind { 0 => 0.8, 1 | 2 => 0.5, _ => 0.0 }, 3.0, dt)
+            continue
+        }
+        s.pets[i].lift = ease(s.pets[i].lift, s.perch(i), 8.0, dt)
+        s.pets[i].up = s.ground(s.pets[i].at) + s.pets[i].lift
+        if mood is .Following {
+            s.pets[i].nap = ease(s.pets[i].nap, 0.0, 5.0, dt)
+            s.follow(i, dt)
+            continue
+        }
         let awake = s.pets[i].path.len() > 0 || !s.pets[i].sleepy
         s.pets[i].nap = ease(s.pets[i].nap, if awake { 0.0 } else { 1.0 }, if awake { 5.0 } else { 1.4 }, dt)
-        let mood = s.pets[i].mood
         if s.pets[i].path.len() > 0 {
             let (walk, run) = pace_of(s.pets[i].kind)
-            let speed = if mood is .Chasing | .Bringing { run } else { walk }
+            let speed = if mood is .Chasing | .Bringing { run } else if s.pets[i].leaving || s.thing_kind(s.pets[i].on) == IS_TUNNEL { std.f32.max(walk, run * 0.6) } else { walk }
             if s.pets[i].walk(speed * dt) { s.arrived(i) }
             continue
         }
@@ -230,17 +292,25 @@ pub fn Stage.step_pets(mut s: Stage, dt: f32, eye: Spot) {
             if s.pets[i].timer <= 0.0 { s.stroll(i) }
             continue
         }
+        if mood is .Bathing { s.swim(i) }
         s.pets[i].turn(dt)
         let p = s.pets[i].at
         let front = Spot.new(p.x + std.f32.sin(s.pets[i].yaw) * 0.18, p.z + std.f32.cos(s.pets[i].yaw) * 0.18)
         let y = s.pets[i].up + back_of(s.pets[i].kind) + 0.12
         if mood is .Loved && beat(s.pets[i].clock, dt, 0.42) { s.puff(HEART, v3(p.x + (roll(mut s.dice) - 0.5) * 0.3, y, p.z + (roll(mut s.dice) - 0.5) * 0.3), 0xe8503f) }
-        if mood is .Eating && beat(s.pets[i].clock, dt, 0.5) { s.puff(SPARK, v3(front.x, s.pets[i].up + 0.12, front.z), 0xe9b86a) }
+        if mood is .Eating && beat(s.pets[i].clock, dt, 0.5) { s.puff(SPARK, v3(front.x, s.pets[i].up + 0.12, front.z), if s.thing_kind(s.pets[i].on) == IS_GRASS { 0x6fae4a } else { 0xe9b86a }) }
+        if mood is .Bathing && beat(s.pets[i].clock, dt, 0.16) { s.puff(SPARK, v3(p.x + (roll(mut s.dice) - 0.5) * 0.45, s.pets[i].up + 0.10, p.z + (roll(mut s.dice) - 0.5) * 0.45), 0xcdeffb) }
+        if mood is .Scratching && beat(s.pets[i].clock, dt, 0.3) { s.puff(SPARK, v3(front.x, s.pets[i].up + 0.34, front.z), 0xd9b98a) }
         if s.pets[i].timer > 0.0 { continue }
         if mood is .Eating { s.pets[i].mood = .Loved; s.pets[i].timer = 1.6; continue }
+        // From the scratching post a cat often goes on to the top.
+        if mood is .Scratching && roll(mut s.dice) < 0.6 { if s.thing(s.pets[i].on) is .Some(j) { s.pets[i].mood = .Free; if s.pet_to(i, j, 0) { continue } } }
         s.pets[i].mood = .Free
         s.pets[i].timer = 5.0 + roll(mut s.dice) * 8.0
     }
+    // Out of the door.
+    let k: u64 = 0
+    while k < s.pets.len() { if s.pets[k].leaving && s.pets[k].path.len() == 0 { let _ = try s.pets.remove(k) } else { k += 1 } }
 }
 
 /// True once every `every` seconds.
@@ -252,7 +322,7 @@ pub fn Stage.step_toy(mut s: Stage, dt: f32) {
     if s.toy.with != NOBODY {
         if s.pet(s.toy.with) is .Some(i) {
             let p = s.pets[i]
-            let reach: f32 = match p.kind { 1 => 0.34, 3 => 0.24, _ => 0.25 }
+            let reach: f32 = match p.kind { 1 => 0.34, 3 => 0.24, 5 => 0.15, 6 => 0.20, _ => 0.25 }
             s.toy.at = v3(p.at.x + std.f32.sin(p.yaw) * reach, p.up + back_of(p.kind) * 0.75, p.at.z + std.f32.cos(p.yaw) * reach)
         }
         return
@@ -288,24 +358,25 @@ pub fn Stage.arrived(mut s: Stage, i: u64) {
             s.pets[i].mood = .Loved
             s.pets[i].timer = 1.8
         }
+        // Where someone will come for it.
+        .Waiting => ()
         _ => {
             s.pets[i].timer = 7.0 + roll(mut s.dice) * 22.0
             s.pets[i].face = s.pets[i].yaw + roll(mut s.dice) * 2.0 - 1.0
             s.pets[i].sleepy = roll(mut s.dice) < sleeps(s.pets[i].kind)
-            // In a bed there is only one thing to do.
-            if s.in_bed(s.pets[i].at) { s.pets[i].sleepy = true; s.pets[i].timer += 14.0 }
+            s.settle_in(i)
         }
     }
 }
 
-/// Somewhere else to be: a bed, the fish, somebody's feet, or just some floor.
+/// Somewhere else to be: one of its own things, the fish, somebody's feet, or just some floor.
 pub fn Stage.stroll(mut s: Stage, i: u64) {
+    if roll(mut s.dice) < 0.45 { if s.favourite_for(i) is .Some(j) { if s.pet_uses(i, j) { return } } }
     let r = roll(mut s.dice)
     let here = s.pets[i].at
     let goal: Option<Spot> = .None
     for t in s.things {
         if t.away || goal is .Some(_) { continue }
-        if t.kind == IS_BED && r < 0.35 && s.bed_free(t, i) { goal = .Some(Spot.new(t.at.x, t.at.z)) }
         if t.kind == IS_AQUARIUM && s.pets[i].kind == CAT && r > 0.35 && r < 0.6 { goal = .Some(s.floor.stand(stand_at(t.kind, t.at, 0).at)) }
     }
     if goal is .None && r > 0.55 && r < 0.8 {
@@ -323,36 +394,6 @@ pub fn Stage.stroll(mut s: Stage, i: u64) {
     s.pets[i].sleepy = false
     s.pets[i].timer = 8.0
     if goal is .Some(p) { s.pet_goes(i, p) }
-}
-
-pub fn Stage.in_bed(s: Stage, p: Spot) -> bool {
-    for t in s.things { if t.kind == IS_BED && !t.away && p.distance(Spot.new(t.at.x, t.at.z)) < 0.2 { return true } }
-    false
-}
-
-pub fn Stage.bed_free(s: Stage, bed: Thing, i: u64) -> bool {
-    let at = Spot.new(bed.at.x, bed.at.z)
-    for k in 0..s.pets.len() {
-        if k == i { continue }
-        let p = s.pets[k]
-        let going = if p.path.len() > 0 { p.path[p.path.len() - 1] } else { p.at }
-        if going.distance(at) < 0.3 { return false }
-    }
-    s.pets[i].at.distance(at) > 0.3 && s.pets[i].kind != DOG
-}
-
-/// Sends the nearest pet to its bed. False if there is none to send.
-pub fn Stage.bedtime(mut s: Stage, bed: Place) -> bool {
-    let at = Spot.new(bed.x, bed.z)
-    let best = NOBODY
-    let least: f32 = 1000.0
-    for p in s.pets { if (p.mood is .Free) && p.at.distance(at) < least { least = p.at.distance(at); best = p.id } }
-    if s.pet(best) is .Some(i) {
-        s.pets[i].sleepy = false
-        if least < 0.2 { s.pets[i].sleepy = true; s.pets[i].timer = 30.0 } else { s.pet_goes(i, at) }
-        return true
-    }
-    false
 }
 
 pub fn Pet.turn(mut p: Pet, dt: f32) {

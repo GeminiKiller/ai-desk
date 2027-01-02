@@ -46,6 +46,7 @@ Only `name` is needed. Anything you leave out gets a sensible choice, and looks 
 | `skills` | Names of folders in `skills`. |
 | `brain` | `claude`, `chatgpt`, `command` or `practice`, if this person should not use the same AI as the rest. |
 | `model` | The name of a model, if you want a particular one. |
+| `mentor` | Makes this person an intern of someone else: the name of that person's file, without `.md`. See [Interns](#interns). |
 | `desk` | A number from 0 to 11. There are twelve desks. |
 | `hair` | `crop`, `bob`, `bun`, `curls`, `long`, `quiff`, `tudung` or `bald` |
 | `wears` | Any of `glasses`, `headphones`, `cap`, `beanie`, `scarf`, `tie`, `lanyard`, `apron` |
@@ -54,6 +55,18 @@ Only `name` is needed. Anything you leave out gets a sensible choice, and looks 
 | `ask_1` to `ask_3` | Questions offered as buttons in an empty chat. |
 
 The text below the second `---` is who they are. Write it to them, as "you".
+
+### Interns
+
+An intern is a co-worker with a `mentor` line, such as `mentor: bex`. That line changes a few things:
+
+- `access` is `read` at most, and `talk` if the mentor can only talk. Whatever else the file says is not used.
+- Only the mentor can pass work on to them. You can give them work too. On the to-do list, their finished jobs go to the mentor for a check before you see them.
+- With Claude they use the `haiku` model, unless you write a `model` line.
+- Everyone can have one intern. An intern cannot have one.
+- If the mentor is fired, the intern leaves too. If the file names someone who is not there, the office treats the intern as an ordinary co-worker.
+
+Take out the line, and they are a co-worker like the others. "Take Kit on for good" in the menu of the chat does the same, and asks what their job is now.
 
 ### What makes a good one
 

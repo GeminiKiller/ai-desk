@@ -3,9 +3,9 @@
 namespace world
 
 /// A sheet with writing on it, flat on the ground with its head away from you.
-pub const PART_SHEET: u64 = 79
+pub const PART_SHEET: u64 = 85
 /// An open drawer full of folders. Its front is at the middle, and it looks to `+x`.
-pub const PART_DRAWER: u64 = 80
+pub const PART_DRAWER: u64 = 86
 
 /// The picture for the calendar, as `web/screens.js` numbers them.
 pub const PAGE_TILE: u32 = 16

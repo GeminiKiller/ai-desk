@@ -5,8 +5,8 @@ namespace office
 
 /// The same names as in `web/world.js`.
 pub const LOOK_NAMES: [str; 5] = ["tropical", "modern", "loft", "paper", "neon"]
-pub const THING_NAMES: [str; 18] = ["monstera", "palm", "snakeplant", "chair", "table", "rug", "sofa", "beanbag", "bookshelf", "divider", "lamp", "jukebox", "coffee", "tennis", "arcade", "aquarium", "gong", "petbed"]
-pub const PET_NAMES: [str; 5] = ["cat", "dog", "rabbit", "tortoise", "duck"]
+pub const THING_NAMES: [str; 24] = ["monstera", "palm", "snakeplant", "chair", "table", "rug", "sofa", "beanbag", "bookshelf", "divider", "lamp", "jukebox", "coffee", "tennis", "arcade", "aquarium", "gong", "petbed", "feedingmat", "cattree", "tunnel", "pool", "toybasket", "grass"]
+pub const PET_NAMES: [str; 7] = ["cat", "dog", "rabbit", "tortoise", "duck", "parrot", "hedgehog"]
 
 priv const MOST_THINGS: u64 = 40
 priv const MOST_PETS: u64 = 8

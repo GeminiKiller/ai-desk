@@ -37,6 +37,8 @@ pub struct Coworker {
     pub persona: str,
     /// Names they had before, newest last.
     pub was: Vec<str> = [],
+    /// Whose intern they are, or nothing.
+    pub mentor: str = "",
 }
 
 @derive(std.Json)
@@ -154,6 +156,7 @@ pub fn Coworker.parse(id: str, text: str) -> Coworker {
         ask: questions(f),
         persona: f.body.clone(),
         was: f.list("was"),
+        mentor: slug(f.get("mentor")),
     }
 }
 
@@ -191,7 +194,8 @@ pub fn Coworker.to_file(c: Coworker) -> str {
     let was: Vec<str> = []
     for w in c.was { was.push(quoted(w)) }
     let before = if was.len() == 0 { "" } else { "was: [${std.text.join(was, ", ")}]\n" }
-    "---\nname: ${quoted(c.name)}\n${before}role: ${quoted(c.role)}\ndescription: ${quoted(c.about)}\naccess: ${c.access}\nweb: ${if c.web { "yes" } else { "no" }}\n${brain}${model}skills: [${std.text.join(c.skills, ", ")}]\n${desk}hair: $hair\nhair_color: \"${color_text(c.looks.hair_color)}\"\nskin: \"${color_text(c.looks.skin)}\"\ntop: \"${color_text(c.looks.top)}\"\nbottom: \"${color_text(c.looks.bottom)}\"\nwears: [${std.text.join(wears, ", ")}]\nwear_color: \"${color_text(c.looks.wear_color)}\"\nkeepsake: $keepsake\npitch: ${c.pitch}\nrate: ${c.rate}\n${asks}---\n\n${c.persona}\n"
+    let mentor = if c.mentor.is_empty() { "" } else { "mentor: ${c.mentor}\n" }
+    "---\nname: ${quoted(c.name)}\n${before}role: ${quoted(c.role)}\n${mentor}description: ${quoted(c.about)}\naccess: ${c.access}\nweb: ${if c.web { "yes" } else { "no" }}\n${brain}${model}skills: [${std.text.join(c.skills, ", ")}]\n${desk}hair: $hair\nhair_color: \"${color_text(c.looks.hair_color)}\"\nskin: \"${color_text(c.looks.skin)}\"\ntop: \"${color_text(c.looks.top)}\"\nbottom: \"${color_text(c.looks.bottom)}\"\nwears: [${std.text.join(wears, ", ")}]\nwear_color: \"${color_text(c.looks.wear_color)}\"\nkeepsake: $keepsake\npitch: ${c.pitch}\nrate: ${c.rate}\n${asks}---\n\n${c.persona}\n"
 }
 
 pub fn Skill.parse(id: str, text: str) -> Skill {

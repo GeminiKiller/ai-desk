@@ -59,9 +59,18 @@ const LOOKS = { industrial: 'loft', brick: 'loft', japanese: 'paper' };
 const SAVE = /^(?:save|download|export) (?:(?:this|that|it|the (?:last |newest )?(?:answer|file|page|text|table|notes))(?: answer| file| page| text| table)? )?(?:as|to|in|into) (?:a |an )?(?:microsoft )?(word|docx?|document|excel|spread ?sheet|power ?point|slides?|slide show)(?: (?:file|document|sheet|slides|deck|presentation|doc))?$/;
 const MUSIC = /^(play|start|put on|turn on|stop|turn off|pause|switch off|switch on)(?: (?:the|some|our|a|bit|of))* (?:music|jukebox|song|tunes?)$/;
 
-// `strict` is for speaking to someone in particular: there only plain requests to open something
+// "Play with Kopi", "feed the cat", "have someone play with the dog". A pet goes by its name or its kind.
+const WITH_PET = [
+  [/^(?:ask|get|have|let|send) (?:someone|somebody|anyone|anybody) (?:to )?(?:play with|look after|go to) (.+)$/, 'company'],
+  [/^(?:play|be|go|sit) with (.+)$/, 'play'], [/^(?:stroke|pet|pat|cuddle) (.+)$/, 'stroke'], [/^(?:feed|give a treat to|treat) (.+)$/, 'treat'],
+  [/^(?:throw (?:a|the) ball (?:for|to)|play (?:ball|fetch) with) (.+)$/, 'ball'],
+  [/^(?:remove|give away|send away|get rid of|let go of) (.+)$|^let (.+) (?:go|leave)$/, 'remove'],
+];
+const INTERN = /^(?:get|hire|find|add|take on|give)(?: (?:me|us|a|an|another|the|new))* interns?(?: for (.+))?$/;
+
+// `pets` are the animals in the office. `strict` is for speaking to someone in particular: there only plain requests to open something
 // or to go to someone else count, and all the rest is for the person you are talking to.
-export function order(said, team, { strict = false } = {}) {
+export function order(said, team, { strict = false, pets = [] } = {}) {
   const text = said.replace(/\s+/g, ' ').trim();
   if (!text) return { do: 'nothing' };
   const low = plain(text).replace(TAIL, '').replace(/[,.!?]/g, '');
@@ -82,6 +91,17 @@ export function order(said, team, { strict = false } = {}) {
   if (!strict && /^(?:add|hire|get|find) (?:(?:a|an|another|someone|somebody)\s?)?(?:new\s?)?(?:co ?-?workers?|colleagues?|person|people|staff|team member|employee)?$/.test(core) && !/^(?:get|find|add)$/.test(core)) return { do: 'open', what: 'hire' };
   if (!strict && /^(?:write|make|add|create) (?:a|an|another) (?:new )?(?:sop|s o p)$/.test(core)) return { do: 'open', what: 'sop' };
 
+  for (const [about, what] of strict || !pets.length ? [] : WITH_PET) {
+    const m = core.match(about), name = (m?.[1] ?? m?.[2] ?? '').replace(/^(?:the|our|my)\s+/, ''), said = tokens(name);
+    const pet = said.length && named(said, 0, pets.map((p) => ({ id: `pet ${p.id}`, name: p.name, role: p.kind, pet: p })), true);
+    if (pet && pet.n === said.length) return what === 'remove' ? { do: 'never', what: 'pet', to: pet.p.pet } : { do: 'pet', what, to: pet.p.pet };
+  }
+  const intern = !strict && core.match(INTERN);
+  if (intern) {
+    const of = intern[1] && named(tokens(intern[1].replace(/^(?:the|our|my)\s+/, '')), 0, team, true);
+    if (!intern[1] || of) return { do: 'intern', to: of?.p };
+  }
+
   const words = tokens(text);
   // "Rename Bex to Nina", "change Bex's name to Nina", "change the name of Bex".
   const other = !strict && text.replace(/[\s.!?]+$/, '').match(/\b(?:rename|change the name of) (.+?)(?: (?:to|into|as) (.+))?$|\bchange (.+?)(?:['\u2019]?s)? name(?: (?:to|into) (.+))?$/i);
@@ -92,6 +112,9 @@ export function order(said, team, { strict = false } = {}) {
   while (i < words.length && /^(um+|uh+|ok|okay|so|please)$/.test(words[i].word)) i++;
   const w = (n) => words[i + n]?.word ?? '';
 
+  // Neither can it send an intern away.
+  const leaves = !strict && core.match(/^(?:let (.+) go|end (.+?)s internship)$/), gone = leaves && named(tokens((leaves[1] ?? leaves[2]).replace(/^(?:the|our|my)\s+/, '')), 0, team, true);
+  if (gone) return { do: 'never', what: 'fire', to: gone.p };
   if (/^(?:fire|dismiss|sack|reset|clear|delete|erase|wipe)$/.test(w(0)) && !strict) {
     const who = named(words, i + 1, team, true);
     if (/^(?:fire|dismiss|sack)$/.test(w(0)) && who && i + 1 + who.n === words.length) return { do: 'never', what: 'fire', to: who.p };

@@ -23,7 +23,7 @@ export const LOOKS = [
 ];
 export const lookOf = (id) => Math.max(0, LOOKS.findIndex((l) => l.id === id));
 // What people can put in the office, in the order of world/things.blood. `use` is what its button
-// says, for those that do something, and `on` is what it says while it is on.
+// says, for those that do something, `on` is what it says while it is on, and `pet` is for the pets'.
 export const THINGS = [
   { id: 'monstera', name: 'Monstera', use: 'Water it' },
   { id: 'palm', name: 'Palm', use: 'Water it' },
@@ -42,7 +42,13 @@ export const THINGS = [
   { id: 'arcade', name: 'Arcade machine', use: 'Let someone play' },
   { id: 'aquarium', name: 'Aquarium', use: 'Feed the fish' },
   { id: 'gong', name: 'Gong', use: 'Strike it' },
-  { id: 'petbed', name: 'Pet bed', use: 'Call a pet' },
+  { id: 'petbed', name: 'Pet bed', use: 'Call a pet', pet: true },
+  { id: 'feedingmat', name: 'Feeding mat', use: 'Fill the bowls', pet: true },
+  { id: 'cattree', name: 'Cat tree', use: 'Call a pet', pet: true },
+  { id: 'tunnel', name: 'Play tunnel', use: 'Call a pet', pet: true },
+  { id: 'pool', name: 'Paddling pool', use: 'Call a pet', pet: true },
+  { id: 'toybasket', name: 'Toy basket', use: 'Throw a ball', pet: true },
+  { id: 'grass', name: 'Patch of grass', use: 'Call a pet', pet: true },
 ];
 export const thingOf = (id) => THINGS.findIndex((t) => t.id === id);
 export const MOST_THINGS = 40;
@@ -55,12 +61,14 @@ export const PETS = [
   { id: 'rabbit', name: 'Rabbit', coats: ['White', 'Brown', 'Grey', 'Spotted'], inks: ['#f6f3ee', '#a87850', '#9a9ba3', '#d9cfc6'], trick: 'Big hop', called: ['Tofu', 'Hazel', 'Pepper', 'Dot'] },
   { id: 'tortoise', name: 'Tortoise', coats: ['Olive', 'Green', 'Amber', 'Blue'], inks: ['#7a6a3a', '#4f7a4a', '#a9713c', '#3f6d86'], trick: 'Hide', called: ['Turbo', 'Basil', 'Sunny', 'Dash'] },
   { id: 'duck', name: 'Duck', coats: ['White', 'Mallard', 'Yellow', 'Black'], inks: ['#f8f6ef', '#1f6b4a', '#f6cf4a', '#34343c'], trick: 'Flap', called: ['Nugget', 'Drake', 'Butter', 'Ink'] },
+  { id: 'parrot', name: 'Parrot', coats: ['Green', 'Scarlet', 'Blue and gold', 'Grey'], inks: ['#4fae3e', '#d8392f', '#f2b92e', '#9aa0a8'], trick: 'Dance', called: ['Mango', 'Rio', 'Captain', 'Echo'] },
+  { id: 'hedgehog', name: 'Hedgehog', coats: ['Brown', 'Grey', 'Cinnamon', 'Snow'], inks: ['#6a4f3a', '#55575f', '#a8663a', '#e9e2d6'], trick: 'Roll up', called: ['Rambutan', 'Spike', 'Cinnamon', 'Durian'] },
 ];
 export const petOf = (id) => PETS.findIndex((p) => p.id === id);
 export const MOST_PETS = 8;
 export const ASK = { stroke: 1, treat: 2, ball: 3, trick: 4 };
 // What `use` came to when nobody is sent anywhere.
-export const USED = { not: 0, on: 1, off: 2, nobody: 3, needsTwo: 4, already: 5 };
+export const USED = { not: 0, on: 1, off: 2, nobody: 3, needsTwo: 4, already: 5, noPet: 6 };
 // The office as it comes, before anyone has changed it.
 export const DECOR = {
   look: 'tropical',
@@ -68,12 +76,13 @@ export const DECOR = {
     ['rug', -6.75, 4.75, 0], ['monstera', -9.25, -3.55, 0], ['palm', 4.375, -5.875, 0], ['monstera', 9.25, 5.55, 0],
     ['snakeplant', -9.3, 1.15, 0], ['snakeplant', 9.35, -4.9, 0], ['palm', -9.125, 5.625, 0],
     ['chair', -7.55, 4.3, 0.95], ['chair', -5.95, 4.13, -0.55], ['table', -6.625, 3.625, 0],
+    ['feedingmat', -3, 5.625, 0],
   ].map(([kind, x, z, turn], i) => ({ id: i + 1, kind, x, z, turn, on: false })),
   pets: [{ id: 1, kind: 'cat', coat: 0, name: 'Kopi' }],
 };
 export const layoutOf = (id) => Math.max(0, LAYOUTS.findIndex((l) => l.id === id));
 export const INSTANCE_FLOATS = 16;
-const PARTS = 82;
+const PARTS = 89;
 // Numbers for each place in a plan.
 export const PLACE = 5;
 const MAX_INSTANCES = 4096;
@@ -192,8 +201,9 @@ class World {
     this.w.office_furnish(this.h, this.pList, list.length);
   }
   // Does what a thing is for: { said: one of USED } or { who: [desks that are on their way] }.
-  use(id) {
-    const n = this.w.office_use(this.h, id) >>> 0;
+  use(id) { return this.#came(this.w.office_use(this.h, id)); }
+  #came(got) {
+    const n = got >>> 0;
     return n < 100 ? { said: n, who: [] } : { said: USED.on, who: [(n & 255) - 100, (n >> 8) - 100].filter((d) => d >= 0) };
   }
   // Where a new one of this kind would go, or null if there is no room for it.
@@ -221,6 +231,10 @@ class World {
     this.w.office_pets(this.h, this.pList, list.length);
   }
   askPet(id, what) { return !!this.w.office_ask_pet(this.h, id, what); }
+  // Has someone who is free play with a pet. Answers like `use`.
+  mindPet(id) { return this.#came(this.w.office_mind_pet(this.h, id)); }
+  // Whose intern the person at a desk is: that one's desk, or nobody's.
+  mentor(desk, of) { this.w.office_mentor(this.h, desk, of ?? DESKS); }
   // Down to a pet, or up again.
   withPet(id) { this.w.office_with_pet(this.h, id ?? 0xffff); }
   // The picture of one kind of thing (its number) or pet (100 and its number). The next frame()

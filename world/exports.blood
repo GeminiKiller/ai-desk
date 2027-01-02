@@ -9,12 +9,14 @@ pub struct Office {
     kit: Kit,
     hour: f32,
     /// The pet you are with is running after the ball.
-    fetching: bool,
+    /// How the camera stays with a pet: 0 close to it, 1 a step back because someone is with it, and 2
+    /// far enough away to see a throw.
+    along: u32,
 }
 
 @export("office_new")
 pub fn office_new() -> u64 {
-    let office = Office { stage: Stage.new(), view: View.new(), sheet: Sheet.new(), kit: build_parts(TROPICAL), hour: 10.0, fetching: false }
+    let office = Office { stage: Stage.new(), view: View.new(), sheet: Sheet.new(), kit: build_parts(TROPICAL), hour: 10.0, along: 0 }
     match (std.hot.try_box_new<Office>(move office)) { .Ok(h) => h, .Err(_) => 0 }
 }
 
@@ -278,6 +280,19 @@ pub fn office_ask_pet(h: u64, id: u32, what: u32) -> bool {
     } ?? false
 }
 
+/// Has someone who is free play with a pet. Returns who comes, or one of the `USED_*` numbers.
+@export("office_mind_pet")
+pub fn office_mind_pet(h: u64, id: u32) -> u32 {
+    std.hot.try_with_box_mut<Office, u32>(h) { mut o => o.stage.mind(id) } ?? 0
+}
+
+/// Says whose intern the person at `desk` is, or nobody's when `of` is no desk.
+@export("office_mentor")
+pub fn office_mentor(h: u64, desk: u32, of: u32) {
+    if desk >= DESKS { return }
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.people[desk.to_u64()].mentor = std.num.min(of, DESKS) }
+}
+
 /// Goes down to a pet and stays with it, or gets up again when there is no such pet.
 @export("office_with_pet")
 pub fn office_with_pet(h: u64, id: u32) {
@@ -303,8 +318,8 @@ pub fn office_still(what: u32, coat: u32, look: u32, backdrop: u32, t: f32, part
     if what >= 100 {
         let p = Pet.new_for_photo(what - 100, coat, t)
         sheet.pet(p)
-        let tall: f32 = match p.kind { 0 => 0.66, 1 => 0.76, 3 => 0.50, _ => 0.54 }
-        view.frame_thing(v3(0.0, tall * (if p.kind == TORTOISE { 0.17 } else { 0.32 }), 0.02), tall / std.f32.max(part, 0.05), aspect)
+        let tall: f32 = match p.kind { 0 => 0.66, 1 => 0.76, 3 => 0.50, 5 => 0.47, 6 => 0.33, _ => 0.54 }
+        view.frame_thing(v3(0.0, tall * (match p.kind { 3 => 0.17, 5 => 0.27, 6 => 0.20, _ => 0.32 }), 0.02), tall / std.f32.max(part, 0.05), aspect)
     } else {
         let stage = Stage.new()
         stage.look = look
@@ -383,14 +398,23 @@ pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut
         }
         if o.stage.pet(o.stage.petted) is .Some(i) {
             let p = o.stage.pets[i]
+            let was = o.along
+            o.along = 0
+            follow = .Some(v3(p.at.x, p.up + 0.34, p.at.z))
             if p.mood is .Chasing | .Bringing {
+                o.along = 2
+                follow = .None
                 o.view.overlook(o.stage.toy.from, v3(o.stage.toy.to.x, 0.3, o.stage.toy.to.z))
-                o.fetching = true
-            } else {
-                if o.fetching { o.fetching = false; o.view.crouch(p) }
-                follow = .Some(v3(p.at.x, p.up + 0.34, p.at.z))
+            } else if o.stage.carer_of(p.id) is .Some(who) {
+                let q = o.stage.people[who.to_u64()]
+                if p.mood is .Held || q.at.distance(p.at) < 1.5 {
+                    o.along = 1
+                    if was != 1 { o.view.join(p, q) }
+                    follow = .Some(v3((p.at.x + q.at.x) * 0.5, q.up + (if p.mood is .Held { 0.84 } else { 0.66 }), (p.at.z + q.at.z) * 0.5))
+                }
             }
-        }
+            if o.along == 0 && was != 0 { o.view.crouch(p) }
+        } else { o.along = 0 }
         o.view.step(step, follow)
         o.sheet.fill(o.stage, hour)
         o.sheet.batch()

@@ -3,7 +3,7 @@
 /// The trading floor has its own, in the middle of the wall of screens.
 namespace world
 
-pub const PART_KANBAN: u64 = 81
+pub const PART_KANBAN: u64 = 87
 
 /// The two pictures for the board, its left half and its right half, as `web/screens.js` numbers them.
 pub const KANBAN_TILE: u32 = 17
