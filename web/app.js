@@ -438,9 +438,10 @@ function frame(now) {
   if (calm.matches && !app.preview && ms < 400) return;
   last = now;
   if (calm.matches) for (let i = 0; i < 24; i++) world.frame(0.1, hour(), renderer.aspect);
-  if (app.preview && photographer()) app.preview(studio, now / 1000);
   decor.tick();
   screens.tick(now, cost > 90);
+  // Last, because its canvas is in sight and the two above may have borrowed it.
+  if (app.preview && photographer()) app.preview(studio, now / 1000);
   draw(Math.min(ms / 1000, 0.1));
   if (still > 20) renderer.pace(cost); else still++;
   drawn = true;

@@ -110,7 +110,7 @@ function form(app, p, editing) {
 
   const wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
   const fail = (m) => { wrong.textContent = m; wrong.hidden = false; wrong.scrollIntoView({ block: 'nearest' }); };
-  const picture = el('canvas', { width: 440, height: 620, 'aria-hidden': 'true' });
+  const picture = el('div', { class: 'picture', 'aria-hidden': 'true' });
 
   app.dialog((shut) => {
     const save = async (e) => {
@@ -144,7 +144,7 @@ function form(app, p, editing) {
         wrong,
         el('div', { class: 'row end stick' }, el('button', { type: 'button', on: { click: shut } }, 'Cancel'), el('button', { type: 'submit', class: 'main' }, editing ? 'Save changes' : 'Add to the team'))));
   }, { wide: true });
-  app.preview = (renderer, t) => renderer.portrait(picture, looks, 0xb7d3c4, { t, turn: Math.sin(t * 0.5) * 0.45, tall: 1.55 });
+  app.preview = (renderer, t) => renderer.live(picture, looks, 0xb7d3c4, { t, turn: Math.sin(t * 0.5) * 0.45, tall: 1.55 });
 }
 
 function newSkill(app, added, fail) {

@@ -638,8 +638,7 @@ export class Renderer {
     gl.bindVertexArray(null);
   }
 
-  // Draws one person and copies the middle of the picture to a small canvas. It borrows the office's
-  // own canvas, so draw the office again straight after, before the browser shows anything.
+  // Draws one person and copies the middle of the picture to a small canvas.
   portrait(to, look, backdrop, options) { this.#still(to, (o) => this.world.portrait(look, backdrop, { ...options, ...o })); }
 
   // The same for one kind of thing or pet, as `still` in web/world.js has them.
@@ -650,7 +649,25 @@ export class Renderer {
     const shape = to.width / to.height, h = Math.min(this.h, this.w / shape), w = h * shape;
     fill({ part: h / this.h, aspect: this.w / this.h });
     this.draw(NO_GLOW);
-    to.getContext('2d').drawImage(this.canvas, (this.w - w) / 2, (this.h - h) / 2, w, h, 0, 0, to.width, to.height);
+    // Safari (27.2 on a Mac) now and then stands still for 15 seconds when a WebGL canvas is drawn on
+    // another canvas. So the picture is read out first. It comes upside down.
+    const gl = this.gl, page = this.page ??= new ImageData(this.w, this.h), flat = this.flat ??= document.createElement('canvas');
+    gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(page.data.buffer));
+    if (flat.width !== this.w || flat.height !== this.h) { flat.width = this.w; flat.height = this.h; }
+    flat.getContext('2d').putImageData(page, 0, 0);
+    const g = to.getContext('2d');
+    g.setTransform(1, 0, 0, -1, 0, to.height);
+    g.drawImage(flat, (this.w - w) / 2, (this.h - h) / 2, w, h, 0, 0, to.width, to.height);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  // Shows one person in `box` itself, so that nothing has to be copied with every picture. The
+  // canvas is square, and the style sheet cuts off the sides.
+  live(box, look, backdrop, options) {
+    this.#resize();
+    this.world.portrait(look, backdrop, { ...options, part: 1, aspect: this.w / this.h });
+    if (this.canvas.parentNode !== box) box.replaceChildren(this.canvas);
+    this.draw(NO_GLOW);
   }
 
   #bind(unit, tex, at) {
