@@ -13,7 +13,7 @@ flowchart LR
 | Folder | What is in it |
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the looks, the things and the pets. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
-| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `change.js` shows a change that waits for your yes, `sources.js` shows where an answer comes from, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `names.js` changes names, `open.js` opens and closes the office and tells about a new version, `plan.js` shows the to-do list and `kanban.js` the same jobs as a board, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
+| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `change.js` shows a change that waits for your yes, `sources.js` shows where an answer comes from, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `names.js` changes names, `open.js` opens and closes the office and tells about a new version, `plan.js` shows the to-do list and `kanban.js` the same jobs as a board, `decorate.js` changes the office, `walk.js` lets you walk around in it, `sound.js` makes the music, the rest is chat and forms. |
 | `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps it all on disk, `papers` watches the shared folder and keeps the versions, `asks` holds back changes until you say yes, `sources` finds out where the figures in an answer stand, `notebook` holds what people remember about you, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `names` holds the rules for names, `start` opens the office when you sign in, `news` asks if there is a newer version, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
@@ -239,6 +239,18 @@ The look, the things and the pets are kept in `.office/decor.json`. The page cha
 - **A pet** (`world/pets.blood`) walks about, naps, uses the things that are meant for it, and keeps out of closed corners. A pet that you remove walks out through the door first, and "Undo" calls it back.
 - **People and pets** (`world/petcare.blood`). Whoever has nothing to do goes to a pet now and then, to stroke it, feed it, throw a ball or take it for a walk. "Ask someone to play" sends the one who is free and nearest. Work comes first: they put the animal down and go to their desk. None of this asks an AI anything.
 - **Music and the gong** are made in the browser while they play (`web/sound.js`). The music stops while the office listens to you, and gets softer while someone reads an answer aloud.
+
+### Walking around yourself
+
+You are the fourteenth person in the 3D office (`world/you.blood`), after the twelve desks and one spare place. You are never sent anywhere: no job, no meeting and no game reaches for you.
+
+- **The keys** push you to where they point in the picture. You slide along furniture and stop at walls and at people. A click on the floor finds a way there, as it does for everybody else.
+- **What is in front of you** is the nearest person, animal, thing or wall board, and what is behind your back counts less. While you stand still it changes only for something much nearer. Whoever you talk with comes before all others.
+- **The buttons** come from `web/walk.js`. The first one is also what the space bar does. Something that is done in a moment, such as the gong, is done when you get there. You sit, dance, read or carry an animal until you say so.
+- **The camera** stays behind you, looks over your shoulder while you talk, and keeps in front of walls. Once you have turned it yourself it stays as it is, and "Back to the usual view" puts it behind you again.
+- **How you look** is kept as `me` in `.office/decor.json`, and the first time it is drawn by lot. Resetting the decoration takes it away.
+
+None of this asks an AI anything. What you write in the chat does, as always.
 
 To add a thing, give it a number, a size and a use in `world/things.blood`, draw it there, and add its name in the same place of the lists in `web/world.js` and `office/decor.blood`.
 

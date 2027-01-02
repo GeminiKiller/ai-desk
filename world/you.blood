@@ -1,0 +1,776 @@
+/// You, walking around the office as one of the people in it. You stand in the list behind the desks,
+/// so that all that others can do, you can do too: sit, dance, play, and carry the cat about. The
+/// difference is that nobody sends you, and nothing ends before you want it to.
+namespace world
+
+/// Your place in the list of people. The one before it stays empty, as `DESKS` stands for nobody.
+pub const YOU: u32 = 13
+/// Longer than anybody stays.
+pub const FOREVER: f32 = 1000000.0
+
+// What you are busy with, for the page.
+pub const ROAMING: u32 = 0
+pub const ON_THE_WAY: u32 = 1
+pub const BUSY: u32 = 2
+pub const CARRIES: u32 = 3
+pub const OUT_WITH: u32 = 4
+
+pub struct You {
+    /// The way the keys push you across the floor, 1 long at most.
+    pub push: Spot,
+    /// Who or what you can do something with from here, as one of the `HIT_*` codes.
+    pub reach: u32,
+    /// Where you are walking to after a click, for the ring on the floor there.
+    pub goal: Option<Spot>,
+    /// The thing you have just got to and that does its work now, until the page has taken note of it.
+    pub did: u32,
+    /// Seconds left of speaking, and before an animal comes to say hello again.
+    pub talk: f32,
+    pub sniff: f32,
+    /// Who or what you are going to. It is in front of you once you are there.
+    want: u32,
+    /// Who you walked up to. While you talk, you go along when they do.
+    pal: u32,
+}
+
+pub fn You.new() -> You { You { push: Spot.new(0.0, 0.0), reach: HIT_NONE, want: HIT_NONE, pal: HIT_NONE, goal: .None, did: NOBODY, talk: 0.0, sniff: 3.0 } }
+
+pub fn Stage.you_here(s: Stage) -> bool { s.people[YOU.to_u64()].here }
+
+/// You come in, or you have changed how you look.
+pub fn Stage.you_come(mut s: Stage, move look: Look) {
+    let i = YOU.to_u64()
+    if s.people[i].here { s.people[i].look = move look; return }
+    // Where you left, or at first at the front of the floor.
+    let at = s.floor.step_out(s.floor.from_the_door(), s.people[i].at)
+    let yaw = s.people[i].yaw
+    let clock = s.people[i].clock
+    s.people[i] = Person.new(YOU, Place { x: at.x, z: at.z, yaw }, move look)
+    s.people[i].here = true
+    s.people[i].at = at
+    s.people[i].yaw = yaw
+    s.people[i].face = yaw
+    s.people[i].clock = clock
+    s.people[i].sit = 0.0
+    s.people[i].stance = .Standing
+    s.people[i].errand = .Roam
+    s.people[i].timer = FOREVER
+    s.people[i].wave = 1.6
+    s.me = You.new()
+    for k in 0..DESK_COUNT { s.people[k].met = 0.0 }
+    s.you_sparkle()
+}
+
+pub fn Stage.you_leave(mut s: Stage) {
+    if !s.you_here() { return }
+    s.you_stop()
+    s.you_sparkle()
+    s.people[YOU.to_u64()].here = false
+    s.me = You.new()
+}
+
+priv fn Stage.you_sparkle(mut s: Stage) {
+    let at = s.people[YOU.to_u64()].at
+    let y = s.ground(at)
+    for k in 0..7u32 {
+        let a = k.to_f32() / 7.0 * std.f32.TAU
+        s.puff(SPARK, v3(at.x + std.f32.sin(a) * 0.34, y + 0.25 + 0.13 * k.to_f32(), at.z + std.f32.cos(a) * 0.34), 0xffd257)
+    }
+}
+
+/// You stop with whatever it was: you get up, or put the animal down. What you were making is ready.
+pub fn Stage.you_stop(mut s: Stage) {
+    let i = YOU.to_u64()
+    if !s.people[i].here { return }
+    if s.people[i].errand is .Care { id, .. } { s.let_go(i, id) }
+    let sat = s.people[i].stance is .Seated
+    let at = s.people[i].at
+    s.people[i].errand = .Roam
+    s.people[i].at_kind = NO_KIND
+    s.people[i].arms = false
+    s.people[i].bird = false
+    s.people[i].steered = false
+    s.people[i].poised = false
+    s.people[i].face = s.people[i].yaw
+    s.people[i].timer = FOREVER
+    s.people[i].path = []
+    s.people[i].stance = .Standing
+    s.me.goal = .None
+    if sat || s.floor.is_blocked(at) {
+        s.people[i].path = [s.floor.step_out(s.floor.from_the_door(), at)]
+        s.people[i].stance = .Walking
+    }
+}
+
+/// The floor has changed, so that you may stand where a desk is now.
+pub fn Stage.you_make_way(mut s: Stage) {
+    if !s.you_here() { return }
+    let i = YOU.to_u64()
+    if s.people[i].errand is .Meeting { .. } { return }
+    if s.people[i].errand is .Thing { id, side } {
+        if s.thing(id) is .Some(j) {
+            let t = s.things[j]
+            if !t.away && !(s.people[i].stance is .Walking) && stand_at(t.kind, t.at, side).at.distance(s.people[i].at) < 0.05 { return }
+        }
+        s.you_stop()
+        return
+    }
+    let n = s.people[i].path.len()
+    if s.people[i].stance is .Walking && n > 0 && !s.people[i].steered { s.people[i].path = s.floor.route(s.people[i].at, s.floor.stand(s.people[i].path[n - 1])); return }
+    if s.floor.is_blocked(s.people[i].at) { s.you_stop() }
+}
+
+/// Whether an animal is in your arms or comes along.
+priv fn Stage.has_pet_along(s: Stage) -> bool {
+    if s.people[YOU.to_u64()].errand is .Care { id, .. } { if s.pet(id) is .Some(k) { return s.pets[k].mood is .Held | .Following } }
+    false
+}
+
+/// You walk to a place on the floor, and look at `face` once you are there. An animal comes along.
+pub fn Stage.you_walk(mut s: Stage, to: Spot, face: Option<Spot>) {
+    let i = YOU.to_u64()
+    if !s.people[i].here { return }
+    if !s.has_pet_along() { s.you_stop() }
+    let goal = s.floor.step_out(s.floor.from_the_door(), Spot.new(std.f32.clamp(to.x, 0.25 - ROOM_X, ROOM_X - 0.25), std.f32.clamp(to.z, 0.25 - ROOM_Z, ROOM_Z - 0.25)))
+    let start = s.people[i].at
+    if start.distance(goal) < 0.12 {
+        if face is .Some(f) { s.people[i].face = yaw_to(start, f); s.people[i].poised = true }
+        return
+    }
+    s.people[i].path = s.floor.route(start, goal)
+    s.people[i].stance = .Walking
+    s.people[i].steered = false
+    s.people[i].poised = false
+    if face is .Some(f) { s.people[i].face = yaw_to(goal, f); s.people[i].poised = true }
+    s.me.goal = .Some(goal)
+    s.me.want = HIT_NONE
+    s.me.pal = HIT_NONE
+}
+
+/// How long you stay with something, when others would leave by themselves.
+pub fn Person.you_arrive(mut p: Person) {
+    if p.errand is .Thing { .. } && (p.at_kind == IS_CHAIR || p.at_kind == IS_SOFA || p.at_kind == IS_BEANBAG || p.at_kind == IS_SHELF || p.at_kind == IS_JUKEBOX || p.at_kind == IS_TENNIS || p.at_kind == IS_ARCADE) { p.timer = FOREVER }
+    if p.errand is .Care { how, .. } { if p.arms || how == WALKIES { p.timer = FOREVER } }
+}
+
+/// Does something with who or what is at `hit`. Returns one of the `USED_*` numbers, or 100 and the
+/// desk of whoever joins in.
+pub fn Stage.you_do(mut s: Stage, hit: u32, what: u32) -> u32 {
+    let came = s.you_go_to(hit, what)
+    if (came == USED_ON || came >= 100) && hit != YOU {
+        s.me.want = hit
+        if what == 0 { s.me.pal = if hit < DESKS { hit } else { HIT_NONE } }
+    }
+    came
+}
+
+priv fn Stage.you_go_to(mut s: Stage, hit: u32, what: u32) -> u32 {
+    if !s.you_here() { return USED_NOT }
+    let i = YOU.to_u64()
+    let at = s.people[i].at
+    if hit == HIT_NONE { s.you_stop(); return USED_ON }
+    if hit == YOU { s.people[i].wave = 1.8; return USED_ON }
+    if hit < DESKS {
+        let k = hit.to_u64()
+        if !s.people[k].here { return USED_NOT }
+        let (them, seated) = (s.people[k].at, s.people[k].stance is .Seated)
+        if what == 1 {
+            s.people[i].wave = 1.8
+            if s.people[k].doing == DOING_IDLE { s.people[k].wave = 2.2; s.people[k].met = 45.0 }
+            return USED_ON
+        }
+        if what == 2 {
+            if s.people[i].mug <= 0.0 { return USED_NOT }
+            s.people[i].mug = 0.0
+            s.people[i].cup = false
+            s.people[k].cheer = 2.4
+            return USED_ON
+        }
+        if at.distance(them) < (if seated { 1.5 } else { 1.3 }) {
+            if !s.has_pet_along() && !(s.people[i].errand is .Meeting { .. }) { s.you_stop(); s.people[i].face = yaw_to(at, them); s.people[i].poised = true }
+            return USED_ON
+        }
+        // Someone at their desk is met in front of it, and anyone else where they are.
+        let home = s.people[k].errand is .Desk
+        let gap = std.f32.max(at.distance(them), 0.01)
+        let to = if home { s.beside(k) } else { Spot.new(them.x + (at.x - them.x) / gap * 0.85, them.z + (at.z - them.z) / gap * 0.85) }
+        s.you_walk(to, .Some(if home { seat_spot(s.people[k].home) } else { them }))
+        return USED_ON
+    }
+    if hit >= HIT_PET && hit < HIT_PET + MOST_PETS.to_u32() {
+        let k = (hit - HIT_PET).to_u64()
+        if k >= s.pets.len() { return USED_NOT }
+        if s.pets[k].leaving || what > WALKIES { return USED_NOT }
+        if s.pets[k].mood is .Chasing | .Bringing || (what == PLAYING && s.toy.out && s.toy.by != NOBODY) { return USED_ALREADY }
+        let id = s.pets[k].id
+        s.you_stop()
+        s.take_from(id)
+        s.goes_to_pet(YOU, k, what)
+        return USED_ON
+    }
+    if hit >= HIT_THING && hit < HIT_PET { return s.you_use((hit - HIT_THING).to_u64(), what) }
+    if hit == HIT_TABLE { s.you_stop(); s.send(YOU, Errand.Meeting { seat: YOUR_SEAT }); return USED_ON }
+    if hit == HIT_KOPI { s.you_stop(); s.send(YOU, .Kopi); return USED_ON }
+    if s.place_of(hit, at) is .Some(p) { s.you_walk(p.0, .Some(p.1)); return USED_ON }
+    USED_NOT
+}
+
+/// A free place on the floor close to somebody at their desk, where they can see you.
+priv fn Stage.beside(s: Stage, k: u64) -> Spot {
+    let (seat, looks) = (seat_spot(s.people[k].home), s.people[k].home.yaw)
+    let me = s.people[YOU.to_u64()].at
+    let reached = s.floor.from_the_door()
+    let best = visit_spot(s.people[k].home, k.to_u32(), YOU)
+    let least: f32 = 1000.0
+    for i in 0..96u32 {
+        let (a, r) = ((i % 24).to_f32() / 24.0 * std.f32.TAU, 0.80 + 0.22 * (i / 24).to_f32())
+        let to = Spot.new(seat.x + std.f32.sin(a) * r, seat.z + std.f32.cos(a) * r)
+        if std.f32.abs(to.x) > ROOM_X - 0.3 || std.f32.abs(to.z) > ROOM_Z - 0.3 || !s.floor.gets_right_to(reached, to) { continue }
+        let taken = false
+        for p in s.people { if p.here && p.desk != YOU && p.at.distance(to) < 0.55 { taken = true } }
+        if taken { continue }
+        let cost = r * 0.5 + 0.45 * (1.0 - std.f32.cos(turn_between(looks, a))) + 0.03 * me.distance(to)
+        if cost < least { least = cost; best = to }
+    }
+    best
+}
+
+/// You do what a thing is for, yourself. `what` is 1 to dance at the jukebox instead of switching it.
+priv fn Stage.you_use(mut s: Stage, j: u64, what: u32) -> u32 {
+    if j >= s.things.len() { return USED_NOT }
+    let (id, kind, at, away) = (s.things[j].id, s.things[j].kind, s.things[j].at, s.things[j].away)
+    if away || kind == IS_TABLE || kind == IS_RUG || kind == IS_DIVIDER { return USED_NOT }
+    if kind == IS_BOWL || kind == IS_TOYS {
+        let fans: u32 = 0
+        for p in s.pets { if !p.leaving && likes(p.kind, kind) { fans += 1 } }
+        if fans == 0 { return USED_NO_PET }
+    }
+    if kind == IS_TOYS {
+        // You take the ball out, for whoever is nearest and wants it.
+        let best: Option<u64> = .None
+        let least: f32 = 1000.0
+        for k in 0..s.pets.len() {
+            let p = s.pets[k]
+            let far = p.at.distance(Spot.new(at.x, at.z))
+            if !p.leaving && p.mood is .Free && likes(p.kind, kind) && far < least { least = far; best = .Some(k) }
+        }
+        return s.you_do(HIT_PET + (best ?? return USED_ALREADY).to_u32(), PLAYING)
+    }
+    if kind == IS_TENNIS {
+        if s.in_use(id, 0) || s.in_use(id, 1) { return USED_ALREADY }
+        let who = s.someone_free(at, NOBODY) ?? return USED_NOBODY
+        s.you_stop()
+        // You take the end that is nearer.
+        let me = s.people[YOU.to_u64()].at
+        let side: u32 = if me.distance(stand_at(kind, at, 0).at) <= me.distance(stand_at(kind, at, 1).at) { 0 } else { 1 }
+        s.send(YOU, Errand.Thing { id, side })
+        s.send(who, Errand.Thing { id, side: 1 - side })
+        return 100 + who
+    }
+    let places = std.num.max(places_at(kind), 1)
+    let side: u32 = 0
+    while side < places && s.in_use(id, side) { side += 1 }
+    // To switch something on, or to call an animal, you need no place of your own.
+    let quick = places_at(kind) == 0 || (kind == IS_JUKEBOX && what == 0)
+    if side >= places { if !quick { return USED_ALREADY }; side = 0 }
+    if kind == IS_BOWL { s.things[j].act = 24.0; let _ = s.call_pets(j, 2) }
+    s.you_stop()
+    if quick && s.things[j].kind != IS_GONG && s.gap_to(j, s.people[YOU.to_u64()].at) < 0.9 { s.me.did = id; return USED_ON }
+    s.send(YOU, Errand.Thing { id, side })
+    // What is quick is done as soon as you are there.
+    s.people[YOU.to_u64()].poised = quick
+    USED_ON
+}
+
+/// How far `p` is from the side of a thing.
+priv fn Stage.gap_to(s: Stage, j: u64, p: Spot) -> f32 {
+    let t = s.things[j]
+    let (w, d) = size_of(t.kind)
+    let (c, n) = (std.f32.cos(t.at.yaw), std.f32.sin(t.at.yaw))
+    let (x, z) = (p.x - t.at.x, p.z - t.at.z)
+    std.f32.hypot(std.f32.max(std.f32.abs(x * c - z * n) - w, 0.0), std.f32.max(std.f32.abs(x * n + z * c) - d, 0.0))
+}
+
+/// Where you stand for something on a wall, and the point you look at from there.
+priv fn Stage.place_of(s: Stage, hit: u32, at: Spot) -> Option<(Spot, Spot)> {
+    match hit {
+        202 | 203 => .Some((Spot.new(1.15 - ROOM_X, BOARD_Z), Spot.new(-ROOM_X, BOARD_Z)))
+        207 => .Some((Spot.new(1.15 - ROOM_X, PAGE_Z), Spot.new(-ROOM_X, PAGE_Z)))
+        206 => .Some((Spot.new(1.35 - ROOM_X, -4.99), Spot.new(-ROOM_X, -4.99)))
+        // Wherever you already are in front of it.
+        204 | 205 => {
+            let sheet = s.set == TRADING
+            let x = if sheet { std.f32.clamp(at.x, PIT_X - 2.6, PIT_X + 2.6) } else { std.f32.clamp(at.x, KANBAN_X - 1.5, KANBAN_X + 1.5) }
+            let z = if sheet { WALL_Z } else { -ROOM_Z }
+            .Some((Spot.new(x, z + 1.15), Spot.new(x, z)))
+        }
+        _ => .None
+    }
+}
+
+/// How little someone or something counts that is `gap` away and may be `most`. What is behind your
+/// back counts less.
+priv fn Person.minds(p: Person, same: bool, gap: f32, most: f32, to: Spot, extra: f32) -> f32 {
+    if gap > most { return 2000.0 }
+    gap / most + 0.30 * (1.0 - std.f32.cos(turn_between(p.yaw, yaw_to(p.at, to)))) + extra - (if !same { 0.0 } else if p.stance is .Walking { 0.16 } else { 0.45 })
+}
+
+/// Who or what is in front of you. Whatever it was before stays it, unless something else is clearly
+/// nearer, so that the buttons for it do not jump about. While you stand still it takes even more.
+priv fn Stage.in_reach(s: Stage) -> u32 {
+    let p = s.people[YOU.to_u64()]
+    let me = p.at
+    let best = HIT_NONE
+    let least: f32 = 1000.0
+    let was = s.me.reach
+    for k in 0..DESK_COUNT {
+        let q = s.people[k]
+        let hit = k.to_u32()
+        if q.here {
+            // Whoever you talk with comes first, and whoever only passes by or came for the same thing as you comes last.
+            let passing: f32 = if hit == s.picked { -1.0 } else if q.stance is .Walking { 0.35 } else if q.errand is .Thing { .. } { 0.25 } else { 0.0 }
+            let r = p.minds(hit == was, me.distance(q.at), if q.errand is .Meeting { .. } { 1.1 } else if q.stance is .Seated { 1.75 } else { 1.4 }, q.at, passing)
+            if r < least { least = r; best = hit }
+        } else {
+            let d = q.desk_at
+            let r = p.minds(HIT_FREE_DESK + hit == was, me.distance(Spot.new(d.x, d.z)), 1.15, Spot.new(d.x, d.z), 0.35)
+            if r < least { least = r; best = HIT_FREE_DESK + hit }
+        }
+    }
+    for k in 0..s.pets.len() {
+        let q = s.pets[k]
+        if q.leaving || q.mood is .Held { continue }
+        let r = p.minds(HIT_PET + k.to_u32() == was, me.distance(q.at), 1.15, q.at, -0.12)
+        if r < least { least = r; best = HIT_PET + k.to_u32() }
+    }
+    for k in 0..s.things.len() {
+        let t = s.things[k]
+        if t.away || t.kind == IS_TABLE || t.kind == IS_RUG || t.kind == IS_DIVIDER { continue }
+        let r = p.minds(HIT_THING + k.to_u32() == was, s.gap_to(k, me), 0.85, Spot.new(t.at.x, t.at.z), 0.0)
+        if r < least { least = r; best = HIT_THING + k.to_u32() }
+    }
+    // What is on the walls, as far as it goes along them.
+    let sheet = s.set == TRADING
+    let long: [(u32, f32, f32, f32, f32); 5] = [
+        (HIT_BOARD, -ROOM_X, BOARD_Z, 0.0, 0.9), (HIT_PAGE, -ROOM_X, PAGE_Z, 0.0, 0.6), (HIT_CABINET, 0.75 - ROOM_X, -4.99, 0.0, 0.7),
+        (if sheet { HIT_WALL } else { HIT_PLAN }, if sheet { PIT_X } else { KANBAN_X }, if sheet { WALL_Z } else { -ROOM_Z }, if sheet { 3.2 } else { 1.8 }, 0.0),
+        (HIT_KOPI, 7.4, -5.4, 2.4, 0.0),
+    ]
+    for (hit, x, z, half_x, half_z) in long {
+        let q = Spot.new(std.f32.clamp(me.x, x - half_x, x + half_x), std.f32.clamp(me.z, z - half_z, z + half_z))
+        let r = p.minds(hit == was, me.distance(q), if hit == HIT_KOPI { 0.95 } else if hit == HIT_CABINET { 1.0 } else { 1.7 }, q, 0.0)
+        if r < least { least = r; best = hit }
+    }
+    if me.x > GLASS_X && me.z > GLASS_BACK && me.z < GLASS_FRONT {
+        let q = Spot.new(std.f32.clamp(me.x, MEET_X - 1.0, MEET_X + 1.0), std.f32.clamp(me.z, MEET_Z - 1.7, MEET_Z + 2.1))
+        let r = p.minds(HIT_TABLE == was, me.distance(q), 1.0, q, 0.05)
+        if r < least { least = r; best = HIT_TABLE }
+    }
+    best
+}
+
+/// What you are busy with, and with what.
+pub fn Stage.you_busy(s: Stage) -> (u32, u32) {
+    let p = s.people[YOU.to_u64()]
+    let way = p.stance is .Walking && !p.steered
+    match p.errand {
+        .Care { id, .. } => {
+            let k = s.pet(id) ?? return (ROAMING, HIT_NONE)
+            let hit = HIT_PET + k.to_u32()
+            (if s.pets[k].mood is .Held { CARRIES } else if s.pets[k].mood is .Following { OUT_WITH } else if way { ON_THE_WAY } else { BUSY }, hit)
+        }
+        .Thing { id, .. } => (if way { ON_THE_WAY } else { BUSY }, if s.thing(id) is .Some(j) { HIT_THING + j.to_u32() } else { HIT_NONE })
+        .Kopi => (if way { ON_THE_WAY } else { BUSY }, HIT_KOPI)
+        .Meeting { .. } => (if way { ON_THE_WAY } else { BUSY }, HIT_TABLE)
+        _ => (ROAMING, s.me.reach)
+    }
+}
+
+/// Whether you can go on from `a` to `b`, which is a small step away.
+priv fn Stage.you_fit(s: Stage, a: Spot, b: Spot) -> bool {
+    if std.f32.abs(b.x) > ROOM_X - 0.22 || std.f32.abs(b.z) > ROOM_Z - 0.22 || s.floor.is_blocked(b) { return false }
+    // You do not walk through people either.
+    for p in s.people {
+        if !p.here || p.desk == YOU { continue }
+        let d = p.at.distance(b)
+        if d < 0.40 && d < p.at.distance(a) { return false }
+    }
+    true
+}
+
+/// Moves you on, and has those you meet take notice.
+pub fn Stage.step_you(mut s: Stage, dt: f32) {
+    let i = YOU.to_u64()
+    if !s.people[i].here { return }
+    s.people[i].beat = s.time
+    s.me.talk = std.f32.max(0.0, s.me.talk - dt)
+    s.people[i].doing = if s.me.talk > 0.0 { DOING_TALK } else { DOING_IDLE }
+    let push = s.me.push
+    let hard = std.f32.min(std.f32.hypot(push.x, push.z), 1.0)
+    if hard > 0.05 {
+        s.me.want = HIT_NONE
+        s.me.pal = HIT_NONE
+        if !(s.people[i].errand is .Roam) && !s.has_pet_along() { s.you_stop() }
+        s.me.goal = .None
+        if s.floor.is_blocked(s.people[i].at) {
+            // First off the seat, or out of the corner.
+            if !(s.people[i].stance is .Walking) || s.people[i].path.len() == 0 { s.people[i].path = [s.floor.step_out(s.floor.from_the_door(), s.people[i].at)] }
+            s.people[i].steered = false
+            s.people[i].stance = .Walking
+        } else {
+            s.people[i].path = []
+            s.people[i].steered = true
+            s.people[i].stance = .Walking
+            s.people[i].yaw += turn_between(s.people[i].yaw, std.f32.atan2(push.x, push.z)) * (1.0 - std.f32.exp(-13.0 * dt))
+            if s.people[i].sit < 0.25 {
+                let from = s.people[i].at
+                let step = YOUR_PACE * dt
+                for (x, z) in [(push.x, push.z), (push.x, 0.0), (0.0, push.z)] {
+                    let to = Spot.new(from.x + x * step, from.z + z * step)
+                    if to.distance(from) < 0.0005 || !s.you_fit(from, to) { continue }
+                    s.people[i].at = to
+                    s.people[i].stride += to.distance(from)
+                    break
+                }
+                if s.people[i].at.distance(from) < 0.0005 { s.people[i].stance = .Standing }
+            }
+            s.people[i].face = s.people[i].yaw
+        }
+    } else if s.people[i].steered {
+        s.people[i].steered = false
+        s.people[i].poised = true
+        s.people[i].face = s.people[i].yaw
+        s.people[i].stance = .Standing
+        s.people[i].timer = FOREVER
+    }
+    if s.me.pal < DESKS && s.me.pal == s.picked && hard <= 0.05 && s.people[i].errand is .Roam && s.people[i].stance is .Standing {
+        let them = s.people[s.me.pal.to_u64()]
+        if them.here && !(them.stance is .Walking) && !(them.errand is .Meeting { .. }) && them.at.distance(s.people[i].at) > 2.3 { let _ = s.you_do(s.me.pal, 0) }
+    }
+    s.step_care(i)
+    let gaze: Option<Spot> = if s.people[i].errand is .Meeting { .. } { s.gaze_for(s.people[i], s.lens) } else if s.picked < DESKS && s.people[i].errand is .Roam && s.people[s.picked.to_u64()].at.distance(s.people[i].at) < 2.2 && !(s.people[i].stance is .Walking) { .Some(s.people[s.picked.to_u64()].at) } else { .None }
+    let walked = s.people[i].stance is .Walking
+    let quick = s.people[i].poised
+    let next = s.people[i].step(dt, gaze, mut s.dice)
+    s.people[i].up = s.ground(s.people[i].at)
+    if s.people[i].errand is .Roam { s.people[i].cup = s.people[i].mug > 0.0 }
+    if walked && !(s.people[i].stance is .Walking) && !s.people[i].steered { s.me.goal = .None }
+    if s.people[i].errand is .Thing { id, side } {
+        if walked && quick && s.people[i].stance is .Standing { s.me.did = id; s.people[i].poised = false; s.people[i].timer = 1.6 }
+        // The other one has had enough of the game.
+        if s.people[i].at_kind == IS_TENNIS && !s.in_use(id, 1 - std.num.min(side, 1)) { s.you_stop() }
+    }
+    if next is .Some(_) {
+        let coffee = s.people[i].errand is .Kopi || s.people[i].at_kind == IS_COFFEE
+        s.you_stop()
+        if coffee { s.people[i].mug = 60.0 }
+    }
+    let (busy, hit) = s.you_busy()
+    if busy != ROAMING { s.me.reach = hit } else if s.me.want != HIT_NONE && s.people[i].stance is .Standing && !s.people[i].steered {
+        s.me.reach = s.me.want
+        s.me.want = HIT_NONE
+    }
+    if busy == ROAMING { s.me.reach = s.in_reach() }
+    s.say_hello_to_you(dt)
+}
+
+/// Whoever has nothing to do looks up and waves once when you come by, and the animals notice you too.
+priv fn Stage.say_hello_to_you(mut s: Stage, dt: f32) {
+    let me = s.people[YOU.to_u64()].at
+    for k in 0..DESK_COUNT {
+        let p = s.people[k]
+        if !p.here || p.doing != DOING_IDLE || p.met > 0.0 || p.at.distance(me) > 1.9 || s.picked == p.desk || p.arms { continue }
+        if !p.at_desk() && !(p.stance is .Standing && (p.errand is .Kopi | .Window | .Visit { .. })) { continue }
+        s.people[k].wave = 1.9
+        s.people[k].met = 50.0
+    }
+    s.me.sniff -= dt
+    for k in 0..s.pets.len() {
+        let p = s.pets[k]
+        if p.leaving || !(p.mood is .Free) || p.nap > 0.5 || p.path.len() > 0 || p.on != NOBODY { continue }
+        let (at, kind, left) = (p.at, p.kind, p.timer)
+        let far = at.distance(me)
+        if far < 1.5 { s.pets[k].face = yaw_to(at, me); s.pets[k].sleepy = false; s.pets[k].timer = std.f32.max(left, 1.5); continue }
+        // A dog, a cat or a duck comes over.
+        if s.me.sniff > 0.0 || far > 3.6 || !(kind == DOG || kind == CAT || kind == DUCK) { continue }
+        s.me.sniff = 30.0 + roll(mut s.dice) * 30.0
+        s.pets[k].timer = 6.0
+        let to = s.floor.stand(Spot.new(me.x + (at.x - me.x) / far * 0.75, me.z + (at.z - me.z) / far * 0.75))
+        s.pet_goes(k, to)
+    }
+}
+
+/// Arms round an animal, or a bird on one hand.
+pub fn Person.embrace(p: Person, mut pose: Pose) {
+    let k = std.f32.sin(p.clock * 1.8)
+    if p.bird {
+        pose.hand_r = v3(-0.345, 0.800 + 0.004 * k, 0.215)
+        pose.hand_l = v3(0.205, 0.540, 0.06)
+        pose.head = v3(0.02, -0.34, 0.06 * k)
+        return
+    }
+    pose.hand_l = v3(0.100, 0.745, 0.285)
+    pose.hand_r = v3(-0.100, 0.735, 0.290)
+}
+
+pub fn Person.say_hello(p: Person, mut pose: Pose, table: bool) {
+    if p.arms || p.cup { return }
+    let t = p.clock
+    pose.hand_r = v3(-0.20 + 0.13 * std.f32.sin(t * 8.5), if table { 1.36 } else { 1.30 }, 0.08)
+    pose.spine = v3(-0.02, 0.0, 0.04 * std.f32.sin(t * 8.5))
+    pose.face = v3(0.020, 0.02, 0.35)
+}
+
+priv fn Sheet.ring(mut s: Sheet, stage: Stage, at: Spot, r: f32, glow: f32) {
+    s.add(PART_RING, math.Mat4.mul(math.Mat4.from_translation(v3(at.x, stage.ground(at) + 0.035, at.z)), math.Mat4.from_scale(v3(r, 1.0, r))), 0xffd257, glow)
+}
+
+/// Rings on the floor: where you are going, and round whoever or whatever the buttons are about.
+pub fn Sheet.goal(mut s: Sheet, stage: Stage) {
+    if !stage.you_here() { return }
+    if stage.me.goal is .Some(p) { s.ring(stage, p, 0.26 + 0.05 * std.f32.sin(stage.time * 6.0), 0.9) }
+    let (busy, hit) = stage.you_busy()
+    if busy != ROAMING || stage.people[YOU.to_u64()].stance is .Walking && !stage.people[YOU.to_u64()].steered { return }
+    if hit < DESKS { s.ring(stage, stage.people[hit.to_u64()].at, 0.46, 0.6) }
+    if hit >= HIT_PET && hit < HIT_PET + stage.pets.len().to_u32() { s.ring(stage, stage.pets[(hit - HIT_PET).to_u64()].at, 0.34, 0.6) }
+    if hit >= HIT_THING && hit < HIT_THING + stage.things.len().to_u32() {
+        let t = stage.things[(hit - HIT_THING).to_u64()]
+        let (w, d) = size_of(t.kind)
+        s.ring(stage, Spot.new(t.at.x, t.at.z), std.f32.hypot(w, d) + 0.10, 0.6)
+    }
+}
+
+priv fn with_you(layout: u32) -> Stage {
+    let s = Stage.new()
+    s.arrange(layout)
+    s.furnish([1.0, 6.0, -2.2, 4.9, 0.0, 0.0, 2.0, 16.0, 4.3, 4.9, -0.2, 0.0, 3.0, 13.0, 0.9, 5.2, 0.0, 0.0])
+    s.keep_pets([1.0, 0.0, 0.0, 2.0, 1.0, 0.0])
+    s.you_come(Look.plain())
+    s
+}
+
+/// Lets `seconds` go by, and says whether you were always somewhere you can be.
+priv fn stroll_on(mut s: Stage, seconds: f32) -> bool {
+    let i = YOU.to_u64()
+    for _ in 0..(seconds / 0.03).to_u32() {
+        let was = s.people[i].at
+        s.step(0.03, Spot.new(8.0, 14.0))
+        let now = s.people[i].at
+        if std.f32.abs(now.x) > ROOM_X || std.f32.abs(now.z) > ROOM_Z || was.distance(now) > YOUR_PACE * 0.03 + 0.001 { return false }
+        if s.people[i].steered && s.floor.is_blocked(now) { return false }
+    }
+    true
+}
+
+test "the keys take you everywhere but through furniture, walls and people, in every layout" {
+    for layout in 0..LAYOUTS {
+        let s = with_you(layout)
+        for d in 0..DESKS { s.add(d, Look.plain(), false) }
+        let dice: u32 = 77 + layout
+        let far: f32 = 0.0
+        let start = s.people[YOU.to_u64()].at
+        for _ in 0..40u32 {
+            let a = roll(mut dice) * std.f32.TAU
+            s.me.push = Spot.new(std.f32.sin(a), std.f32.cos(a))
+            assert stroll_on(mut s, 1.2)
+            far = std.f32.max(far, start.distance(s.people[YOU.to_u64()].at))
+        }
+        assert far > 2.0
+        s.me.push = Spot.new(0.0, 0.0)
+        assert stroll_on(mut s, 0.3)
+        assert s.people[YOU.to_u64()].stance is .Standing
+    }
+}
+
+test "a click walks you there, and getting up from a seat puts you back on free floor" {
+    let s = with_you(IN_GROUPS)
+    let i = YOU.to_u64()
+    s.you_walk(Spot.new(-8.0, -1.0), .None)
+    assert s.me.goal is .Some(_)
+    assert stroll_on(mut s, 9.0)
+    assert s.people[i].at.distance(Spot.new(-8.0, -1.0)) < 0.01 && s.people[i].stance is .Standing && s.me.goal is .None
+    // Onto the sofa, for as long as you like.
+    assert s.you_do(HIT_THING, 0) == USED_ON
+    assert s.you_busy().0 == ON_THE_WAY && s.you_busy().1 == HIT_THING
+    assert stroll_on(mut s, 60.0)
+    assert s.people[i].stance is .Seated && s.you_busy().0 == BUSY && s.people[i].sit > 0.95
+    // Nobody can take the place from you, and there is one left.
+    assert s.in_use(1, 0) && !s.in_use(1, 1)
+    s.me.push = Spot.new(0.0, 1.0)
+    assert stroll_on(mut s, 1.5)
+    s.me.push = Spot.new(0.0, 0.0)
+    assert stroll_on(mut s, 0.5)
+    assert !s.floor.is_blocked(s.people[i].at) && s.people[i].errand is .Roam && s.people[i].sit < 0.3
+    // The gong is struck when you are there, and not before.
+    assert s.you_do(HIT_THING + 1, 0) == USED_ON && s.me.did == NOBODY
+    assert stroll_on(mut s, 8.0)
+    assert s.me.did == 2 && s.you_busy().0 == ROAMING
+}
+
+test "you carry the cat about, and it is free again where you put it down" {
+    let s = with_you(IN_GROUPS)
+    let i = YOU.to_u64()
+    assert s.you_do(HIT_PET, CARRYING) == USED_ON
+    assert stroll_on(mut s, 20.0)
+    assert s.pets[0].mood is .Held && s.people[i].arms && s.you_busy().0 == CARRIES
+    s.you_walk(Spot.new(-8.5, 0.0), .None)
+    assert stroll_on(mut s, 10.0)
+    assert s.pets[0].mood is .Held && s.pets[0].at.distance(s.people[i].at) < 0.6 && s.people[i].at.x < -8.0
+    assert s.you_do(HIT_NONE, 0) == USED_ON
+    assert s.pets[0].mood is .Free && !s.people[i].arms && s.carer_of(1) is .None
+    assert stroll_on(mut s, 2.0)
+    assert s.pets[0].at.x < -6.5
+    // Stroking ends by itself, and then another go at the same animal.
+    assert s.you_do(HIT_PET, PETTING) == USED_ON
+    assert stroll_on(mut s, 20.0)
+    assert s.people[i].errand is .Roam
+    assert s.you_do(HIT_PET, PETTING) == USED_ON && s.you_do(HIT_PET, CARRYING) == USED_ON
+    assert stroll_on(mut s, 15.0)
+    assert s.pets[0].mood is .Held
+    s.you_leave()
+    assert !s.you_here() && s.pets[0].mood is .Free
+}
+
+test "the dog comes for a walk with you until you say so" {
+    let s = with_you(IN_GROUPS)
+    assert s.you_do(HIT_PET + 1, WALKIES) == USED_ON
+    assert stroll_on(mut s, 20.0)
+    assert s.pets[1].mood is .Following && s.you_busy().0 == OUT_WITH
+    for to in [Spot.new(-8.5, 0.5), Spot.new(3.0, 5.4), Spot.new(-4.0, -5.0)] {
+        s.you_walk(to, .None)
+        assert stroll_on(mut s, 11.0)
+        assert s.pets[1].mood is .Following && s.pets[1].at.distance(s.people[YOU.to_u64()].at) < 1.6
+    }
+    let _ = s.you_do(HIT_NONE, 0)
+    assert s.pets[1].mood is .Free
+}
+
+test "whoever is free waves when you come by, and nobody is sent in your place" {
+    let s = with_you(IN_GROUPS)
+    assert s.use_thing(1) == USED_NOBODY
+    for d in 0..4u32 { s.add(d, Look.plain(), false) }
+    s.set_doing(1, DOING_WORK)
+    for d in 0..2u32 {
+        let _ = s.you_do(d, 0)
+        let waved = false
+        for _ in 0..12u32 { assert stroll_on(mut s, 0.9); if s.people[d.to_u64()].wave > 0.0 { waved = true } }
+        assert waved == (d == 0)
+        // In front of them, and so they are what the buttons are about.
+        assert s.me.reach == d
+    }
+    // Your coffee makes somebody's day.
+    assert s.you_do(HIT_KOPI, 0) == USED_ON
+    assert stroll_on(mut s, 25.0)
+    assert s.people[YOU.to_u64()].mug > 0.0 && s.people[YOU.to_u64()].cup
+    assert s.you_do(1, 2) == USED_ON && s.people[1].cheer > 2.0 && s.people[YOU.to_u64()].mug == 0.0
+    // A game takes two.
+    assert s.you_do(HIT_THING + 2, 0) >= 100
+    assert stroll_on(mut s, 14.0)
+    assert s.in_use(3, 0) && s.in_use(3, 1)
+    assert stroll_on(mut s, 40.0)
+    assert !s.in_use(3, 0) && !s.in_use(3, 1)
+}
+
+test "the chair at the near end of the meeting table is yours" {
+    let s = with_you(IN_GROUPS)
+    for d in 0..DESKS { s.add(d, Look.plain(), false) }
+    s.meet(0xfff)
+    assert s.you_do(HIT_TABLE, 0) == USED_ON
+    assert stroll_on(mut s, 20.0)
+    let p = s.people[YOU.to_u64()]
+    assert p.stance is .Seated && p.at.distance(Spot.new(MEET_X, MEET_Z + 2.36)) < 0.01 && s.door < 0.1
+    s.meet(0)
+    assert stroll_on(mut s, 2.0)
+    assert s.people[YOU.to_u64()].stance is .Seated
+    s.me.push = Spot.new(-1.0, 0.0)
+    assert stroll_on(mut s, 2.0)
+    assert s.people[YOU.to_u64()].errand is .Roam && !s.floor.is_blocked(s.people[YOU.to_u64()].at)
+}
+
+test "what hangs on the walls is in reach from in front of it" {
+    for layout in [IN_GROUPS, TRADING] {
+        let s = with_you(layout)
+        for _ in 0..90u32 { s.step(0.05, Spot.new(8.0, 14.0)) }
+        for hit in [HIT_BOARD, HIT_PAGE, HIT_CABINET, if layout == TRADING { HIT_WALL } else { HIT_PLAN }] {
+            assert s.you_do(hit, 0) == USED_ON
+            assert stroll_on(mut s, 14.0)
+            assert s.me.reach == hit
+        }
+    }
+}
+
+test "when the desks move you end up on free floor" {
+    for layout in 1..LAYOUTS {
+        let s = with_you(IN_GROUPS)
+        s.you_walk(Spot.new(-1.5, 1.5), .None)
+        assert stroll_on(mut s, 8.0)
+        s.arrange(layout)
+        assert stroll_on(mut s, 6.0)
+        assert !s.floor.is_blocked(s.people[YOU.to_u64()].at)
+    }
+}
+
+test "what you have just used stays in front of you, whoever comes to join in" {
+    let s = with_you(IN_GROUPS)
+    for d in 0..8u32 { s.add(d, Look.plain(), false) }
+    s.furnish([2.0, 11.0, 1.6, 5.2, 0.0, 0.0])
+    assert s.you_do(HIT_THING, 0) == USED_ON
+    assert stroll_on(mut s, 9.0)
+    assert s.me.did == 2 && s.me.reach == HIT_THING
+    let _ = s.use_thing(2)
+    let close: f32 = 9.0
+    for _ in 0..30u32 {
+        assert stroll_on(mut s, 0.5)
+        assert s.me.reach == HIT_THING
+        for p in s.people { if p.errand is .Thing { .. } && p.stance is .Standing { close = std.f32.min(close, p.at.distance(s.people[YOU.to_u64()].at)) } }
+    }
+    // Someone did come, and not into the place where you are.
+    assert close > 0.42 && close < 2.5
+}
+
+test "whoever you talk with stays the one in front of you" {
+    let s = with_you(IN_GROUPS)
+    for d in 0..4u32 { s.add(d, Look.plain(), false) }
+    s.set_doing(0, DOING_WORK)
+    s.picked = 0
+    assert s.you_do(0, 0) == USED_ON
+    assert stroll_on(mut s, 12.0)
+    assert s.me.reach == 0
+    s.send(1, Errand.Visit { who: 0 })
+    for _ in 0..30u32 { assert stroll_on(mut s, 0.4); assert s.me.reach == 0 }
+}
+
+test "you can walk up to anyone at any desk, in every layout" {
+    let far = ""
+    for layout in 0..LAYOUTS {
+        let s = with_you(layout)
+        for d in 0..DESKS { s.add(d, Look.plain(), false); s.set_doing(d, DOING_WORK) }
+        for d in 0..DESKS {
+            assert s.you_do(d, 0) == USED_ON
+            for _ in 0..40u32 { assert stroll_on(mut s, 0.5); if s.people[YOU.to_u64()].stance is .Standing { break } }
+            assert stroll_on(mut s, 0.5)
+            if s.me.reach != d { far = "$far $layout/$d:${s.me.reach},${s.people[d.to_u64()].at.distance(s.people[YOU.to_u64()].at)}" }
+        }
+    }
+    assert far == ""
+}
+
+test "you go along when the one you talk with goes back to work" {
+    let s = with_you(IN_GROUPS)
+    for d in 0..4u32 { s.add(d, Look.plain(), false) }
+    s.send(2, .Kopi)
+    assert stroll_on(mut s, 9.0)
+    s.picked = 2
+    assert s.you_do(2, 0) == USED_ON
+    for _ in 0..40u32 { assert stroll_on(mut s, 0.25); if s.people[YOU.to_u64()].stance is .Standing { break } }
+    assert s.people[2].at.distance(s.people[YOU.to_u64()].at) < 1.5
+    s.set_doing(2, DOING_WORK)
+    assert stroll_on(mut s, 22.0)
+    assert s.people[2].at_desk() && s.me.reach == 2 && s.people[2].at.distance(s.people[YOU.to_u64()].at) < 1.6
+    // Once you walk away yourself, you stay away.
+    s.me.push = Spot.new(0.0, 1.0)
+    assert stroll_on(mut s, 1.5)
+    s.me.push = Spot.new(0.0, 0.0)
+    assert stroll_on(mut s, 6.0)
+    assert s.me.pal == HIT_NONE && s.people[YOU.to_u64()].stance is .Standing
+}

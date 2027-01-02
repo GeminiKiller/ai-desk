@@ -59,6 +59,7 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 - **Share files.** Everything in the filing cabinet is in one folder on your computer, the shared folder. You choose, for each person, whether they may read or change what is in it. A change to a file that is already there waits for your yes.
 - **Add co-workers.** Five are ready to start, any one person from another company can join, or make your own, looks included. You can also write new skills.
 - **Take on interns.** Each co-worker can have one, for small routine jobs such as sorting, adding up and first drafts. Choose "Get Bex an intern" in the "..." menu of a chat, say "Get an intern for Bex", or wait: someone with a lot of routine work can ask you for one, and it happens only if you say yes. The mentor hands out the work and checks it. An intern wears a backpack, sits nearby, reads files at most and never changes one. You can end the internship, or take them on for good.
+- **Walk around yourself.** Press "Walk around" and you stand in the office as your own person. Walk with the arrow keys, or click the floor, or tap it on a phone. Whoever or whatever is in front of you gets buttons at the bottom: talk to Bex, wave, give away your coffee, pick up Kopi and carry the cat about, take the dog for a walk, dance at the jukebox, or sit down in the red chair at the meeting table. What you write in a chat stands over your head. "How you look" changes your hair and clothes. Co-workers who are free wave when you come by, and nobody stops working for it.
 - **Watch their screens.** Click a laptop to see someone's work appear while they write it, with the steps they took. "All screens" shows everyone at once, and on the trading floor that is a whole wall. It is their real work and nothing else: the wall has no live prices.
 - **Choose your kind of office.** A trading floor with standing desks before a wall of screens. A content studio with a film set, a sofa, beanbags and a high table. Or an ordinary office with the desks in groups, in a horseshoe, at one long table, scattered, or in rows. Settings shows a small floor plan of each, and the trading and social media companies bring their own room.
 - **Decorate it.** Press "Decorate" and pick a look: Tropical, Modern, Loft, Paper house or Neon night. Then add things and drag them where you want them. A red ring shows where something cannot stand, because it would block a desk or a door.
@@ -90,6 +91,10 @@ If a program is missing, the office shows the one line to copy. You sign in on A
 | Plan work on the calendar | When it is time, the page flies to whoever does it |
 | --- | --- |
 | ![The month with small faces on the days that have a job, and a list of four planned jobs](docs/pictures/calendar.jpg) | ![A page leaves the calendar on the wall and flies to Bex, who looks up with open hands](docs/pictures/wall-calendar.jpg) |
+
+| Walk around yourself, with or without a cat | Walk up to someone and talk |
+| --- | --- |
+| ![A person with glasses and a yellow jumper carries Kopi the cat past the kitchen. The card below says: You have Kopi in your arms, with the button Put Kopi down](docs/pictures/walk-kopi.jpg) | ![You stand at Dot's desk, and over your head is what you wrote in the chat: Can you shorten the menu text?](docs/pictures/walk-talk.jpg) |
 
 | Whoever is free looks after the pets | Someone with a lot of routine work gets an intern |
 | --- | --- |

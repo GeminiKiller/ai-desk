@@ -32,7 +32,7 @@ const TRAITS = {
 
 const any = (list) => list[Math.floor(Math.random() * list.length)];
 const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
-const randomLooks = () => ({
+export const randomLooks = () => ({
   hair: Math.floor(Math.random() * 8), hairColor: any(HAIR_COLOURS.slice(0, 9)), skin: any(SKIN), top: any(CLOTH), bottom: any(CLOTH.slice(5)),
   wears: Math.random() < 0.7 ? 1 << Math.floor(Math.random() * 8) : 0, wearColor: any(CLOTH), keepsake: Math.floor(Math.random() * 8),
 });
@@ -80,6 +80,28 @@ const blank = (desk) => ({
   pitch: 0.8 + Math.random() * 0.4, rate: 1, ask: [], persona: '',
 });
 
+// The fields for how somebody looks. They change `looks` itself, and `fill` shows it again after it
+// was changed elsewhere. Without `desk` there is nothing on a desk to choose.
+export function looksEditor(looks, { desk = true } = {}) {
+  const swatches = (label, key, list) => {
+    const row = el('div', { class: 'swatches', role: 'group', 'aria-label': label });
+    const paint = () => row.replaceChildren(...list.map((c) => el('button', { type: 'button', 'aria-label': `${label} ${hex(c)}`, 'aria-pressed': looks[key] === c, style: `--c:${hex(c)}`, on: { click: () => { looks[key] = c; paint(); } } })),
+      el('input', { type: 'color', 'aria-label': `${label}, any colour`, title: 'Any colour', value: hex(looks[key]), on: { input: (e) => { looks[key] = parseInt(e.target.value.slice(1), 16); for (const b of row.querySelectorAll('button')) b.setAttribute('aria-pressed', 'false'); } } }));
+    paint();
+    return el('div', { class: 'field' }, el('span', {}, label), row);
+  };
+  const options = (label, key, names) => el('label', { class: 'field' }, el('span', {}, label), el('select', { on: { change: (e) => { looks[key] = +e.target.value; } } }, names.map((n, i) => el('option', { value: i, selected: looks[key] === i }, n))));
+
+  const looksPart = el('div', { class: 'looks' });
+  const fillLooks = () => looksPart.replaceChildren(
+    desk ? el('div', { class: 'pair' }, options('Hair', 'hair', HAIR), options('On the desk', 'keepsake', KEEPSAKES)) : options('Hair', 'hair', HAIR),
+    swatches('Hair colour', 'hairColor', HAIR_COLOURS), swatches('Skin', 'skin', SKIN), swatches('Top', 'top', CLOTH), swatches('Trousers', 'bottom', CLOTH),
+    el('div', { class: 'field' }, el('span', {}, 'Wears'), el('div', { class: 'chips' }, WEARS.map((n, i) => el('button', { type: 'button', 'aria-pressed': !!(looks.wears >> i & 1), on: { click: (e) => { looks.wears ^= 1 << i; e.currentTarget.setAttribute('aria-pressed', !!(looks.wears >> i & 1)); } } }, n)))),
+    swatches('Colour of what they wear', 'wearColor', CLOTH));
+  fillLooks();
+  return { part: looksPart, fill: fillLooks };
+}
+
 function form(app, p, editing, good) {
   const looks = p.looks;
   const field = (label, control, help) => el('label', { class: 'field' }, el('span', {}, label), control, help && el('small', {}, help));
@@ -97,22 +119,7 @@ function form(app, p, editing, good) {
   const fillSkills = () => skillList.replaceChildren(...app.state.skills.map((s) => box(s.name, p.skills.includes(s.id), (on) => { p.skills = on ? [...p.skills, s.id] : p.skills.filter((x) => x !== s.id); }, s.about)));
   fillSkills();
 
-  const swatches = (label, key, list) => {
-    const row = el('div', { class: 'swatches', role: 'group', 'aria-label': label });
-    const paint = () => row.replaceChildren(...list.map((c) => el('button', { type: 'button', 'aria-label': `${label} ${hex(c)}`, 'aria-pressed': looks[key] === c, style: `--c:${hex(c)}`, on: { click: () => { looks[key] = c; paint(); } } })),
-      el('input', { type: 'color', 'aria-label': `${label}, any colour`, title: 'Any colour', value: hex(looks[key]), on: { input: (e) => { looks[key] = parseInt(e.target.value.slice(1), 16); for (const b of row.querySelectorAll('button')) b.setAttribute('aria-pressed', 'false'); } } }));
-    paint();
-    return el('div', { class: 'field' }, el('span', {}, label), row);
-  };
-  const options = (label, key, names) => field(label, el('select', { on: { change: (e) => { looks[key] = +e.target.value; } } }, names.map((n, i) => el('option', { value: i, selected: looks[key] === i }, n))));
-
-  const looksPart = el('div', { class: 'looks' });
-  const fillLooks = () => looksPart.replaceChildren(
-    el('div', { class: 'pair' }, options('Hair', 'hair', HAIR), options('On the desk', 'keepsake', KEEPSAKES)),
-    swatches('Hair colour', 'hairColor', HAIR_COLOURS), swatches('Skin', 'skin', SKIN), swatches('Top', 'top', CLOTH), swatches('Trousers', 'bottom', CLOTH),
-    el('div', { class: 'field' }, el('span', {}, 'Wears'), el('div', { class: 'chips' }, WEARS.map((n, i) => el('button', { type: 'button', 'aria-pressed': !!(looks.wears >> i & 1), on: { click: (e) => { looks.wears ^= 1 << i; e.currentTarget.setAttribute('aria-pressed', !!(looks.wears >> i & 1)); } } }, n)))),
-    swatches('Colour of what they wear', 'wearColor', CLOTH));
-  fillLooks();
+  const { part: looksPart, fill: fillLooks } = looksEditor(looks);
 
   const wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
   const fail = (m) => { wrong.textContent = m; wrong.hidden = false; wrong.scrollIntoView({ block: 'nearest' }); };

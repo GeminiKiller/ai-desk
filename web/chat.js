@@ -101,7 +101,8 @@ export class Chat {
     document.body.classList.remove('talking');
     this.#quiet();
     this.app.moved();
-    document.querySelector(`#cards [data-id="${was}"] button`)?.focus({ preventScroll: true });
+    // Whoever walks around goes on with the keys, and the space bar is for what stands in front of them.
+    if (this.app.walk?.on) document.activeElement?.blur(); else document.querySelector(`#cards [data-id="${was}"] button`)?.focus({ preventScroll: true });
   }
 
   // After the team or the settings change.

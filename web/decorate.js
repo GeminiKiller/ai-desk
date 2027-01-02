@@ -69,6 +69,7 @@ export class Decor {
     world.pets(d.pets);
     if (this.chosen && !this.thing(this.chosen)) this.choose(null);
     if (this.pet && !this.petBy(this.pet)) this.leave();
+    this.app.walk?.apply();
     if (this.open) this.paint();
   }
 
@@ -120,12 +121,15 @@ export class Decor {
     } else if (said === USED.on) {
       if (t.kind === 'gong') sound.gong();
       this.app.note(HAPPENS[t.kind] ?? kind.name);
-    } else if (said === USED.noPet) this.app.note(this.now.pets.length ? `None of your pets uses it. It is for ${FOR[t.kind]}.` : 'There is no pet yet. Add one under Decorate, Pets.');
-    else if (said === USED.already && kind.pet) this.app.note('The pets that use it are busy right now. Try again in a moment.');
-    else if (said === USED.already) this.app.note(`Someone is at ${the(t.kind)} already.`);
-    else if (said === USED.needsTwo) this.app.note('It takes two to play, and only one person is free right now.');
-    else if (said === USED.nobody) this.app.note('Nobody is free right now. Try again when someone has finished.');
+    } else if (said !== USED.not) this.app.note(this.refusal(t, said));
     if (this.chosen === id) this.toolbar();
+  }
+  // Why nothing came of it.
+  refusal(t, said) {
+    if (said === USED.noPet) return this.now.pets.length ? `None of your pets uses it. It is for ${FOR[t.kind] ?? 'other pets'}.` : 'There is no pet yet. Add one under Decorate, Pets.';
+    if (said === USED.already) return THINGS[thingOf(t.kind)].pet ? 'The pets that use it are busy right now. Try again in a moment.' : `Someone is at ${the(t.kind)} already.`;
+    if (said === USED.needsTwo) return 'It takes two to play, and only one person is free right now.';
+    return 'Nobody is free right now. Try again when someone has finished.';
   }
 
   music(on) {
@@ -233,6 +237,7 @@ export class Decor {
   show(tab) {
     if (!this.view.world) return this.missing();
     this.leave();
+    this.app.walk?.stop();
     if (this.app.open) this.app.chat.close();
     if (tab) this.tab = tab;
     this.open = true;
@@ -421,9 +426,12 @@ export class Decor {
   // You said it aloud.
   heard(id, what) {
     if (!this.view.world) return this.missing();
+    if (this.app.walk?.on && what !== 'company') { this.app.walk.heard(id, what); return; }
+    this.app.walk?.stop();
     if (this.pet !== id) this.meet(id);
     if (what === 'company') this.company(); else if (ASK[what]) this.ask(ASK[what]);
   }
+  asks(id, what) { return this.view.world.askPet(id, ASK[what]); }
   ask(what) { if (!this.view.world.askPet(this.pet, what)) this.app.note(`${this.petBy(this.pet).name} is still busy. Give it a moment.`); }
   leave() {
     if (!this.pet) return false;

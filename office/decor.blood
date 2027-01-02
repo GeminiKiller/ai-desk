@@ -41,6 +41,8 @@ pub struct Decor {
     pub look: str = "tropical",
     pub things: Vec<Thing> = [],
     pub pets: Vec<Pet> = [],
+    /// How you look when you walk around, once you have.
+    pub me: Option<Looks> = .None,
 }
 
 priv fn known(names: [str], name: str) -> bool {
@@ -67,6 +69,10 @@ pub fn Decor.trouble(d: Decor) -> str {
         if p.name.len() > 60 { return "That name is too long for a collar." }
         ids.push(p.id)
     }
+    if d.me is .Some(m) {
+        if m.hair > 7 || m.keepsake > 7 || m.wears > 255 { return bad }
+        for c in [m.hair_color, m.skin, m.top, m.bottom, m.wear_color] { if c > 0xffffff { return bad } }
+    }
     ""
 }
 
@@ -86,6 +92,12 @@ test "only things and pets that exist, inside the room, are kept" {
     assert good.trouble().is_empty()
     let again: Option<Decor> = try std.json.decode<Decor>(std.json.encode<Decor>(good))
     assert again is .Some(d) && d.look == "loft" && d.things.len() == 1 && d.things[0].on && d.things[0].z == -3.5 && d.pets[0].name == "Kopi"
+
+    // How you look, once you have walked around.
+    assert Decor {}.me is .None
+    let you: Option<Decor> = try std.json.decode<Decor>("{\"me\":{\"hair\":3,\"hairColor\":1445650,\"top\":16777215}}")
+    assert you is .Some(y) && y.trouble().is_empty() && y.me is .Some(m) && m.hair == 3 && m.hair_color == 1445650 && m.top == 0xffffff
+    assert !Decor { me: .Some(Looks { hair: 8 }) }.trouble().is_empty() && !Decor { me: .Some(Looks { skin: 0x1000000 }) }.trouble().is_empty()
 
     assert !Decor { look: "swamp" }.trouble().is_empty()
     let out = lamp.clone()

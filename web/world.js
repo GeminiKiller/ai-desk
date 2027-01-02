@@ -67,6 +67,11 @@ export const PETS = [
 export const petOf = (id) => PETS.findIndex((p) => p.id === id);
 export const MOST_PETS = 8;
 export const ASK = { stroke: 1, treat: 2, ball: 3, trick: 4 };
+// You, when you walk around, and what you are busy with then.
+export const YOU = 13;
+export const BUSY = { no: 0, way: 1, at: 2, carries: 3, out: 4 };
+// How you look after a pet yourself.
+export const CARE = { stroke: 0, carry: 1, play: 2, walk: 3 };
 // What `use` came to when nobody is sent anywhere.
 export const USED = { not: 0, on: 1, off: 2, nobody: 3, needsTwo: 4, already: 5, noPet: 6 };
 // The office as it comes, before anyone has changed it.
@@ -89,7 +94,7 @@ const MAX_INSTANCES = 4096;
 // A frame's matrices and colours, and ten lamps of seven numbers.
 const SCENE = 56 + 70;
 
-export const HIT = { none: 255, freeDesk: 100, thing: 300, pet: 400, table: 201, board: 202, shelf: 203, wall: 204, plan: 205, cabinet: 206, page: 207, paper: 500, screen: 120 };
+export const HIT = { none: 255, freeDesk: 100, thing: 300, pet: 400, table: 201, board: 202, shelf: 203, wall: 204, plan: 205, cabinet: 206, page: 207, kopi: 208, paper: 500, screen: 120 };
 // `screen` is someone's own, and after the twelve of those come their pictures on the wall.
 // The kinds of place in world/sets.blood.
 export const POST = { chair: 0, stand: 1, sofa: 2, bean: 3, mark: 4, camera: 5 };
@@ -111,7 +116,7 @@ class World {
     this.pInst = this.#lend(MAX_INSTANCES * INSTANCE_FLOATS * 4);
     this.pCounts = this.#lend(PARTS * 4);
     this.pScene = this.#lend(SCENE * 4);
-    this.pAnchors = this.#lend((DESKS + 1) * 16);
+    this.pAnchors = this.#lend((DESKS + 2) * 16);
     this.pLook = this.#lend(8 * 4);
     this.pPlan = this.#lend(DESKS * PLACE * 4);
     this.pList = this.#lend(MOST_THINGS * 6 * 4);
@@ -147,13 +152,14 @@ class World {
   frame(dt, hour, aspect) {
     this.total = this.w.office_frame(this.h, dt, hour, aspect, this.pInst, MAX_INSTANCES * INSTANCE_FLOATS, this.pCounts, PARTS);
     this.w.office_scene(this.h, this.pScene, SCENE);
-    this.w.office_anchors(this.h, this.pAnchors, (DESKS + 1) * 4);
+    this.w.office_anchors(this.h, this.pAnchors, (DESKS + 2) * 4);
   }
 
   get instances() { return this.#f32(this.pInst, this.total * INSTANCE_FLOATS); }
   get counts() { return this.#u32(this.pCounts, PARTS); }
   get scene() { return this.#f32(this.pScene, SCENE); }
-  get anchors() { return this.#f32(this.pAnchors, (DESKS + 1) * 4); }
+  // Over each desk, then the meeting room, and then you.
+  get anchors() { return this.#f32(this.pAnchors, (DESKS + 2) * 4); }
 
   #look(look) {
     this.#u32(this.pLook, 8).set([look.hair, look.hairColor, look.skin, look.top, look.bottom, look.wears, look.wearColor, look.keepsake]);
@@ -241,6 +247,23 @@ class World {
   // puts the office back.
   still(what, { coat = 0, look = 0, backdrop = 0xf1ece0, t = 0, part = 1, aspect = 1 } = {}) {
     this.total = this.w.office_still(what, coat, look, backdrop, t, part, aspect, this.pInst, MAX_INSTANCES * INSTANCE_FLOATS, this.pCounts, PARTS, this.pScene, SCENE);
+  }
+  // You, walking around. `youIn` also changes how you look.
+  youIn(look) { this.#look(look); this.w.office_you_in(this.h, this.pLook, 8); }
+  youOut() { this.w.office_you_out(this.h); }
+  // To the right of the picture and up into it, as the keys say.
+  youPush(x, y) { this.w.office_you_push(this.h, x, y); }
+  // To the floor under the pointer. False if there is none.
+  youWalk(x, y) { return !!this.w.office_you_walk(this.h, x, y); }
+  // Something with who or what is at `hit`. Answers like `use`.
+  youDo(hit, what = 0) { return this.#came(this.w.office_you_do(this.h, hit, what)); }
+  youStop() { this.w.office_you_do(this.h, HIT.none, 0); }
+  youSay(seconds) { this.w.office_you_say(this.h, seconds); }
+  youTrail() { this.w.office_you_trail(this.h); }
+  you() {
+    this.w.office_you(this.h, this.pLook, 4);
+    const [busy, hit, did, mug] = this.#u32(this.pLook, 4);
+    return { busy, hit, did: did === 0xffff ? null : did, mug: !!mug };
   }
   orbit(dx, dy) { this.w.office_orbit(this.h, dx, dy); }
   zoom(by) { this.w.office_zoom(this.h, by); }

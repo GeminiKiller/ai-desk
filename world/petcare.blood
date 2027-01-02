@@ -215,7 +215,7 @@ pub fn Stage.use_pet_thing(mut s: Stage, j: u64) -> u32 {
     if kind == IS_BOWL {
         s.things[j].act = 24.0
         let come = s.call_pets(j, 2)
-        if !s.in_use(id, 0) { if s.someone_free(at, NOBODY) is .Some(who) { s.send(who, Errand.Thing { id, side: 0 }); return 100 + who } }
+        if s.can_have(id, 0) { if s.someone_free(at, NOBODY) is .Some(who) { s.send(who, Errand.Thing { id, side: 0 }); return 100 + who } }
         return if come > 0 { USED_ON } else { USED_ALREADY }
     }
     if s.call_pets(j, if kind == IS_TREE || kind == IS_GRASS { 2 } else { 1 }) > 0 { return USED_ON }
@@ -341,16 +341,18 @@ pub fn Stage.step_care(mut s: Stage, k: u64) {
     let who = k.to_u32()
     let i = s.pet(id) ?? { s.send(who, .Desk); return }
     let on_foot = s.people[k].stance is .Walking
-    if on_foot && !(s.pets[i].mood is .Following) { s.pets[i].timer = std.f32.max(s.pets[i].timer, 3.0); return }
+    // With it in your arms, or on a walk, you go where you like and it comes along.
+    let along = who == YOU && (s.pets[i].mood is .Held | .Following)
+    if on_foot && !along && !(s.pets[i].mood is .Following) { s.pets[i].timer = std.f32.max(s.pets[i].timer, 3.0); return }
     let (at, yaw, up) = (s.people[k].at, s.people[k].yaw, s.people[k].up)
-    if !on_foot { s.people[k].face = yaw_to(at, s.pets[i].at) }
+    if !on_foot && !along { s.people[k].face = yaw_to(at, s.pets[i].at) }
     match how {
         1 => {
             s.people[k].bird = s.pets[i].kind == PARROT
-            if s.pets[i].mood is .Waiting && s.pets[i].path.len() == 0 && s.people[k].timer < 10.4 { s.pets[i].mood = .Held; s.pets[i].on = NOBODY }
+            if s.pets[i].mood is .Waiting && s.pets[i].path.len() == 0 && s.people[k].timer < 10.4 { s.pets[i].mood = .Held; s.pets[i].on = NOBODY; s.people[k].arms = true; if who == YOU { s.people[k].timer = FOREVER } }
             if s.pets[i].mood is .Held {
                 // They show it to you, if you are there.
-                s.people[k].face = if s.petted == id { yaw_to(at, s.lens) } else { yaw }
+                s.people[k].face = if s.petted == id && who != YOU { yaw_to(at, s.lens) } else { yaw }
                 let bird = s.pets[i].kind == PARROT
                 // A parrot sits on a hand. The others lie across the arms.
                 let p = if bird { ahead(at.x, at.z, yaw, 0.225, -0.345) } else { ahead(at.x, at.z, yaw, 0.235, 0.0) }
@@ -385,6 +387,7 @@ pub fn Stage.step_care(mut s: Stage, k: u64) {
             let n = s.pets[i].path.len()
             let last = if n > 0 { s.pets[i].path[n - 1] } else { s.pets[i].at }
             if last.distance(at) > 0.22 && n < 40 { s.pets[i].path.push(at) }
+            if who == YOU { s.people[k].side = 1; s.people[k].timer = FOREVER; return }
             if on_foot || s.people[k].timer > 0.15 || s.people[k].side >= STOPS { return }
             let reached = s.floor.from_the_door()
             let goal = at

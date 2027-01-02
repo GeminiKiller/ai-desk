@@ -67,6 +67,7 @@ pub fn Sheet.fill(mut s: Sheet, stage: Stage, hour: f32) {
     for p in stage.pets { s.pet(p) }
     for p in stage.people { if p.here { s.lead(stage, p) } }
     s.toy(stage)
+    s.goal(stage)
     s.puffs(stage)
     s.papers(stage)
 }
@@ -252,19 +253,18 @@ priv fn Sheet.clock(mut s: Sheet, hour: f32) {
 
 /// The chairs, the walls that move, and what is on the whiteboard.
 priv fn Sheet.meeting_room(mut s: Sheet, stage: Stage) {
-    for i in 0..MEET_SEATS {
+    for i in 0..=YOUR_SEAT {
         let (seat, home) = meet_seat(i)
         // Tucked in, pulled out for someone on the way, or turning with whoever sits on it.
-        let back: f32 = 0.20
+        let back: f32 = if i == YOUR_SEAT { 0.0 } else { 0.20 }
         let yaw = home
         for p in stage.people {
-            let theirs: u32 = if p.errand is .Meeting { seat } { seat } else { MEET_SEATS }
+            let theirs: u32 = if p.errand is .Meeting { seat } { seat } else { NOBODY }
             if !p.here || theirs != i { continue }
             if p.stance is .Seated { back = 0.0; yaw = p.yaw } else { back = -0.16 }
         }
-        s.add(PART_CHAIR, standing(seat.x + std.f32.sin(home) * back, seat.z, yaw), dyed(stage.look, 0xe7c25a), 0.0)
+        s.add(PART_CHAIR, standing(seat.x + std.f32.sin(home) * back, seat.z + std.f32.cos(home) * back, yaw), dyed(stage.look, if i == YOUR_SEAT { 0xdb5a42 } else { 0xe7c25a }), 0.0)
     }
-    s.add(PART_CHAIR, standing(MEET_X, MEET_Z + 2.36, std.f32.PI), dyed(stage.look, 0xdb5a42), 0.0)
 
     let still = math.Mat4 {}
     s.add(PART_AISLE_GLASS, still, 0xffffff, 0.0)

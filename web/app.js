@@ -1,5 +1,5 @@
 // The page: keeps a copy of the office's state, draws it, and turns clicks into calls.
-import { loadWorld, layoutOf, DESKS, HIT, DOING, PLACE, POST } from './world.js';
+import { loadWorld, layoutOf, DESKS, HIT, YOU, DOING, PLACE, POST } from './world.js';
 import { Renderer } from './gl.js';
 import { el, icon, call, questionIn, withoutHandoffs } from './kit.js';
 import { Chat } from './chat.js';
@@ -14,6 +14,7 @@ import { planDialog, planCard } from './plan.js';
 import { breakCard, breakOf } from './run.js';
 import { Screens, screenDialog, screensDialog } from './screens.js';
 import { Decor } from './decorate.js';
+import { Walk } from './walk.js';
 import { newsCard } from './open.js';
 import { namesDialog, officeName } from './names.js';
 import { cabinetDialog, deskDialog, deskPapers, nameOf } from './files.js';
@@ -57,7 +58,7 @@ export const app = {
   drawer: (open) => world?.drawer(open),
 };
 
-let world = null, renderer = null, studio, chat = null, screens = null, decor = null;
+let world = null, renderer = null, studio, chat = null, screens = null, decor = null, walk = null;
 const seated = new Map();   // desk -> what is drawn there
 const faces = new Map();    // look -> portrait canvas
 const cards = new Map();    // id -> roster parts
@@ -79,6 +80,7 @@ async function start() {
   }
   chat = app.chat = new Chat(app, $('chat'));
   decor = app.decor = new Decor(app, { world, renderer, get studio() { return photographer(); } });
+  walk = app.walk = new Walk(app, { world });
   await listen();
   receive();
   if (renderer) { controls(); requestAnimationFrame(frame); }
@@ -154,6 +156,7 @@ function hear(e) {
       if (e.line.kind === 'say' || e.line.kind === 'pass') said.set(e.line.who, { text: e.line.text, until: performance.now() + 9000 });
     }
     if (e.chat === 'all') mark(e.line);
+    if (e.line.who === 'you' && e.chat === app.open) walk.spoke(e.line.text);
     chat.line(e.chat, e.line);
     work(e.line.who);
   } else if (e.kind === 'cleared') {
@@ -457,9 +460,11 @@ function frame(now) {
   if (drawn) { cost = Math.min(ms, before, 600); before = ms; drawn = false; }
   if (cost > 90 && ms < cost * 3) return;
   // With reduced motion on, things jump to where they are going and the picture refreshes slowly.
-  if (calm.matches && !app.preview && ms < 400) return;
+  // Walking is moving, so while you do that they go as everybody else has them.
+  const still_life = calm.matches && !walk.on;
+  if (still_life && !app.preview && ms < 400) return;
   last = now;
-  if (calm.matches) for (let i = 0; i < 24; i++) world.frame(0.1, hour(), renderer.aspect);
+  if (still_life) for (let i = 0; i < 24; i++) world.frame(0.1, hour(), renderer.aspect);
   decor.tick();
   screens.tick(now, cost > 90);
   // Last, because its canvas is in sight and the two above may have borrowed it.
@@ -469,6 +474,7 @@ function frame(now) {
   drawn = true;
   label(now);
   decor.place();
+  walk.tick();
   hover();
 }
 
@@ -556,13 +562,13 @@ function controls() {
   const up = (e) => {
     const was = down.delete(e.pointerId);
     if (held) { held = false; decor.release(); return; }
-    if (was && e.type === 'pointerup' && moved < 6 && e.button === 0) press(world.pick(...spot(e)));
+    if (was && e.type === 'pointerup' && moved < 6 && e.button === 0) press(world.pick(...spot(e)), spot(e));
   };
   v.addEventListener('pointerup', up);
   v.addEventListener('pointercancel', up);
   v.addEventListener('pointerleave', () => { pointer = null; });
   v.addEventListener('contextmenu', (e) => e.preventDefault());
-  v.addEventListener('dblclick', () => { if (over === HIT.none) lost(false); });
+  v.addEventListener('dblclick', () => { if (over === HIT.none && !walk.on) lost(false); });
   v.addEventListener('wheel', (e) => { e.preventDefault(); world.zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.0022)); lost(true); }, { passive: false });
   addEventListener('resize', inset);
   inset();
@@ -576,7 +582,7 @@ const look = () => world?.focus(app.open === 'all' ? HIT.table : app.open ? app.
 // Shows a way back once someone has moved the camera, or takes it.
 function lost(yes) {
   back.hidden = !yes;
-  if (!yes) look();
+  if (!yes) { if (walk.on) world.youTrail(); else look(); }
 }
 
 // Whose desk or screen the pointer is on.
@@ -584,8 +590,9 @@ const atDesk = (hit) => { const desk = hit >= HIT.screen && hit < HIT.screen + D
 
 const atPaper = (hit) => hit >= HIT.paper && hit < HIT.paper + DESKS && app.state.team.find((q) => q.desk === hit - HIT.paper);
 
-function press(hit) {
+function press(hit, at) {
   if (decor.open) { decor.choose(null); return; }
+  if (walk.on && walk.press(hit, at)) return;
   const p = atDesk(hit);
   if (hit < DESKS) { if (p) chat.show(p.id); }
   else if (hit >= HIT.screen && hit < HIT.screen + DESKS * 2) { if (p) screenDialog(app, p.id, { wall: hit >= HIT.screen + DESKS }); else hire(hit - HIT.screen - DESKS); }
@@ -607,7 +614,7 @@ document.body.append(hint);
 function hover() {
   let hit = pointer ? world.pick(...pointer) : HIT.none;
   const sheet = !decor.open && atPaper(hit);
-  const extra = sheet ? onDesk(sheet) : decor.open || hit >= HIT.thing ? decor.hint(hit) : '';
+  const extra = sheet ? onDesk(sheet) : (walk.on && walk.words(hit)) ?? (decor.open || hit >= HIT.thing ? decor.hint(hit) : '');
   // While you decorate, only things can be taken hold of. A rug does nothing at other times.
   if ((decor.open || hit >= HIT.thing) && !extra) hit = HIT.none;
   if (hit !== over || extra !== more) {
@@ -682,7 +689,7 @@ export function inset() {
   if (!world) return;
   const w = innerWidth, h = innerHeight, panel = app.open || decor.open ? $(app.open ? 'chat' : 'decor').getBoundingClientRect() : null;
   // The card of a pet covers the floor in front of it.
-  const card = decor.pet ? (h - $('pet').getBoundingClientRect().top) / h : 0;
+  const card = decor.pet ? (h - $('pet').getBoundingClientRect().top) / h : walk.on ? 120 / h : 0;
   if (narrow.matches) { world.inset(0, panel ? (h - panel.top) / h - 0.1 : card ? card * 0.8 : -0.02, 1); return; }
   const left = $('rack').getBoundingClientRect().right, right = panel ? w - panel.left : 0;
   world.inset((left - right) / w, card ? card * 0.8 : 0.02, (w - left - right) / w);
@@ -762,6 +769,8 @@ function go(what) {
   if (what === 'settings') settings();
   if (what === 'names') namesDialog(app);
   if (what === 'decorate') decor.show();
+  if (what === 'walk') walk.start();
+  if (what === 'stay') walk.stop();
   if (what === 'voice') voiceDialog(app);
   if (what === 'folder') {
     if (app.state.preview) note('The preview has no shared folder.');
@@ -778,7 +787,7 @@ $('called').addEventListener('click', () => { if (app.state) namesDialog(app, { 
 document.addEventListener('opened', () => did(app, 'opened'));
 addEventListener('keydown', (e) => {
   if ($('dialog').open || decor?.key(e) || e.key !== 'Escape' || closeCard()) return;
-  if (app.open) chat.close(); else if (decor.chosen) decor.choose(null); else if (!decor.leave()) decor.close();
+  if (app.open) chat.close(); else if (decor.chosen) decor.choose(null); else if (!decor.leave() && !decor.close()) walk?.stop();
 });
 setInterval(() => { if (app.state) tellTime(app); }, 6e5);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && app.state) tellTime(app); if (app.open && app.open !== 'all') show(app.open); });

@@ -23,11 +23,14 @@
 <div id="bar" role="toolbar" aria-label="Office">
   <button type="button" data-do="job"><svg viewBox="0 0 24 24"><use href="#i-edit"/></svg>Give a job</button>
   <button type="button" data-do="talk"><svg viewBox="0 0 24 24"><use href="#i-mic"/></svg>Talk</button>
+  <button type="button" data-do="walk"><svg viewBox="0 0 24 24"><use href="#i-walk"/></svg>Walk around</button>
   <button type="button" data-do="meet"><svg viewBox="0 0 24 24"><use href="#i-people"/></svg>Meeting room</button>
   <button type="button" data-do="kanban"><svg viewBox="0 0 24 24"><use href="#i-kanban"/></svg>Kanban board</button>
   <button type="button" data-do="files"><svg viewBox="0 0 24 24"><use href="#i-files"/></svg>Filing cabinet</button>
   <button type="button" id="more" aria-expanded="false" aria-controls="extras"><svg viewBox="0 0 24 24"><use href="#i-more"/></svg>More</button>
   <div id="extras">
+  <button type="button" class="tucked" data-do="kanban"><svg viewBox="0 0 24 24"><use href="#i-kanban"/></svg>Kanban board</button>
+  <button type="button" class="tucked" data-do="files"><svg viewBox="0 0 24 24"><use href="#i-files"/></svg>Filing cabinet</button>
   <button type="button" data-do="hire"><svg viewBox="0 0 24 24"><use href="#i-plus"/></svg>Add a co-worker</button>
   <button type="button" data-do="calendar"><svg viewBox="0 0 24 24"><use href="#i-date"/></svg>Calendar</button>
   <button type="button" data-do="decorate"><svg viewBox="0 0 24 24"><use href="#i-sofa"/></svg>Decorate</button>
@@ -77,6 +80,7 @@
 <symbol id="i-sofa" viewBox="0 0 24 24"><path d="M6 11V7.5A2.5 2.5 0 018.5 5h7A2.5 2.5 0 0118 7.5V11M3 12.2a1.8 1.8 0 013.6 0V14h10.8v-1.8a1.8 1.8 0 013.6 0V18H3zM5.5 18v1.8M18.5 18v1.8"/></symbol>
 <symbol id="i-turn" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 11-2.4-5.5M19.5 3.5v4h-4"/></symbol>
 <symbol id="i-bin" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5"/></symbol>
+<symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4.3" r="1.9" fill="currentColor" stroke="none"/><path d="M12.6 8.6l-1.5 5.6 3.6 2.7 1 4.6M11.1 14.2l-1.3 3.5-3 3.6M7.2 13l1.3-3.4 4.1-1 2.6 3.2 2.9.8"/></symbol>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
 </svg>
 <script type="module" src="app.js"></script>

@@ -21,6 +21,11 @@ pub struct View {
     pub at_table: bool,
     /// Up close to a screen.
     pub at_screen: bool,
+    /// Behind you while you walk around: how far it was before you stopped to talk, while you do, and
+    /// how far it can be without a wall in front of it.
+    priv talking: bool,
+    priv apart: f32,
+    priv cap: f32,
     pub aspect: f32,
     pub clip: math.Mat4,
     pub eye: math.Vec3,
@@ -30,7 +35,7 @@ pub fn View.new() -> View {
     let v = View {
         yaw: 1.05, pitch: 0.95, dist: 46.0, aim: v3(0.0, 0.4, 0.0),
         to_yaw: 0.0, to_pitch: 0.0, to_dist: 0.0, to_aim: v3(0.0, 0.0, 0.0),
-        shift: math.Vec2 {}, to_shift: math.Vec2 {}, room: 1.0, at_table: false, at_screen: false,
+        shift: math.Vec2 {}, to_shift: math.Vec2 {}, room: 1.0, at_table: false, at_screen: false, talking: false, apart: 10.0, cap: 1000.0,
         aspect: 1.6, clip: math.Mat4 {}, eye: v3(0.0, 0.0, 0.0),
     }
     v.home()
@@ -46,6 +51,61 @@ pub fn View.home(mut v: View) {
     // A tall window needs more distance to fit the same width.
     v.to_dist = std.f32.clamp(53.0 / std.f32.max(v.aspect * v.room, 0.35), 30.0, 66.0)
     v.to_aim = v3(0.2, 0.2, 0.25)
+}
+
+/// A few steps behind you, for walking around.
+pub fn View.trail(mut v: View) {
+    v.at_table = false
+    v.at_screen = false
+    v.talking = false
+    v.to_yaw = v.yaw + turn_between(v.yaw, 0.42)
+    v.to_pitch = 0.50
+    v.to_dist = v.a_few_steps()
+}
+
+/// A narrow window needs more distance, so that you still see what is beside you.
+priv fn View.a_few_steps(v: View) -> f32 { std.f32.clamp(11.0 / std.f32.clamp(v.aspect * v.room / 1.5, 0.5, 1.2), 9.0, 17.0) }
+
+/// Stays with you, and with the one you talk to if there is one.
+pub fn View.tail(mut v: View, me: math.Vec3, them: Option<math.Vec3>) {
+    v.at_table = false
+    if them is .Some(q) {
+        if !v.talking {
+            v.talking = true
+            v.apart = v.to_dist
+            v.to_pitch = 0.34
+            v.to_dist = std.f32.clamp(6.2 / std.f32.max(v.aspect * v.room, 0.5), 5.0, 10.0)
+            // Over your shoulder, on whichever side there is room and that takes the least turning.
+            let along = std.f32.atan2(q.x - me.x, q.z - me.z) + std.f32.PI
+            let best: f32 = 1000.0
+            for off in [0.75f32, -0.75, 1.15, -1.15, 1.57, -1.57, 2.1, -2.1] {
+                let turn = turn_between(v.yaw, along + off)
+                let cost = std.f32.abs(turn) + (if free_way(math.Vec3.lerp(me, q, 0.5), along + off, 0.34) < v.to_dist { 4.0 } else { 0.0 })
+                if cost < best { best = cost; v.to_yaw = v.yaw + turn }
+            }
+        }
+        v.to_aim = v3((me.x + q.x) * 0.5, (me.y + q.y) * 0.5 - 0.12, (me.z + q.z) * 0.5)
+    } else {
+        if v.talking { v.talking = false; v.to_pitch = 0.50; v.to_dist = v.apart }
+        v.to_aim = v3(me.x, me.y - 0.10, me.z)
+    }
+    v.cap = free_way(v.aim, v.yaw, v.pitch)
+}
+
+/// How far the camera can be from `aim` before a wall comes between them.
+priv fn free_way(aim: math.Vec3, yaw: f32, pitch: f32) -> f32 {
+    let far: f32 = 1000.0
+    let out = v3(std.f32.sin(yaw) * std.f32.cos(pitch), std.f32.sin(pitch), std.f32.cos(yaw) * std.f32.cos(pitch))
+    // The two walls of the office, and the solid one of the meeting room.
+    let inside = aim.x > GLASS_X && aim.z > GLASS_BACK && aim.z < GLASS_FRONT
+    if out.x < -0.001 { let d = (aim.x + ROOM_X - 0.45) / -out.x; if aim.y + out.y * d < WALL_H { far = d } }
+    if out.z < -0.001 {
+        let d = (aim.z + ROOM_Z - 0.45) / -out.z
+        if aim.y + out.y * d < WALL_H { far = std.f32.min(far, d) }
+        let e = (aim.z - GLASS_BACK - 0.35) / -out.z
+        if inside && aim.y + out.y * e < GLASS_H { far = std.f32.min(far, e) }
+    }
+    std.f32.max(far, 1.5)
 }
 
 /// From your chair at the near end of the meeting table, a little above it.
@@ -188,6 +248,9 @@ pub fn View.frame_person(mut v: View, aim: math.Vec3, tall: f32, aspect: f32) {
 pub fn View.step(mut v: View, dt: f32, follow: Option<math.Vec3>) {
     if follow is .Some(p) { v.to_aim = v3(p.x, p.y - 0.10, p.z) }
     let r: f32 = 4.2
+    // In front of a wall it comes closer, and goes back again where there is room.
+    if v.dist > v.cap { v.dist = v.cap }
+    v.cap = 1000.0
     v.yaw = ease(v.yaw, v.to_yaw, r, dt)
     v.pitch = ease(v.pitch, v.to_pitch, r, dt)
     v.dist = ease(v.dist, v.to_dist, r, dt)
@@ -222,6 +285,8 @@ pub const HIT_WALL: u32 = 204
 pub const HIT_PLAN: u32 = 205
 pub const HIT_CABINET: u32 = 206
 pub const HIT_PAGE: u32 = 207
+/// The kitchen counter, for when you walk around yourself.
+pub const HIT_KOPI: u32 = 208
 /// The papers on someone's desk.
 pub const HIT_PAPER: u32 = 500
 /// Someone's own screen. After the twelve of those come their pictures on the wall.
@@ -288,6 +353,7 @@ pub fn View.pick(v: View, s: Stage, x: f32, y: f32) -> u32 {
         let body = v3(head.x * 0.4 + p.at.x * 0.6, head.y - 0.42, head.z * 0.4 + p.at.z * 0.6)
         let t = std.f32.min(hit_ball(v.eye, dir, head, 0.30), hit_ball(v.eye, dir, body, 0.32))
         if t < best { best = t; hit = p.desk }
+        if p.desk >= DESKS { continue }
         // Their laptop stands out a little, so that it can be hit from far away.
         let size: f32 = if p.post == POST_CAMERA { 0.30 } else if v.dist > 20.0 { 0.20 } else { 0.16 }
         let l = hit_ball(v.eye, dir, s.screen_at(p.desk), size)

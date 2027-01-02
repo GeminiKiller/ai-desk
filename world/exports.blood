@@ -12,11 +12,13 @@ pub struct Office {
     /// How the camera stays with a pet: 0 close to it, 1 a step back because someone is with it, and 2
     /// far enough away to see a throw.
     along: u32,
+    /// The keys that are down while you walk around: `x` to the right and `z` ahead, 1 long at most.
+    keys: Spot,
 }
 
 @export("office_new")
 pub fn office_new() -> u64 {
-    let office = Office { stage: Stage.new(), view: View.new(), sheet: Sheet.new(), kit: build_parts(TROPICAL), hour: 10.0, along: 0 }
+    let office = Office { stage: Stage.new(), view: View.new(), sheet: Sheet.new(), kit: build_parts(TROPICAL), hour: 10.0, along: 0, keys: Spot.new(0.0, 0.0) }
     match (std.hot.try_box_new<Office>(move office)) { .Ok(h) => h, .Err(_) => 0 }
 }
 
@@ -154,6 +156,12 @@ pub fn office_focus(h: u64, desk: u32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
         o.stage.petted = NOBODY
         o.stage.attend(desk)
+        if o.stage.you_here() {
+            // You go there yourself, and the camera comes along.
+            o.view.at_screen = false
+            if desk == HIT_TABLE || (desk < DESKS && o.stage.people[desk.to_u64()].here) { let _ = o.stage.you_do(desk, 0) }
+            return ()
+        }
         if desk == HIT_TABLE { o.view.gather(); return () }
         if desk < DESKS && o.stage.people[desk.to_u64()].here {
             o.view.sit_with(o.stage.people[desk.to_u64()])
@@ -347,6 +355,80 @@ pub fn office_still(what: u32, coat: u32, look: u32, backdrop: u32, t: f32, part
     (batch.data.len() / INSTANCE_FLOATS).to_u32()
 }
 
+/// You come in as one of the people, or change how you look. `look` is as in `office_add`.
+@export("office_you_in")
+pub fn office_you_in(h: u64, look: [u32]) {
+    if look.len() < 8 { return }
+    let l = Look { hair: look[0], hair_rgb: look[1], skin: look[2], top: look[3], bottom: look[4], wears: look[5], wear_rgb: look[6], keepsake: look[7] }
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        let first = !o.stage.you_here()
+        o.stage.petted = NOBODY
+        o.stage.you_come(l.clone())
+        if first { o.view.trail() }
+    }
+}
+
+@export("office_you_out")
+pub fn office_you_out(h: u64) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.you_leave(); o.keys = Spot.new(0.0, 0.0); o.view.home() }
+}
+
+/// The keys push you: `x` to the right of the picture and `y` up into it, 1 long at most.
+@export("office_you_push")
+pub fn office_you_push(h: u64, x: f32, y: f32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
+        let long = std.f32.max(std.f32.hypot(x, y), 1.0)
+        o.keys = Spot.new(x / long, y / long)
+    }
+}
+
+/// You walk to the floor under the pointer.
+@export("office_you_walk")
+pub fn office_you_walk(h: u64, x: f32, y: f32) -> bool {
+    std.hot.try_with_box_mut<Office, bool>(h) { mut o =>
+        let p = o.view.floor_at(x, y) ?? return false
+        if std.f32.abs(p.x) > ROOM_X + 1.5 || std.f32.abs(p.z) > ROOM_Z + 1.5 { return false }
+        o.stage.you_walk(p, .None)
+        true
+    } ?? false
+}
+
+/// You do something with who or what is at `hit`. Returns who joins in, or one of the `USED_*` numbers.
+@export("office_you_do")
+pub fn office_you_do(h: u64, hit: u32, what: u32) -> u32 {
+    std.hot.try_with_box_mut<Office, u32>(h) { mut o => o.stage.you_do(hit, what) } ?? 0
+}
+
+/// You say something, for so many seconds.
+@export("office_you_say")
+pub fn office_you_say(h: u64, seconds: f32) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.stage.me.talk = std.f32.clamp(seconds, 0.0, 20.0) }
+}
+
+/// The camera goes back to where it is at first while you walk around.
+@export("office_you_trail")
+pub fn office_you_trail(h: u64) {
+    let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.view.trail() }
+}
+
+/// What you are busy with and with what, the thing you have just got to (told once), and 1 if you
+/// have a coffee in your hand. Says whether you are there.
+@export("office_you")
+pub fn office_you(h: u64, mut out: [u32]) -> bool {
+    if out.len() < 4 { return false }
+    let got = std.hot.try_with_box_mut<Office, (u32, u32, u32, u32, bool)>(h) { mut o =>
+        let (busy, hit) = o.stage.you_busy()
+        let did = o.stage.me.did
+        o.stage.me.did = NOBODY
+        (busy, hit, did, if o.stage.people[YOU.to_u64()].mug > 0.0 { 1 } else { 0 }, o.stage.you_here())
+    } ?? return false
+    out[0] = got.0
+    out[1] = got.1
+    out[2] = got.2
+    out[3] = got.3
+    got.4
+}
+
 @export("office_orbit")
 pub fn office_orbit(h: u64, dx: f32, dy: f32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o => o.view.orbit(dx, dy) }
@@ -366,7 +448,7 @@ pub fn office_pan(h: u64, dx: f32, dy: f32) {
 pub fn office_inset(h: u64, x: f32, y: f32, room: f32) {
     let _ = std.hot.try_with_box_mut<Office, ()>(h) { mut o =>
         o.view.inset(x, y, room)
-        if o.stage.picked == DESKS && !o.view.at_screen && o.stage.petted == NOBODY { if o.view.at_table { o.view.gather() } else { o.view.home() } }
+        if o.stage.picked == DESKS && !o.view.at_screen && o.stage.petted == NOBODY && !o.stage.you_here() { if o.view.at_table { o.view.gather() } else { o.view.home() } }
     }
 }
 
@@ -381,7 +463,7 @@ pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut
     let batch = std.hot.try_with_box_mut<Office, Batch>(h) { mut o =>
         let step = std.f32.clamp(dt, 0.0, 0.1)
         o.hour = hour
-        if std.f32.abs(o.view.aspect - aspect) > 0.05 && o.stage.picked == DESKS && !o.view.at_screen && o.stage.petted == NOBODY {
+        if std.f32.abs(o.view.aspect - aspect) > 0.05 && o.stage.picked == DESKS && !o.view.at_screen && o.stage.petted == NOBODY && !o.stage.you_here() {
             o.view.aspect = aspect
             if o.view.at_table { o.view.gather() } else { o.view.home() }
         }
@@ -389,10 +471,22 @@ pub fn office_frame(h: u64, dt: f32, hour: f32, aspect: f32, mut out: [f32], mut
         let eye = Spot.new(o.view.eye.x, o.view.eye.z)
         o.stage.facing = o.view.yaw
         o.stage.lens = eye
+        // Up on the keyboard is away from where you look from.
+        let (ahead_x, ahead_z) = (-std.f32.sin(o.view.yaw), -std.f32.cos(o.view.yaw))
+        o.stage.me.push = Spot.new(ahead_x * o.keys.z - ahead_z * o.keys.x, ahead_z * o.keys.z + ahead_x * o.keys.x)
         o.stage.step(step, eye)
-        o.stage.front = ease(o.stage.front, if o.view.at_table { 0.16 } else { 1.0 }, 3.0, step)
+        let me = o.stage.people[YOU.to_u64()]
+        let in_there = me.here && me.at.x > GLASS_X && me.at.z > GLASS_BACK && me.at.z < GLASS_FRONT
+        o.stage.front = ease(o.stage.front, if o.view.at_table || in_there { 0.16 } else { 1.0 }, 3.0, step)
         let follow: Option<math.Vec3> = .None
-        if o.stage.picked < DESKS {
+        if me.here {
+            let them: Option<math.Vec3> = .None
+            if o.stage.picked < DESKS {
+                let q = o.stage.people[o.stage.picked.to_u64()]
+                if q.here && !(me.stance is .Walking) && q.at.distance(me.at) < 2.6 { them = .Some(q.head_at()) }
+            }
+            if !o.view.at_screen { o.view.tail(me.head_at(), them) }
+        } else if o.stage.picked < DESKS {
             let p = o.stage.people[o.stage.picked.to_u64()]
             if p.here { follow = .Some(p.head_at()) }
         }
@@ -520,7 +614,7 @@ priv fn scene_floats(view: View, l: Light, time: f32, look: u32) -> Vec<f32> {
 }
 
 /// Where labels go, four floats each: clip-space `x, y`, distance, and 1 if someone is there.
-/// Twelve desks, then the sign of the meeting room.
+/// Twelve desks, then the sign of the meeting room, and then you.
 @export("office_anchors")
 pub fn office_anchors(h: u64, mut out: [f32]) -> bool {
     let all = std.hot.try_with_box<Office, Vec<f32>>(h) { o =>
@@ -535,6 +629,10 @@ pub fn office_anchors(h: u64, mut out: [f32]) -> bool {
         }
         put(mut v, o.view.project(v3(MEET_X, GLASS_H + 0.12, GLASS_BACK)))
         v.push(1.0)
+        let you = o.stage.people[YOU.to_u64()]
+        let head = you.head_at()
+        put(mut v, o.view.project(v3(head.x, head.y + 0.34, head.z)))
+        v.push(if you.here { 1.0 } else { 0.0 })
         v
     } ?? return false
     copy_out(all, mut out)

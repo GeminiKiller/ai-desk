@@ -7,7 +7,7 @@
   let account = null;
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
   const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes', 'notebooks', 'calendar', 'asks'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], decor: ['decor'], settings: ['settings'] };
-  const WORDS = { chats: 'chats, notebooks and calendar', team: 'team and skills', company: 'handbook', decor: 'decoration and pets', settings: 'settings and notice' };
+  const WORDS = { chats: 'chats, notebooks and calendar', team: 'team and skills', company: 'handbook', decor: 'decoration, pets and how you look', settings: 'settings and notice' };
   const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', notebooks: {}, asks: [], calendar: { zone: [], jobs: [] }, about: '', sops: [], company: '', decor: { set: false }, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false, resume: false, ask: true } });
   const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
   const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5, ASKS = 6;
