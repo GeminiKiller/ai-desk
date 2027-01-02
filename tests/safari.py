@@ -176,8 +176,12 @@ try:
     # The names in one window, and what is along the bottom.
     click("#called")
     write('.names input[aria-label="Name of: The office"]', "Crumb Bakery")
+    print("typed:", run("return document.querySelector('.names input').value"))
     click("dialog button", "Save the names")
-    until("the office has its name", lambda: find("#called", "Crumb Bakery"))
+    if not until("the office has its name", lambda: find("#called", "Crumb Bakery")):
+        print("a window is open:", bool(find("dialog[open]")), "| it says:", run("return document.querySelector('dialog .wrong')?.textContent"),
+              "| the office has:", run("const x = new XMLHttpRequest(); x.open('GET', '/api/state', false); x.send(); return JSON.parse(x.responseText).settings.office"))
+    print("feeds opened again:", ask("POST", session + "/execute/async", {"script": "const done = arguments[0]; import('/app.js').then((m) => done(m.app.reopened), (e) => done(String(e)))", "args": []}))
     for what in ("job", "kanban", "files", "hire", "calendar", "book", "board", "settings"):
         if not find(f'#bar [data-do="{what}"]'):
             click("#more")

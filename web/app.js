@@ -79,8 +79,7 @@ async function start() {
 // Opens the feed first and reads the state second, so nothing that happens in between is lost.
 function listen() {
   return new Promise((ready) => {
-    const feed = new EventSource('/api/feed');
-    let early = [], live = false;
+    let early = [], live = false, feed = null;
     const load = async () => {
       live = false; early = [];
       const reply = await fetch('/api/state').catch(() => null);
@@ -95,9 +94,17 @@ function listen() {
       ready();
     };
     app.reload = load;
-    feed.onopen = load;
-    feed.onmessage = (m) => { const e = JSON.parse(m.data); if (live) hear(e); else early.push(e); };
-    feed.onerror = () => { if (app.state) $('closed').hidden = false; };
+    const open = () => {
+      feed = new EventSource('/api/feed');
+      feed.onopen = load;
+      feed.onmessage = (m) => { const e = JSON.parse(m.data); if (live) hear(e); else early.push(e); };
+      feed.onerror = () => { if (app.state) $('closed').hidden = false; };
+    };
+    open();
+    // A browser opens a feed again that breaks off, but not one that it closed for good. It can do
+    // that without saying so, and then the office would stand still.
+    app.reopened = 0;
+    setInterval(() => { if (feed.readyState === 2) { app.reopened++; open(); } }, 2000);
   });
 }
 
