@@ -173,15 +173,33 @@ try:
     print(run("return window.made.join(', ')"))
     shut()
 
-    # The names in one window, and what is along the bottom.
-    click("#called")
-    write('.names input[aria-label="Name of: The office"]', "Crumb Bakery")
-    print("typed:", run("return document.querySelector('.names input').value"))
-    click("dialog button", "Save the names")
-    if not until("the office has its name", lambda: find("#called", "Crumb Bakery")):
-        print("a window is open:", bool(find("dialog[open]")), "| it says:", run("return document.querySelector('dialog .wrong')?.textContent"),
-              "| the office has:", run("const x = new XMLHttpRequest(); x.open('GET', '/api/state', false); x.send(); return JSON.parse(x.responseText).settings.office"))
+    # The names in one window. Once in a while a name did not arrive right after a file was saved, so
+    # this is done several times, and the page writes down what it gets to see.
+    run("""window.seen = []; const note = (x) => window.seen.push(Math.round(performance.now()) + ' ' + x), ask = window.fetch;
+        for (const what of ['click', 'submit', 'keydown', 'focusin', 'blur']) window.addEventListener(what, (e) => note(what + ' ' + (e.key ?? (e.target.getAttribute?.('aria-label') || e.target.textContent || e.target.nodeName || 'window')).slice(0, 24)), true);
+        window.fetch = (...a) => { const answer = ask(...a); answer.then((r) => note(a[0] + ' ' + r.status), (e) => note(a[0] + ' ' + e)); return answer; };
+        window.addEventListener('unhandledrejection', (e) => note('wrong: ' + e.reason))""")
+    for turn in range(8):
+        name = f"Crumb Bakery {turn}" if turn < 7 else "Crumb Bakery"
+        click('#bar [data-do="files"]')
+        click(".cabinet button", "Sunday plan.md")
+        click("dialog button", "Save as")
+        click('.saveas [data-as="pptx"]')
+        until("it is saved", lambda: find(".saveas [role=status]", "Sunday plan.pptx"))
+        shut()
+        run("window.seen.length = 0")
+        click("#called")
+        write('.names input[aria-label="Name of: The office"]', name)
+        typed = run("return document.querySelector('.names input')?.value ?? 'no window'")
+        click("dialog button", "Save the names")
+        if not until(f"the office is called {name}", lambda: run("return document.querySelector('#called').textContent") == name):
+            print("  typed:", typed, "| a window is open:", bool(find("dialog[open]")), "| it says:", run("return document.querySelector('dialog .wrong')?.textContent"),
+                  "| the office has:", run("const x = new XMLHttpRequest(); x.open('GET', '/api/state', false); x.send(); return JSON.parse(x.responseText).settings.office"))
+            print("  seen:", " / ".join(run("return window.seen")))
+            run("document.querySelector('dialog')?.close()")
     print("feeds opened again:", ask("POST", session + "/execute/async", {"script": "const done = arguments[0]; import('/app.js').then((m) => done(m.app.reopened), (e) => done(String(e)))", "args": []}))
+
+    # What is along the bottom.
     for what in ("job", "kanban", "files", "hire", "calendar", "book", "board", "settings"):
         if not find(f'#bar [data-do="{what}"]'):
             click("#more")
