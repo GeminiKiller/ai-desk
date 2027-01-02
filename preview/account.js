@@ -11,7 +11,9 @@
 
 export const WHOLE = ['team', 'bench', 'skills', 'about', 'sops', 'company', 'decor', 'notes', 'spent'];
 const ROOM = 120_000, MOST = 200_000, ALL = 8_000_000, OLD = 90 * 864e5;
-const CAPS = { chat: 200, past: 40, log: 200, versions: 12, files: 60 };
+const CAPS = { chat: 200, past: 40, log: 200, versions: 12, files: 60, asks: 100 };
+// A change to a very long file stays in this browser.
+const fits = (a) => (a.text?.length ?? 0) <= 60_000;
 
 // The office as items. The time zone is missing, because it belongs to the device. The values are the objects of the office itself, not copies.
 export function apart(s) {
@@ -21,6 +23,7 @@ export function apart(s) {
   for (const r of s.calendar.jobs) all.set(`job/${r.id}`, r);
   for (const [who, lines] of Object.entries(s.chats)) for (const l of lines) all.set(`chat/${who}/${l.id}`, l);
   for (const [who, notes] of Object.entries(s.notebooks)) for (const n of notes) all.set(`book/${who}/${n.id}`, n);
+  for (const a of s.asks ?? []) if (fits(a)) all.set(`ask/${a.id}`, a);
   for (const t of s.plan) all.set(`plan/${t.id}`, t);
   for (const p of s.shelf) all.set(`past/${p.who}/${p.at}`, p);
   for (const p of s.papers ?? []) for (const v of p.all) if (v.text !== undefined) all.set(`file/${v.id}`, { path: p.path, v });
@@ -44,6 +47,7 @@ export function together(s, all) {
   for (const [who, lines] of Object.entries(s.chats)) s.chats[who] = lines.sort(early).slice(-CAPS.chat);
   s.notebooks = { ...empties(s.notebooks), ...lists('book') };
   for (const notes of Object.values(s.notebooks)) notes.sort(first);
+  s.asks = [...(s.asks ?? []).filter((a) => !fits(a)), ...values('ask')].sort(first).slice(-CAPS.asks);
   s.plan = values('plan').sort((a, b) => spot(a) - spot(b) || a.id - b.id);
   s.shelf = values('past').sort(early).slice(-CAPS.past);
   s.log = values('log').sort(early).slice(-CAPS.log);

@@ -15,7 +15,7 @@ const CLOTH = [0x2f7d6b, 0xdb5a42, 0xe7c25a, 0xf0a8a0, 0x9fc3cf, 0x274b6d, 0x6f5
 const ACCESS = [
   ['talk', 'Only talk', 'Sees nothing on this computer. You paste in what they need.'],
   ['read', 'Read the shared folder', 'Can open the files you put there, but not change them.'],
-  ['write', 'Read and change files there', 'Can also make and edit files in the shared folder.'],
+  ['write', 'Read and change files there', 'Can also make and edit files in the shared folder. Changes to a file that is already there wait for your yes, unless you turned that off in Settings.'],
   ['full', 'Run programs on this computer', 'Can do nearly anything you can, without asking first. Only for people who know what that means.'],
 ];
 

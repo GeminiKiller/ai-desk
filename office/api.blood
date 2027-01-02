@@ -24,6 +24,7 @@ priv const SHOWN_RULES: str = "sandbox allow-scripts allow-modals; default-src '
 
 @derive(std.Json) priv struct Say { to: str, text: str, spoken: bool = false, files: Vec<str> = [], words: str = "", fixes: u64 = 0 }
 @derive(std.Json) priv struct Back { path: str, version: u64 }
+@derive(std.Json) priv struct Decide { id: u64, yes: bool, sure: bool = false }
 @derive(std.Json) priv struct Paths { paths: Vec<str> }
 @derive(std.Json) priv struct Page { who: str, act: str, id: u64 = 0, text: str = "" }
 @derive(std.Json) priv struct Meet { text: str, who: Vec<str>, rounds: u64 = 1 }
@@ -120,7 +121,13 @@ priv fn show(req: http.Request) -> http.Response needs { Room, std.sys.Fs } {
     let path = plain(raw) ?? return gone
     if path.contains("\\") || path.contains(":") { return gone }
     for part in path.split("/") { if part.starts_with(".") { return gone } }
-    let version: Option<u64> = try std.num.parse_u64(req.param(1) ?? "")
+    let which = req.param(1) ?? ""
+    if which.starts_with("ask-") {
+        let id: Option<u64> = try std.num.parse_u64(which[4..which.len()].clone())
+        let bytes = Room.ask_copy(path, id ?? 0) ?? return gone
+        return http.Response.bytes(200, bytes).with_content_type(kind_of_file(path))
+    }
+    let version: Option<u64> = try std.num.parse_u64(which)
     if version is .Some(v) {
         if Room.copy_of(path, v) is .Some(bytes) { return http.Response.bytes(200, for_print(req, path, bytes)).with_content_type(kind_of_file(path)) }
     }
@@ -212,6 +219,7 @@ priv fn call(name: str, body: [u8], dir: str) -> str needs { Room, std.sys.Env, 
         "look" => { Room.look_round(); "" }
         "looked" => { let m = std.json.decode_bytes<Paths>(body) ?? return bad; Room.looked(m.paths); "" }
         "back" => { let m = std.json.decode_bytes<Back>(body) ?? return bad; Room.put_back(m.path, m.version) }
+        "decide" => { let m = std.json.decode_bytes<Decide>(body) ?? return bad; Room.decide(m.id, m.yes, m.sure) }
         "note" => { let m = std.json.decode_bytes<Page>(body) ?? return bad; Room.edit_book(m.act, m.who, m.id, m.text) }
         "open" => {
             let m = std.json.decode_bytes<Paths>(body) ?? return bad

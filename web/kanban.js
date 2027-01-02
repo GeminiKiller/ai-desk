@@ -5,6 +5,7 @@ import { el, icon, prose, plain, questionIn } from './kit.js';
 import { DOING } from './world.js';
 import { cost, answerBox, autoTick, people } from './plan.js';
 import { workOf } from './screens.js';
+import { asksLine, ofJob } from './change.js';
 import { badges, breakOf, breakWords, checkerOf, removeCards, runPanel, verdict, whenFields } from './run.js';
 
 const finger = matchMedia('(pointer: coarse)'), calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -109,7 +110,7 @@ export function boardView(app, leave) {
         badges(t), note && el('span', { class: 'kbnote' }, note)),
       up && t.state !== 'todo' && el('div', { class: 'kbtext' }, prose(app.chat.names(t.text))),
       t.state === 'doing' && el('p', { class: 'kblive' }, going(app, t)),
-      question && el('p', { class: 'asks' }, question), t.state === 'ready' && el('p', { class: 'kbready' }, `${p?.name ?? 'They'} has finished`), verdict(app, t, up),
+      question && el('p', { class: 'asks' }, question), t.state === 'ready' && el('p', { class: 'kbready' }, `${p?.name ?? 'They'} has finished`), verdict(app, t, up), asksLine(app, t),
       you && t.state === 'asks' && answerBox(app, t),
       acts.length > 0 && el('div', { class: 'kbacts' }, acts), up && inside(t));
   }
@@ -177,7 +178,7 @@ export function boardView(app, leave) {
         seen.add(t.id);
         // A card that has not changed stays as it is, with anything you were typing on it.
         const last = t.state === 'asks' && s().chats[t.who]?.at(-1)?.id, top = open === t.id && t.state === 'todo' && s().plan.find((x) => x.state === 'todo')?.id === t.id;
-        const key = JSON.stringify([t, app.known(t.who)?.name, app.known(t.who)?.looks, !!app.person(t.who), open === t.id, asking === t.id, last, top, t.state === 'todo' && open === t.id && s().team.map((p) => p.name), t.state !== 'todo' && since(t.moved)]);
+        const key = JSON.stringify([t, app.known(t.who)?.name, app.known(t.who)?.looks, !!app.person(t.who), open === t.id, asking === t.id, last, top, t.state === 'todo' && open === t.id && s().team.map((p) => p.name), t.state !== 'todo' && since(t.moved), ofJob(app, t).length]);
         if (nodes.get(t.id)?.key !== key) nodes.set(t.id, { key, node: card(t) });
         return nodes.get(t.id).node;
       }), ...(shown.length < mine.length ? [el('li', { class: 'kbrest' }, button(`Show all ${mine.length}`, () => { all = true; paint(); }, 'link'))] : []));

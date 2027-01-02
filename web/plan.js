@@ -4,6 +4,7 @@
 import { el, icon, prose, questionIn } from './kit.js';
 import { DOING } from './world.js';
 import { boardView } from './kanban.js';
+import { asksBar, asksDialog, asksLine, changeDialog, ofJob, waiting } from './change.js';
 import { badges, breakOf, breakWords, removeCards, runPanel, verdict } from './run.js';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -19,8 +20,8 @@ const GROUPS = [
 // The numbers on the card above the team.
 export function planCard(s) {
   const n = Object.fromEntries(GROUPS.map((g) => [g.id, s.plan.filter(g.of).length]));
-  const open = n.yours + n.todo + n.doing;
-  return { open, yours: n.yours, text: n.yours ? `${n.yours} ${n.yours === 1 ? 'needs' : 'need'} you` : s.run?.on ? 'Working by itself' : n.doing ? `${n.doing} being done` : n.todo ? `${n.todo} to start` : 'Nothing open' };
+  const open = n.yours + n.todo + n.doing, asks = waiting({ state: s }).length;
+  return { open, yours: n.yours + asks, text: asks ? `${plural(asks, 'change')} for your yes` : n.yours ? `${n.yours} ${n.yours === 1 ? 'needs' : 'need'} you` : s.run?.on ? 'Working by itself' : n.doing ? `${n.doing} being done` : n.todo ? `${n.todo} to start` : 'Nothing open' };
 }
 
 // What `ids` take from the AI plan, in words.
@@ -63,12 +64,12 @@ export function planDialog(app, view) {
 
 function kanbanDialog(app) {
   let board = null;
-  const on = { plan: () => board.plan(), office: () => board.paint(), work: () => board.live(), run: () => board.paint() };
+  const on = { asks: () => board.paint(), plan: () => board.plan(), office: () => board.paint(), work: () => board.live(), run: () => board.paint() };
   const closed = () => { for (const [n, fn] of Object.entries(on)) document.removeEventListener(n, fn); board.close(); };
   app.dialog((close) => {
     board = boardView(app, close);
     board.paint();
-    return el('div', { class: 'sheet board' }, el('div', { class: 'kbtop' }, el('h2', {}, 'Kanban board'), views(app, 'board'), el('p', {}, board.hint), board.button), board.node);
+    return el('div', { class: 'sheet board' }, el('div', { class: 'kbtop' }, el('h2', {}, 'Kanban board'), views(app, 'board'), el('p', {}, board.hint), board.button), asksBar(app), board.node);
   }, { wide: 'kanban', closed });
   for (const [n, fn] of Object.entries(on)) document.addEventListener(n, fn);
 }
@@ -99,7 +100,7 @@ function listDialog(app) {
       el('div', {},
         el('b', {}, you ? `A question for you${by ? `, from ${by}` : ''}` : `${p?.name ?? (t.who || 'Nobody yet')}${here || !t.who ? '' : ' has left'}`,
           t.state === 'asks' && !you && el('em', {}, 'needs your answer'), t.state === 'ready' && el('em', { class: 'good' }, 'has finished')),
-        prose(app.chat.names(t.text)), asks && el('p', { class: 'asks' }, asks), t.from && el('i', {}, `From the meeting: ${t.from}`), t.cal > 0 && el('i', {}, 'From the calendar'), badges(t), verdict(app, t, false),
+        prose(app.chat.names(t.text)), asks && el('p', { class: 'asks' }, asks), t.from && el('i', {}, `From the meeting: ${t.from}`), t.cal > 0 && el('i', {}, 'From the calendar'), badges(t), verdict(app, t, false), asksLine(app, t),
         you && t.state === 'asks' && answerBox(app, t)),
       el('div', { class: 'acts' }, buttons));
   }
@@ -112,7 +113,7 @@ function listDialog(app) {
       if (!todos.length) return null;
       const body = el('ul', { class: 'jobs' }, todos.map((t) => {
         // What has not changed stays as it is, with anything you were typing in it.
-        const key = JSON.stringify([t, app.known(t.who)?.name, !!app.person(t.who), t.state === 'asks' && s().chats[t.who]?.at(-1)?.id, t.state === 'todo' && s().team.map((p) => p.id)]);
+        const key = JSON.stringify([t, app.known(t.who)?.name, !!app.person(t.who), t.state === 'asks' && s().chats[t.who]?.at(-1)?.id, t.state === 'todo' && s().team.map((p) => p.id), ofJob(app, t).length]);
         if (!rows.has(key)) rows.set(key, row(t));
         seen.add(key);
         return rows.get(key);
@@ -141,14 +142,14 @@ function listDialog(app) {
     what.focus();
   } } }, what, who, el('button', { type: 'submit' }, icon('plus'), 'Add'));
 
-  const heard = () => { if (list.isConnected) paint(); else for (const n of ['plan', 'office', 'run']) document.removeEventListener(n, heard); };
+  const heard = () => { if (list.isConnected) paint(); else for (const n of ['plan', 'office', 'run', 'asks']) document.removeEventListener(n, heard); };
   app.dialog((close) => {
     shut = close;
     paint();
-    return el('div', { class: 'sheet todo' }, el('div', { class: 'kbtop' }, el('h2', {}, 'To do'), views(app, 'list'), run.button), run.node, add, el('button', { type: 'button', class: 'link lone', on: { click: () => app.go('calendar') } }, icon('date'), 'Something for every week, or for later? Put it on the calendar'), list,
+    return el('div', { class: 'sheet todo' }, el('div', { class: 'kbtop' }, el('h2', {}, 'To do'), views(app, 'list'), run.button), asksBar(app), run.node, add, el('button', { type: 'button', class: 'link lone', on: { click: () => app.go('calendar') } }, icon('date'), 'Something for every week, or for later? Put it on the calendar'), list,
       autoTick(app));
   }, { wide: true });
-  for (const n of ['plan', 'office', 'run']) document.addEventListener(n, heard);
+  for (const n of ['plan', 'office', 'run', 'asks']) document.addEventListener(n, heard);
 }
 
 // In someone's chat: the job from the list that is about them, and what you can do with it.
@@ -161,6 +162,8 @@ export function jobStrip(app, id) {
   const words = t && app.chat.names(t.text).replace(/^./, (c) => c.toUpperCase());
   const off = breakOf(app, id);
   if (off) return strip(breakWords(off), off.over ? 'Say when the team may go on.' : 'What you write now waits on their desk.', el('button', { type: 'button', on: { click: () => app.quiet('run', { act: 'wake' }) } }, off.over ? 'Go on' : 'Try now'));
+  const own = waiting(app, id);
+  if (own.length) return strip(`${p.name} wants to change ${own.length === 1 ? own[0].path : `${own.length} files`}`, own.length === 1 ? 'The file stays as it is until you say yes.' : 'The files stay as they are until you say yes.', el('button', { type: 'button', class: 'go', on: { click: () => (own.length === 1 ? changeDialog(app, own[0].id) : asksDialog(app)) } }, own.length === 1 ? 'See the change' : 'See them'));
   if (app.status(id).doing === DOING.asks) return strip(`${p.name} is waiting for your answer`, t?.state === 'asks' ? words : 'Write it below.', b('No answer needed', { act: 'leave', who: id }));
   if (t?.state === 'ready') return strip(`${p.name} has finished this`, words, b('Tick off', { act: 'done', ids: [t.id] }, 'go'));
   if (t?.state === 'doing') return strip('Working on', words);

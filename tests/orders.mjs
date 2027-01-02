@@ -43,6 +43,8 @@ const cases = {
   'ask someone to play with Kopi': 'pet | company | 1', 'have somebody look after the rabbit': 'pet | company | 3', 'play with the numbers': 'unsure | play with the numbers',
   'remove Kopi': 'never | pet | 1', 'let Kopi go': 'never | pet | 1', 'get rid of the dog': 'never | pet | 2', 'remove the last line': 'unsure | remove the last line', 'feed the fish': 'unsure | feed the fish',
   'ask Dot to feed the cat': 'talk | dot | Feed the cat',
+  // Changes that wait
+  'show me the changes': 'open | asks', 'what is waiting for me?': 'open | asks', 'open the waiting changes': 'open | asks', 'changes to the menu': 'unsure | changes to the menu',
   // Interns
   'hire an intern': 'intern', 'get another intern': 'intern', 'Find an intern for Bex.': 'intern | bex', 'get an intern for the writer': 'intern | dot', 'let Bex go': 'never | fire | bex',
   'end Bex\'s internship': 'never | fire | bex', 'ask Bex to get an intern': 'talk | bex | Get an intern',

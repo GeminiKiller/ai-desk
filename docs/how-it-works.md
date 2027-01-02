@@ -13,8 +13,8 @@ flowchart LR
 | Folder | What is in it |
 | --- | --- |
 | `world/` | The 3D office: shapes, light, people, walking, the looks, the things and the pets. Compiled to `web/office.wasm`. It has no network and no files, only numbers in and triangles out. |
-| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `names.js` changes names, `open.js` opens and closes the office and tells about a new version, `plan.js` shows the to-do list and `kanban.js` the same jobs as a board, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
-| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps it all on disk, `papers` watches the shared folder and keeps the versions, `notebook` holds what people remember about you, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `names` holds the rules for names, `start` opens the office when you sign in, `news` asks if there is a newer version, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
+| `web/` | The page. `world.js` talks to the WebAssembly, `gl.js` draws, `screens.js` paints what is on people's screens, `files.js` shows files and the filing cabinet, `change.js` shows a change that waits for your yes, `sources.js` shows where an answer comes from, `hand.js` takes in what you hand over, `notebook.js` shows what people remember, `job.js` gives out work and shows the first steps, `names.js` changes names, `open.js` opens and closes the office and tells about a new version, `plan.js` shows the to-do list and `kanban.js` the same jobs as a board, `decorate.js` changes the office, `sound.js` makes the music, the rest is chat and forms. |
+| `office/` | The server. `main` starts it, `api` answers the page, `room` holds the rules, `meeting` runs the meeting room, `plan` keeps the to-do list and the finished talks, `live` keeps it all on disk, `papers` watches the shared folder and keeps the versions, `asks` holds back changes until you say yes, `sources` finds out where the figures in an answer stand, `notebook` holds what people remember about you, `handbook` holds what the company does and its SOPs, `reset` goes back to the first day, `companies` lets another company move in, `names` holds the rules for names, `start` opens the office when you sign in, `news` asks if there is a newer version, `decor` checks how the office looks, `brains` runs the AIs, `stream` reads what they print, `prompt` writes their instructions. |
 | `team/`, `bench/`, `skills/` | The people and what they know. See [Making co-workers](co-workers.md). |
 | `companies/` | Ready-made companies, each with a team, SOPs and a text for the handbook, and one shelf of skills for all of them. See [A company](co-workers.md#a-company). |
 | `company/` | Made when you first start: the handbook. Git leaves it alone, because it is yours. |
@@ -58,7 +58,7 @@ On any other web host there is nothing to set up: without `window.claude` the br
 
 1. The page sends your message. The office files it and puts a job in the queue.
 2. One of four workers takes it. A person has one job at a time, and others carry on.
-3. The worker starts the AI in the shared folder, with a briefing: who they are, their notebook, the company handbook, the notice board, who else is there, their skills.
+3. The worker starts the AI in the shared folder, or in a copy of it for whoever may change files, with a briefing: who they are, their notebook, the company handbook, the notice board, who else is there, their skills.
 4. Words appear as they arrive. The office passes them on over a news feed (server-sent events).
 5. If the reply ends with lines such as `@otto: check the prices` or `@dot and @marlo: do this`, those people get a job each, at most three. When the last one has answered, the first person gets all the answers and finishes the reply. The people who were asked cannot pass work on again, so a question can't go round for ever.
 6. If the reply ends with `@you: which colour?`, the co-worker cannot go on without you. They keep a hand up until you write back or press "No answer needed", also after a restart. The briefing tells them to do what they can first, and never to use it out of politeness.
@@ -75,6 +75,31 @@ Your co-workers work in the shared folder, and the office watches it from outsid
 The page shows a file by its address, `/show/TICKET/VERSION/PATH`. The ticket is a random word, new each time the office starts. A web page that a co-worker made runs in a frame without rights: it cannot read the office, load anything from the internet or open windows. Word, Excel and PowerPoint files are unpacked in the page (`web/word.js`), and only their words and numbers are shown.
 
 A file you hand over is saved in the shared folder first. A name that is taken gets a number. The message then tells the co-worker the name, with the words of a Word, Excel or PowerPoint file, because the AIs cannot all open those. Somebody who may only talk gets words, and for a picture the office asks you first whether they may read files.
+
+### Ask me first
+
+A change to a file that is already there waits for your yes (`office/asks.blood`, and `bring_in` and `carry_out` in `office/live.blood`). This does not depend on what an AI promises:
+
+1. Whoever has `write` access works in a folder of their own, `.office/desks/NAME`. Before each job the office puts a copy of the shared folder there. Only files that changed are copied again.
+2. After the answer, the office compares that folder with what it put there. A new file goes into the shared folder at once. What was changed or thrown away goes to `.office/asks`, and the chat shows it with "Keep" and "No".
+3. "Keep" writes the new version into the shared folder, with the co-worker as the one who made it. If the file has changed since they worked on it, you get a word of caution first, and the newer version stays in the filing cabinet.
+4. After "No", they find the old file on their desk again, and hear it with your next message.
+5. If they change the same file again before you decided, only the newest change counts.
+6. Whoever checks a job looks at it on the desk of the person who did it, so they see the new version. Everyone else sees the old one until you say yes.
+
+What is compared on the page are lines and words (`web/change.js`): of web pages, Word, Excel and PowerPoint files only the words and numbers, not the looks. Pictures stand side by side. What does not fit on a desk, by `MAX_DESK`, or has no copy in the cabinet, by `MAX_COPY`, is left out, and the co-worker hears which files those are. Whoever has `full` access works in the shared folder itself and is not held back.
+
+### Where an answer comes from
+
+The office reads along with what the AI program does, and not with what the answer says about itself (`claude_line` and `Codex.ran` in `office/stream.blood`).
+
+1. Each file they open, each search, each web page and each program they run is a source of that answer, with the text that came back. What failed does not count, and neither does a file that they have only just written.
+2. `trace` in `office/sources.blood` takes each figure and each link in the answer and looks for it in those texts, in your message, in the chat, and in the briefing. `1,250.00`, `1250` and `1 250` are the same number. `1.250` counts as both 1250 and 1.25, because it can be either.
+3. Dates, times, list numbers, years around now and whole numbers up to twelve are left out, unless they are money or a percentage.
+4. Figures that somebody has seen before are kept in `.office/seen/NAME.tsv`, so an answer can lean on a file from last week. It goes with the chats when you reset those.
+5. Text files that came with the answer are looked through as well. Whoever checks a job hears which figures stand nowhere.
+
+What the office cannot know: whether the right figure was taken, and whether a sum is correct. With Codex, a web search does not always say what it found ([app server](https://learn.chatgpt.com/docs/app-server.md)). Then the page says that it could not compare.
 
 ### Saving as Word, Excel or PowerPoint
 

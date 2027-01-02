@@ -3,6 +3,7 @@
 import { el, icon, prose, save } from './kit.js';
 import { textOf, sheets, slides } from './word.js';
 import { saveAs } from './saveas.js';
+import { askCard, changeDialog, waiting } from './change.js';
 
 const KINDS = {
   page: ['Web page', ['html', 'htm']],
@@ -25,7 +26,7 @@ const kindName = (path) => KINDS[kindOf(path)]?.[0] ?? 'File';
 const opens = (path) => kindOf(path) !== 'other' && !['js', 'py', 'sh', 'css', 'log', 'yml', 'yaml', 'ini', 'sql', 'ogg', 'webm', 'markdown'].includes(endingOf(path));
 
 export const size = (n) => (n < 1000 ? `${n}\u00a0bytes` : n < 999500 ? `${Math.round(n / 1000)}\u00a0KB` : `${(n / 1e6).toFixed(1)}\u00a0MB`);
-const when = (at) => {
+export const when = (at) => {
   const d = new Date(at), day = (t) => new Date(t).toDateString(), time = d.toLocaleTimeString([], { timeStyle: 'short' });
   return day(at) === day(Date.now()) ? `today at ${time}` : day(at) === day(Date.now() - 864e5) ? `yesterday at ${time}` : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 };
@@ -58,9 +59,9 @@ export function fileCards(app, docs, mine = false, said = '') {
   if (!docs?.length) return null;
   docs = mine ? docs : [...docs].sort((a, b) => worth(a.path, said) - worth(b.path, said));
   const shown = docs.slice(0, 6), rest = docs.length - shown.length;
-  return el('div', { class: 'papers' }, shown.map((d) => (d.act === 'gone'
+  return el('div', { class: 'papers' }, shown.map((d) => (d.act === 'asks' ? askCard(app, d) : d.act === 'gone'
     ? el('p', { class: 'gone' }, `Took ${nameOf(d.path)} away. You can bring it back from the filing cabinet.`)
-    : el('button', { type: 'button', class: 'sheetcard', title: d.path, on: { click: () => paperDialog(app, d.path, { set: docs.filter((x) => x.act !== 'gone').map((x) => x.path) }) } },
+    : el('button', { type: 'button', class: 'sheetcard', title: d.path, on: { click: () => paperDialog(app, d.path, { set: docs.filter((x) => x.act !== 'gone' && x.act !== 'asks').map((x) => x.path) }) } },
       sheetIcon(d.path), el('span', {}, el('b', {}, nameOf(d.path)), el('i', {}, mine ? kindName(d.path) : `${kindName(d.path)}, ${d.act === 'changed' ? 'changed' : 'new'}`))))),
   rest > 0 && el('button', { type: 'button', class: 'link', on: { click: () => cabinetDialog(app) } }, `and ${rest} more`));
 }
@@ -101,7 +102,7 @@ function table(rows) {
 
 // What a file looks like, as far as the page can show it. The bytes of a picture and a web page are
 // never put in the page itself: a web page runs in a box of its own.
-async function face(app, path, version) {
+export async function face(app, path, version) {
   const kind = kindOf(path), url = address(app, path, version);
   const get = async () => { const r = await fetch(url); if (!r.ok) throw new Error(r.status === 413 ? 'This file is too big to show here.' : 'This file is not in the shared folder any more.'); return r; };
   const apart = (text) => el('p', { class: 'aside' }, text);
@@ -168,6 +169,7 @@ export async function paperDialog(app, path, { set = [path], version = null } = 
   app.dialog((shut) => el('div', { class: 'sheet viewer' },
     el('div', { class: 'top' }, sheetIcon(path), el('div', {}, el('h2', {}, nameOf(path)), el('p', {}, gone && !version ? 'Not in the shared folder any more.' : dated(now))),
       set.length > 1 && i >= 0 && el('div', { class: 'turn' }, el('button', { type: 'button', 'aria-label': 'The one before', disabled: i === 0, on: { click: () => go(set[i - 1]) } }, icon('back')), el('span', {}, `${i + 1} of ${set.length}`), el('button', { type: 'button', 'aria-label': 'The next one', disabled: i === set.length - 1, on: { click: () => go(set[i + 1]) } }, icon('next')))),
+    !old && waiting(app).filter((a) => a.path === path).map((a) => el('p', { class: 'careful' }, el('b', {}, `${app.known(a.who)?.name ?? 'Someone'} wants to ${a.act === 'gone' ? 'take this file away' : 'change this file'}. `), el('button', { type: 'button', class: 'link', on: { click: () => changeDialog(app, a.id) } }, a.act === 'gone' ? 'Decide' : 'See the change'))),
     old && el('p', { class: 'careful' }, el('b', {}, gone && !version ? 'This file was taken away. ' : 'This is an earlier version. '), now.kept ? 'Nothing changes until you put it back.' : 'Choose a version to look at it.'),
     body,
     earlier,
@@ -202,7 +204,7 @@ export function cabinetDialog(app, { who = '' } = {}) {
     const row = (p) => {
       const v = p.all.at(-1), maker = app.person(v.who), deep = p.path.includes('/') && p.path.slice(0, p.path.lastIndexOf('/'));
       return el('li', {}, el('button', { type: 'button', on: { click: () => paperDialog(app, p.path, { version: v.act === 'gone' ? p.all.findLast((x) => x.kept)?.id : null }) } },
-        sheetIcon(p.path), el('span', {}, el('b', {}, nameOf(p.path), p.fresh && el('em', {}, 'new')), el('i', {}, [deep && `In ${deep}`, `${deed(app, v)}, ${when(v.at)}`, v.size > 0 && size(v.size), p.all.length > 1 && `${p.all.length} versions`].filter(Boolean).join(' · '))), maker ? app.face(maker, 64) : ''));
+        sheetIcon(p.path), el('span', {}, el('b', {}, nameOf(p.path), waiting(app).some((a) => a.path === p.path) ? el('em', {}, 'change waits') : p.fresh && el('em', {}, 'new')), el('i', {}, [deep && `In ${deep}`, `${deed(app, v)}, ${when(v.at)}`, v.size > 0 && size(v.size), p.all.length > 1 && `${p.all.length} versions`].filter(Boolean).join(' · '))), maker ? app.face(maker, 64) : ''));
     };
     list.replaceChildren(...here.slice(0, 200).map(row), ...(gone.length ? [el('li', { class: 'gone' }, el('details', {}, el('summary', {}, `Taken away (${gone.length})`), el('ul', { class: 'cabinet' }, gone.slice(0, 100).map(row))))] : []));
     if (!found.length) list.replaceChildren(el('li', { class: 'none' }, papers.length ? 'Nothing by that name.' : 'The cabinet is empty. Ask someone for a page, a letter or a table, or put in a file of your own.'));

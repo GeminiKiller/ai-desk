@@ -223,27 +223,28 @@ pub fn State.hand_in(mut s: State, id: u64, me: Coworker, at: u64) -> Vec<(str, 
     if t.checker.is_empty() || t.checker == me.id { s.hand_over(id, t.verdict, t.fine, at); return out }
     let c = s.person(t.checker) ?? { s.unchecked(id, "Whoever should check this is not here any more.", at); return out }
     if !s.fits(if s.costs(c) { 1 } else { 0 }, at) { s.unchecked(id, s.over_limit(), at); return out }
-    let (words, files) = s.work_on(t)
+    let (words, files, odd) = s.work_on(t)
     out.push((c.id.clone(), s.say(c.id, me.id, "${me.name} asked: Please check this before ${s.boss_name()} sees it.\n\n${t.text}", "ask", at)))
     s.tell("\"kind\":\"visit\",\"who\":${js(me.id)},\"to\":${js(c.id)}")
-    let _ = s.queue(c.id, check_text(me, t.text, words, files, s.boss_name(), c.access != "talk", if t.again == 0 { "" } else { t.verdict }), .Check, id)
+    let _ = s.queue(c.id, check_text(me, t.text, words, files, s.boss_name(), c.access != "talk", if t.again == 0 { "" } else { t.verdict }, s.has_open(me.id), odd), .Check, id)
     out
 }
 
-/// What somebody gave for a card, and the files that came of it.
-priv fn State.work_on(s: State, t: Todo) -> (str, Vec<str>) {
+/// What somebody gave for a card, the files that came of it, and the figures in it that stand nowhere.
+priv fn State.work_on(s: State, t: Todo) -> (str, Vec<str>, Vec<str>) {
     let words = ""
+    let odd: Vec<str> = []
     let files: Vec<str> = []
     for c in s.chats {
         if c.who != t.who { continue }
         for l in c.lines {
             if l.at < t.began { continue }
-            if l.who == t.who && l.kind == "say" { words = l.text.clone() }
+            if l.who == t.who && l.kind == "say" { words = l.text.clone(); odd = if l.traced { loose(l.figures) } else { [] } }
             for d in l.files { if d.act != "given" && !files.contains(d.path) { files.push(d.path.clone()) } }
         }
     }
     if words.len() > MAX_CHECKED { words = "${words[0..words.floor_char_boundary(MAX_CHECKED)]}\n\n(The rest is left out here, because it is very long.)" }
-    (words, files)
+    (words, files, odd)
 }
 
 /// The card is yours to look at now.

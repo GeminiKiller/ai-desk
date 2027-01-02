@@ -10,8 +10,10 @@ namespace office
 @derive(std.Json, std.Eq, std.Show)
 pub struct Doc {
     pub path: str,
-    /// `made`, `changed`, `given`, `back`, `gone`, or `found` for what was there before the office.
+    /// `made`, `changed`, `given`, `back`, `gone`, or `found` for what was there before the office. In a
+    /// chat also `asks`, for a change that waits for your yes, with the number of that [[Ask]].
     pub act: str,
+    pub ask: u64 = 0,
 }
 
 @derive(std.Json)
@@ -147,7 +149,7 @@ priv fn Cabinet.newest(c: Cabinet, i: u64) -> Option<Version> {
 }
 
 /// Numbers come from the clock, so that two lists never hand out the same one.
-priv fn Cabinet.number(mut c: Cabinet, at: u64) -> u64 {
+pub fn Cabinet.number(mut c: Cabinet, at: u64) -> u64 {
     c.last = if at > c.last { at } else { c.last + 1 }
     c.last
 }
@@ -222,6 +224,13 @@ pub fn Cabinet.miss(mut c: Cabinet, home: str, here: Set<str>, by: Looker) -> Ve
     out
 }
 
+/// The newest version of every file that is there and has a copy, with its size.
+pub fn Cabinet.bases(c: Cabinet) -> Map<str, (u64, u64)> {
+    let out = Map.new<str, (u64, u64)>()
+    for i in 0..c.papers.len() { if c.newest(i) is .Some(v) { if v.kept { out.insert(c.papers[i].path.clone(), (v.id, v.size)) } } }
+    out
+}
+
 /// What the page shows without being asked: the newest files, newest first, as JSON.
 pub fn Cabinet.cards(c: Cabinet) -> str {
     let out: Vec<Card> = []
@@ -292,7 +301,8 @@ pub fn Cabinet.give(mut c: Cabinet, home: str, folder: str, name: str, bytes: Ve
     ("There are too many files called $clean already.", "")
 }
 
-priv fn Cabinet.write(mut c: Cabinet, home: str, folder: str, path: str, bytes: Vec<u8>, act: str, at: u64) -> bool needs { std.sys.Fs } {
+/// Puts a file by `who` in the shared folder. Returns whether that worked.
+pub fn Cabinet.write(mut c: Cabinet, home: str, folder: str, path: str, bytes: Vec<u8>, act: str, at: u64, who: str = "you") -> bool needs { std.sys.Fs } {
     let slash: Option<u64> = try path.rfind("/")
     if slash is .Some(cut) { let _: Option<()> = try std.sys.Fs.make_dir_all("$folder/${path[0..cut]}") }
     let done: Option<()> = try std.sys.Fs.write("$folder/$path", bytes)
@@ -302,7 +312,16 @@ priv fn Cabinet.write(mut c: Cabinet, home: str, folder: str, path: str, bytes: 
     let id = c.number(at)
     let kept = bytes.len() <= MAX_COPY
     if kept { let copied: Option<()> = try std.sys.Fs.write(std.path.join(home, "$id"), bytes); kept = copied is .Some(_) }
-    c.add(home, path, Version { id, at, who: "you", act: act.clone(), size: bytes.len(), kept, stamp })
+    c.add(home, path, Version { id, at, who: who.clone(), act: act.clone(), size: bytes.len(), kept, stamp })
+    true
+}
+
+/// Takes a file out of the shared folder, as `who` wanted. The cabinet keeps it.
+pub fn Cabinet.take_away(mut c: Cabinet, home: str, folder: str, path: str, at: u64, who: str) -> bool needs { std.sys.Fs } {
+    let done: Option<()> = try std.sys.Fs.remove("$folder/$path")
+    if done is .None && (std.sys.Fs.exists("$folder/$path") ?? true) { return false }
+    let id = c.number(at)
+    c.add(home, path, Version { id, at, who: who.clone(), act: "gone", size: 0, kept: false, stamp: 0 })
     true
 }
 

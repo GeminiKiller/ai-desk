@@ -10,7 +10,7 @@ pub struct Handoff { pub to: str, pub ask: str }
 
 /// The system prompt for `c`: who they are, how the office works, the company handbook, who else is
 /// there, their skills.
-pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str, notebook: str = "", office: str = "", may_ask: bool = false) -> str {
+pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str, sops: Vec<Sop>, boss: str, notice: str, notes: str, notebook: str = "", office: str = "", may_ask: bool = false, desk: bool = false) -> str {
     let person = if boss.is_empty() { "the person who runs the office" } else { boss }
     let place = if office.is_empty() { "a small office" } else { "a small office called $office" }
     let before = if c.was.len() == 0 { "" } else { "Your name used to be ${std.text.join(c.was, ", then ")}. Where a message, a note or an SOP says that, it means you. " }
@@ -18,9 +18,9 @@ pub fn briefing(c: Coworker, team: Vec<Coworker>, skills: Vec<Skill>, about: str
     out = "${out}You are talking with $person, who sees you at your desk in a 3D office and reads your replies in a chat panel. "
     out = "${out}Talk like a co-worker, not a manual: plain words, short paragraphs, and only as long as the question needs. "
     out = "${out}Stay in character without acting it out. No stage directions. "
-    out = "${out}If you are unsure, say so. Never say you did, read or tested something unless you did.\n\n"
+    out = "${out}If you are unsure, say so. Never say you did, read or tested something unless you did. Say where a fact or a figure comes from: the file, the web page, or that you know it from memory or worked it out yourself. The office marks figures that stand in nothing you opened.\n\n"
     out = "${out}When you cannot go on until $person decides or tells you something, do what you can first. Then end your reply with one line that starts with @you: and your question. That raises your hand in the office, so do it only when you are really waiting for the answer. Never do it to be polite, or to offer more help.\n\n"
-    out = "${out}${reach(c)}\n"
+    out = "${out}${reach(c, if desk { person } else { "" })}\n"
     out = "$out${handbook_text(c, team, about, sops, person)}"
     if !notice.trim().is_empty() { out = "${out}\n# On the notice board\n\n$person wrote this for the whole team. Keep to it.\n\n${notice.trim()}\n" }
     if !notes.is_empty() { out = "${out}\n# Notes from the last meeting\n\nThe team decided this. Keep to it, unless $person says something else now.\n\n$notes\n" }
@@ -51,12 +51,13 @@ priv const SAVING: str = "When you make something to keep, print or use, save it
 /// web/saveas.js), better than a co-worker can without those programs.
 priv const TURNS: str = "For Word, Excel or PowerPoint, you need no such file yourself: the button \"Save as ...\" under your answer makes one from what is in the answer, with real headings, tables and numbers. The window of a .md, .html or .csv file has the same button for that file. So write proper headings and tables, and when they want such a file, name the button that stands by your finished work. In an answer, put a letter or report between two lines of ---, apart from what you say about it, and only that goes into the file. Slides: one ## heading for each slide, as a whole sentence, under it up to five short lines or one small table, and then a line that starts with \"Notes:\" for what the speaker says."
 
-/// What the co-worker can touch, in words that match what the server lets through.
-priv fn reach(c: Coworker) -> str {
+/// What the co-worker can touch, in words that match what the server lets through. `asks` is who has to
+/// say yes before a file that is already there changes, or nothing.
+priv fn reach(c: Coworker, asks: str) -> str {
     let web = if c.web { " You can search the web. Give the link for anything you found there." } else { "" }
     let files = match c.access {
         "talk" => "You cannot open files. Ask for the text if you need to see something. $TURNS",
-        "write" => "The current folder is the office's shared folder. You can read it, and create and change files in it. $SAVING Say which files you touched.",
+        "write" => if !asks.is_empty() { "The current folder is your copy of the office's shared folder. You can read it, and create and change files in it. A new file goes into the shared folder as soon as you have finished. A change to a file that was there already, or throwing it away, waits until $asks has seen it and said yes. The office asks for that by itself, so do not ask for permission. Change the file itself, never put a second version beside it, and say in your reply what you changed and why. $SAVING" } else { "The current folder is the office's shared folder. You can read it, and create and change files in it. $SAVING Say which files you touched." },
         "full" => "The current folder is the office's shared folder. You can read and change files in it and run commands. $SAVING Say what you changed and what you ran.",
         _ => "The current folder is the office's shared folder. You can read what is in it, but not change it. $TURNS",
     }
@@ -169,9 +170,10 @@ pub fn fix_text(text: str, about: str, writes: bool) -> str {
 
 /// What the one who checks hears about a colleague's work. `before` is what they said last time, if
 /// they sent it back.
-pub fn check_text(from: Coworker, ask: str, answer: str, files: Vec<str>, boss: str, reads: bool, before: str) -> str {
+pub fn check_text(from: Coworker, ask: str, answer: str, files: Vec<str>, boss: str, reads: bool, before: str, waits: bool = false, loose: Vec<str> = []) -> str {
     let out = "${from.name} (${from.role}) has done a job for $boss. You check it before $boss sees it.\n\n# The job\n\n$ask\n\n# What ${from.name} gave\n\n${if answer.is_empty() { "Nothing in words." } else { answer }}\n\n"
-    if files.len() > 0 { out = "${out}Files that came with it, in the shared folder: ${std.text.join(files, ", ")}. ${if reads { "Open them and look at what is really in them." } else { "You cannot open files here, so say that you have not seen them." }}\n\n" }
+    if files.len() > 0 { out = "${out}Files that came with it, in the shared folder: ${std.text.join(files, ", ")}. ${if reads { "Open them and look at what is really in them." } else { "You cannot open files here, so say that you have not seen them." }}${if waits && reads { " Changes to files that were there already still wait for a yes from $boss. You see the files as they would be after that." } else { "" }}\n\n" }
+    if loose.len() > 0 { out = "${out}# What the office could not find\n\nThese stand in nothing that ${from.name} opened or was told: ${std.text.join(loose, ", ")}. They may be worked out or known from memory, or wrong. Work them out again, or find where they come from, and say which ones you could not confirm.\n\n" }
     if !before.is_empty() { out = "${out}# What you said last time\n\n$before\n\nSee whether that is right now. Raise something new only if it is a real mistake.\n\n" }
     out = "${out}# Your check\n\nLook for what would cost or embarrass $boss: something asked for that is missing, a number that does not add up, a fact without a source, a claim that the files do not bear out. Work it out again yourself where you can, and trust nothing because it sounds good. Taste is no reason to send work back. Do not repair it, and do not change any file.\n\n"
     "${out}Begin your answer with one of these two lines, and nothing before it:\n@fine\n@again: what has to change, in one to three sentences\n\nAfter that line, say in 80 words at most what you checked and how, and what you could not check. If you could not check something that matters, it is not fine."

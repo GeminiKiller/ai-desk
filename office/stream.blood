@@ -35,6 +35,14 @@ pub struct Answer {
     pub paid: u32 = 0,
     /// What happened to the shared folder meanwhile. The office fills this in.
     pub files: Vec<Doc> = [],
+    /// What was opened, looked up and run for it, and what stood there. `traced` if the AI program says so.
+    pub traced: bool = false,
+    pub sources: Vec<Source> = [],
+    pub heard: Vec<Heard> = [],
+    /// What is being opened right now, each under the number of the call.
+    pub calls: Vec<(str, Source)> = [],
+    /// Where its figures stand. The office works this out.
+    pub figures: Vec<Figure> = [],
 }
 
 /// One line of `claude -p --output-format stream-json`.
@@ -51,7 +59,7 @@ priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails
     // Lines from subagents carry the call they belong to. Only the co-worker's own words count.
     if root.opt_str("parent_tool_use_id")? is .Some(_) { return }
     if kind == "system" {
-        if root.str_or("subtype", "")? == "init" { a.session = root.str_or("session_id", "")? }
+        if root.str_or("subtype", "")? == "init" { a.session = root.str_or("session_id", "")?; a.traced = true }
     } else if kind == "stream_event" {
         let event = root.field("event")?
         let what = event.str_or("type", "")?
@@ -77,6 +85,27 @@ priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails
                 if !path.is_empty() && !a.touched.contains(path) { a.touched.push(path) }
             }
             beats.push(Beat.Step { text: tool_step(part.str_or("name", "")?, input)? })
+            // What they wrote just now proves nothing when they read it again.
+            if source_of(part.str_or("name", "")?, input)? is .Some(src) { if src.kind != "file" || !a.touched.contains(src.name) { a.calls.push((part.str_or("id", "")?, src)) } }
+        }
+    } else if kind == "user" {
+        let content = root.field("message")?.field("content")?
+        if !(content.kind()? is .Array) { return }
+        while content.next_elem()? is .Some(part) {
+            if part.str_or("type", "")? != "tool_result" { continue }
+            let id = part.str_or("tool_use_id", "")?
+            for i in 0..a.calls.len() {
+                let (known, src) = a.calls[i].clone()
+                if known != id { continue }
+                let _: Option<(str, Source)> = try a.calls.remove(i)
+                // What could not be opened is no source.
+                if part.bool_or("is_error", false)? { break }
+                let (text, seen) = words_of(part)?
+                if seen { src.blind = true }
+                if src.kind == "web" && root.opt_field("tool_use_result")? is .Some(more) { src.links = links_found(more)? }
+                a.hear(src, if src.kind == "file" { without_places(without_lines(text)) } else if src.kind == "look" { without_places(text) } else { text })
+                break
+            }
         }
     } else if kind == "rate_limit_event" {
         // Comes with every answer on a plan. Only what is understood is used.
@@ -102,6 +131,68 @@ priv fn Answer.read_claude(mut a: Answer, line: str, mut beats: Vec<Beat>) fails
         } else if !result.trim().is_empty() {
             a.text = result
         }
+    }
+}
+
+/// Keeps a source, and what it says. What is a picture or a PDF comes to the AI as something to look at.
+pub fn Answer.hear(mut a: Answer, src: Source, text: str) {
+    add_source(mut a.sources, src)
+    let used: u64 = 0
+    for h in a.heard { used += h.text.len() }
+    if src.blind || text.trim().is_empty() || used >= MAX_HEARD { return }
+    let most = MAX_HEARD - used
+    a.heard.push(Heard { kind: src.kind.clone(), name: src.name.clone(), text: if text.len() > most { text[0..text.floor_char_boundary(most)].clone() } else { text.clone() } })
+}
+
+/// What a tool opens or looks up, if it does that.
+priv fn source_of(name: str, input: std.json.Cursor) -> Option<Source> fails { std.json.Bad } {
+    match name {
+        "Read" => { let path = input.str_or("file_path", "")?; .Some(Source { kind: "file", name: path, blind: is_seen(path) }) }
+        "Grep" => {
+            // A search in one file is a look at that file.
+            let path = input.str_or("path", "")?
+            if ending(path).is_empty() { .Some(Source { kind: "look", name: input.str_or("pattern", "")? }) } else { .Some(Source { kind: "file", name: path }) }
+        }
+        "WebSearch" => .Some(Source { kind: "web", name: input.str_or("query", "")? })
+        "WebFetch" => .Some(Source { kind: "page", name: input.str_or("url", "")? })
+        "Bash" | "PowerShell" => .Some(Source { kind: "ran", name: short(input.str_or("command", "")?) })
+        _ => .None
+    }
+}
+
+/// Files that an AI looks at instead of reading their text.
+priv fn is_seen(path: str) -> bool { ending(path) is "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "pdf" }
+
+/// The text that came back from a tool, and whether there was a picture with it.
+priv fn words_of(part: std.json.Cursor) -> (str, bool) fails { std.json.Bad } {
+    let content = part.opt_field("content")? ?? return ("", false)
+    if content.kind()? is .Str { return (content.as_str()?, false) }
+    if !(content.kind()? is .Array) { return ("", false) }
+    let out: Vec<str> = []
+    let seen = false
+    while content.next_elem()? is .Some(one) {
+        match one.str_or("type", "")? { "text" => out.push(one.str_or("text", "")?), "image" | "document" => seen = true, _ => {} }
+    }
+    (std.text.join(out, "\n"), seen)
+}
+
+/// The pages in the result of a search, wherever they stand in it.
+priv fn links_found(all: std.json.Cursor) -> Vec<Link> fails { std.json.Bad } {
+    let out: Vec<Link> = []
+    gather(all, 0, mut out)?
+    out
+}
+
+priv fn gather(c: std.json.Cursor, deep: u32, mut out: Vec<Link>) fails { std.json.Bad } {
+    if deep > 6 || out.len() >= MAX_LINKS { return }
+    let c = c
+    if c.kind()? is .Array { while c.next_elem()? is .Some(one) { gather(one, deep + 1, mut out)? } } else if c.kind()? is .Object {
+        let url = if c.opt_field("url")? is .Some(u) { if u.kind()? is .Str { u.as_str()? } else { "" } } else { "" }
+        if url.starts_with("http") {
+            let title = if c.opt_field("title")? is .Some(t) { if t.kind()? is .Str { t.as_str()? } else { "" } } else { "" }
+            let link = Link { title: short(title), url }
+            if !out.contains(link) { out.push(link) }
+        } else { while c.next_field()? is .Some(f) { gather(f.value, deep + 1, mut out)? } }
     }
 }
 
@@ -279,6 +370,7 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
                 return ""
             }
             c.answer.session = got.field("thread")?.str_or("id", "")?
+            c.answer.traced = true
             c.stage = .Turn
             let more = ""
             for p in c.pictures { more = "$more,{\"type\":\"localImage\",\"path\":${js(p)}}" }
@@ -314,6 +406,19 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
         if kind == "agentMessage" {
             let whole = item.str_or("text", "")?
             if !whole.is_empty() { c.answer.text = whole }
+        } else if kind == "commandExecution" {
+            c.ran(item)?
+        } else if kind == "webSearch" {
+            let action = item.opt_field("action")?
+            let url = if action is .Some(x) { x.opt_str("url")? ?? "" } else { "" }
+            let results = item.opt_field("results")?
+            let links: Vec<Link> = if results is .Some(all) { links_found(all)? } else { [] }
+            let text = if results is .Some(all) { std.bytes.to_str(all.raw()?) ?? "" } else { "" }
+            // Without the results, nobody but the AI knows what it found.
+            let src = if url.is_empty() { Source { kind: "web", name: item.str_or("query", "")?, links, blind: text.len() < 3 } } else { Source { kind: "page", name: url, blind: text.len() < 3 } }
+            c.answer.hear(src, text)
+        } else if kind == "imageView" {
+            c.answer.hear(Source { kind: "file", name: item.str_or("path", "")?, blind: true }, "")
         } else if kind == "fileChange" {
             if item.get_field("changes")? is .Some(list) {
                 let changes = list
@@ -350,6 +455,24 @@ priv fn Codex.read(mut c: Codex, line: str, mut beats: Vec<Beat>) -> str fails {
         c.stage = .Done
     }
     ""
+}
+
+/// Codex reads files with commands, and says which command was for what.
+priv fn Codex.ran(mut c: Codex, item: std.json.Cursor) fails { std.json.Bad } {
+    if item.opt_field("exitCode")? is .Some(code) { if (code.as_i64() ?? 1) != 0 { return } }
+    let all: Vec<Source> = []
+    if item.opt_field("commandActions")? is .Some(list) {
+        let actions = list
+        while actions.next_elem()? is .Some(one) {
+            let what = one.str_or("type", "")?
+            if what == "read" { let path = one.opt_str("path")? ?? one.str_or("name", "")?; all.push(Source { kind: "file", name: path }) }
+            else if what == "search" { all.push(Source { kind: "look", name: one.opt_str("query")? ?? "" }) }
+            else if what == "unknown" && c.access == "full" { all.push(Source { kind: "ran", name: short(one.str_or("command", "")?) }) }
+        }
+    }
+    let text = item.opt_str("aggregatedOutput")? ?? ""
+    if all.len() == 0 { all.push(Source { kind: if c.access == "full" { "ran" } else { "look" }, name: if c.access == "full" { short(item.str_or("command", "")?) } else { "" } }) }
+    for i in 0..all.len() { if i == 0 { c.answer.hear(all[0], if all[0].kind == "look" { without_places(text) } else { text }) } else { add_source(mut c.answer.sources, all[i]) } }
 }
 
 /// Whether the error is about the plan. It can be used again when the last full part of it resets.
@@ -403,6 +526,42 @@ test "a signed-out Claude says what to do" {
     let _ = a.claude_line("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Not logged in \\u00b7 Please run /login\",\"session_id\":\"s\"}")
     assert a.trouble.contains("signed in")
     assert a.claude_line("not json").len() == 0
+}
+
+test "what Claude opens is a source, and what it just wrote is none" {
+    let a = Answer {}
+    for line in [
+        "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"1\",\"name\":\"Read\",\"input\":{\"file_path\":\"/w/prices.txt\"}}]}}",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"1\",\"content\":\"1\\tRye 6.50\\n2\\tBun 3.10\"}]}}",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"2\",\"name\":\"Read\",\"input\":{\"file_path\":\"/w/gone.txt\"}}]}}",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"2\",\"content\":\"No such file\",\"is_error\":true}]}}",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"3\",\"name\":\"WebSearch\",\"input\":{\"query\":\"flour\"}}]}}",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"3\",\"content\":\"Flour costs 1.10\"}]},\"tool_use_result\":{\"query\":\"flour\",\"results\":[{\"content\":[{\"title\":\"Flour\",\"url\":\"https://a.org/f\"}]},\"Flour costs 1.10\"]}}",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"4\",\"name\":\"Write\",\"input\":{\"file_path\":\"/w/new.md\"}}]}}",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"4\",\"content\":\"ok\"}]}}",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"5\",\"name\":\"Read\",\"input\":{\"file_path\":\"/w/new.md\"}}]}}",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"5\",\"content\":\"1\\tInvented 99\"}]}}",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"6\",\"name\":\"Grep\",\"input\":{\"pattern\":\"Soup\"}}]}}",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"6\",\"content\":\"menu.md:12:Soup 4.50\"}]}}",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"7\",\"name\":\"Read\",\"input\":{\"file_path\":\"/w/shop.png\"}}]}}",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"7\",\"content\":[{\"type\":\"image\",\"source\":{}}]}]}}",
+    ] { let _ = a.claude_line(line) }
+    assert a.traced && a.sources.len() == 4 && a.heard.len() == 3
+    assert a.sources[0].name == "/w/prices.txt" && a.heard[0].text == "Rye 6.50\nBun 3.10"
+    assert a.sources[1].links == [Link { title: "Flour", url: "https://a.org/f" }] && a.heard[2].text == "Soup 4.50" && a.sources[3].blind
+}
+
+test "what Codex read with a command is a source" {
+    let c = Codex.new(Coworker.parse("bex", "---\naccess: read\n---\n"), "/opt/codex", "/work", "You are Bex.", "Hi", "", "")
+    for line in [
+        "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"commandExecution\",\"id\":\"1\",\"command\":\"cat prices.txt\",\"exitCode\":0,\"status\":\"completed\",\"commandActions\":[{\"type\":\"read\",\"command\":\"cat prices.txt\",\"name\":\"prices.txt\",\"path\":\"/work/prices.txt\"}],\"aggregatedOutput\":\"Rye 6.50\"}}}",
+        "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"commandExecution\",\"id\":\"2\",\"command\":\"cat no.txt\",\"exitCode\":1,\"status\":\"failed\",\"commandActions\":[{\"type\":\"read\",\"command\":\"cat no.txt\",\"name\":\"no.txt\",\"path\":\"/work/no.txt\"}],\"aggregatedOutput\":\"no\"}}}",
+        "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"webSearch\",\"id\":\"3\",\"query\":\"flour\",\"action\":{\"type\":\"search\",\"query\":\"flour\"}}}}",
+        "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"webSearch\",\"id\":\"4\",\"query\":\"\",\"action\":{\"type\":\"openPage\",\"url\":\"https://a.org/f\"},\"results\":null}}}",
+    ] { let (_, _) = c.line(line) }
+    assert c.answer.sources.len() == 3 && c.answer.heard.len() == 1 && c.answer.heard[0].text == "Rye 6.50"
+    assert c.answer.sources[1].blind && c.answer.sources[2].kind == "page" && c.answer.sources[2].name == "https://a.org/f"
 }
 
 test "the talk with Codex goes hello, thread, turn, reply" {

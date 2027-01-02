@@ -23,7 +23,7 @@ pub struct Undo {
 /// The files and folders behind a part, from the office folder.
 priv fn paths(part: str) -> Vec<str> {
     match part {
-        "chats" => [".office/chats", ".office/sessions.json", ".office/notebooks", ".office/calendar.json"],
+        "chats" => [".office/chats", ".office/sessions.json", ".office/notebooks", ".office/calendar.json", ".office/asks", ".office/asks.json", ".office/seen"],
         "team" => ["team", "bench", "skills"],
         // Nothing is written in it on the first day.
         "company" => ["company"],

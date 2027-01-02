@@ -74,6 +74,10 @@ pub shareable service Room {
     fn look_round();
     /// Where a known file is on this computer, or nothing.
     fn on_disk(path: str) -> str;
+    /// What you say to a change that waits. `sure` if the file has changed since, and you know that.
+    fn decide(id: u64, yes: bool, sure: bool) -> str;
+    /// What `path` would become by that change.
+    fn ask_copy(path: str, id: u64) -> Option<Vec<u8>>;
     /// Changes someone's notebook.
     fn edit_book(act: str, who: str, id: u64, text: str) -> str;
 
@@ -81,9 +85,11 @@ pub shareable service Room {
     fn next() -> Option<Work>;
     /// Sees what you changed in the shared folder, before `who` starts on it.
     fn look(who: str);
+    /// Puts a copy of the shared folder on the desk of `who`. Returns what was too big for it.
+    fn lay_out(who: str) -> Vec<str>;
     fn stopped(job: u64) -> bool;
     fn beat(job: Job, b: Beat);
-    fn finish(job: Job, a: Answer);
+    fn finish(job: Job, a: Answer, plan: Plan);
     fn found(tools: Tools);
     fn tried(t: Trial);
     fn signed_in();
@@ -586,6 +592,43 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
         publish(state)
     }
 
+    fn lay_out(who: str) -> Vec<str> {
+        let (others, folder, asks) = state.with { mut s => (s.writing(who), s.folder(), s.asks.clone()) }
+        let at = now_ms()
+        if !others { let _ = take_stock(state, cabinet, dir, Looker { who: "you", sure: true, at }) }
+        let bases = cabinet.with { mut c => c.bases() }
+        let left = lay_out(dir, who, folder, drawer(dir), bases, asks)
+        publish(state)
+        left
+    }
+
+    fn decide(id: u64, yes: bool, sure: bool) -> str {
+        let at = now_ms()
+        let (found, folder) = state.with { mut s => (s.ask(id), s.folder()) }
+        let a = found ?? return "That change is not here any more."
+        if !(a.state is "open" | "no") || (a.state == "no" && !yes) { return if a.state == "old" { "They have changed it again since. Look at the newer one." } else { "You decided that already." } }
+        if yes {
+            let wrong = carry_out(state, cabinet, dir, folder, a, sure, at)
+            if !wrong.is_empty() { publish(state); return wrong }
+        }
+        let entry = state.with { mut s =>
+            let name = if s.person(a.who) is .Some(c) { c.name.clone() } else { title_case(a.who) }
+            s.close_ask(id, if yes { "kept" } else { "no" }, at)
+            s.record("file", a.who, "${if yes { "Yes" } else { "No" }} to $name: ${if a.act == "gone" { "throw away" } else { "change" }} ${a.path}.", "", at)
+        }
+        file_entry(dir, entry)
+        save_asks(state, dir)
+        show_papers(state, cabinet, dir)
+        publish(state)
+        ""
+    }
+
+    fn ask_copy(path: str, id: u64) -> Option<Vec<u8>> {
+        let a = state.with { mut s => s.ask(id) } ?? return .None
+        if a.path != path || a.act != "change" { return .None }
+        try std.sys.Fs.read(ask_file(dir, id))
+    }
+
     fn on_disk(path: str) -> str {
         let known = cabinet.with { mut c => c.find(path) is .Some(_) }
         if !known { return "" }
@@ -669,17 +712,22 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
         publish(state)
     }
 
-    fn finish(job: Job, a: Answer) {
+    fn finish(job: Job, a: Answer, plan: Plan) {
         let at = now_ms()
         let a = a.clone()
         let writes = state.with { mut s => if job.kind.in_meeting() || job.kind is .Check { false } else if s.person(job.who) is .Some(c) { c.can_write() } else { false } }
-        if writes {
+        // After a reset, what was on its way counts no more.
+        let counts = state.with { mut s => s.status[s.slot(job.who)].job == job.id }
+        if writes && plan.desk { if counts { a.files = bring_in(state, cabinet, dir, job, at) } } else if writes {
             let folder = state.with { mut s => s.folder() }
             let whole = std.sys.Fs.resolve(folder) ?? ""
             let touched: Vec<str> = []
             for p in a.touched { let known = seen_from(folder, whole, p); if !known.is_empty() { touched.push(known) } }
             a.files = take_stock(state, cabinet, dir, Looker { who: job.who.clone(), touched, sure: a.sure, others: state.with { mut s => s.writing(job.who) }, at })
         }
+        if a.traced && counts && !job.who.is_empty() { trace_back(state, dir, job, mut a, plan, at) }
+        a.heard = []
+        a.calls = []
         let (lines, sessions, live, notes) = state.with { mut s =>
             let i = s.slot(job.who)
             let live = s.status[i].job == job.id
@@ -691,6 +739,7 @@ pub layer Room.Live(dir: str, place: str): Room needs { http.SseHub, std.sys.Clo
         file_lines(dir, lines)
         save_books(state, dir)
         save_plan(state, dir)
+        save_asks(state, dir)
         if notes is .Some(text) { let _ = save(std.path.join(dir, ".office/chats/notes.md"), text) }
         if live && !a.session.is_empty() { save(std.path.join(dir, ".office/sessions.json"), sessions) }
         publish(state)
@@ -805,6 +854,137 @@ priv fn take_stock(state: std.sync.Mutex<State>, cabinet: std.sync.Mutex<Cabinet
     }
     show_papers(state, cabinet, dir)
     if first { [] } else { out }
+}
+
+/// Brings what somebody made on their desk into the shared folder, as far as nothing is lost by it. The
+/// rest waits for your yes. Returns what goes with their answer.
+priv fn bring_in(state: std.sync.Mutex<State>, cabinet: std.sync.Mutex<Cabinet>, dir: str, job: Job, at: u64) -> Vec<Doc> needs { std.sys.Fs } {
+    let home = drawer(dir)
+    let desk = desk_of(dir, job.who)
+    let (folder, todo) = state.with { mut s => (s.folder(), s.todo_of(job)) }
+    let t = look_at_desk(dir, job.who, home)
+    let out: Vec<Doc> = []
+    let changed = t.changed.clone()
+    for path in t.new {
+        let now: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$path")
+        if now is .Some(st) {
+            // Somebody else has put a file by that name there since.
+            let base = cabinet.with { mut c => let _ = c.compare(home, folder, path, st, Looker { who: "you", at }, false); c.bases().lookup(path) }
+            let (id, _) = base ?? continue
+            changed.push((path.clone(), id))
+            continue
+        }
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read("$desk/$path")
+        let text = bytes ?? continue
+        let made = cabinet.with { mut c => c.write(home, folder, path, text, "made", at, job.who) }
+        if made { out.push(Doc { path: path.clone(), act: "made" }) }
+    }
+    for (path, base) in changed {
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read("$desk/$path")
+        let id = cabinet.with { mut c => c.number(at) }
+        let done: Option<()> = try std.sys.Fs.write(ask_file(dir, id), bytes ?? continue)
+        if done is .None { continue }
+        state.with { mut s => s.add_ask(Ask { id, who: job.who.clone(), path: path.clone(), at, base, todo }) }
+        out.push(Doc { path: path.clone(), act: "asks", ask: id })
+    }
+    for (path, base) in t.gone {
+        let id = cabinet.with { mut c => c.number(at) }
+        state.with { mut s => s.add_ask(Ask { id, who: job.who.clone(), path: path.clone(), act: "gone", at, base, todo }) }
+        out.push(Doc { path: path.clone(), act: "asks", ask: id })
+    }
+    for path in t.same { state.with { mut s => s.drop_ask(job.who, path) } }
+    show_papers(state, cabinet, dir)
+    save_asks(state, dir)
+    out
+}
+
+/// Does what you said yes to. Returns what went wrong, or nothing.
+priv fn carry_out(state: std.sync.Mutex<State>, cabinet: std.sync.Mutex<Cabinet>, dir: str, folder: str, a: Ask, sure: bool, at: u64) -> str needs { std.sys.Fs } {
+    let home = drawer(dir)
+    let path = a.path.clone()
+    let now: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$path")
+    if now is .Some(st) { let _ = cabinet.with { mut c => c.compare(home, folder, path, st, Looker { who: "you", at }, false) } }
+    let was: Option<Vec<u8>> = try std.sys.Fs.read("$folder/$path")
+    let base: Option<Vec<u8>> = try std.sys.Fs.read(std.path.join(home, "${a.base}"))
+    let same = if was is .Some(x) { if base is .Some(y) { x == y } else { false } } else { false }
+    if !same && !sure {
+        state.with { mut s =>
+            for i in 0..s.asks.len() { if s.asks[i].id == a.id { s.asks[i].late = true; s.asks[i].state = "open" } }
+            s.tell_asks()
+        }
+        save_asks(state, dir)
+        return if was is .None { "$path is not in the shared folder any more. Press yes once more to put it there." } else { "$path has changed since they worked on it. Look at it again before you say yes." }
+    }
+    let stuck = "Could not change $path. Close it in any other program first, then try again."
+    let done = if a.act == "gone" { cabinet.with { mut c => c.take_away(home, folder, path, at, a.who) } } else {
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read(ask_file(dir, a.id))
+        let text = bytes ?? return "There is no copy of that change any more. Ask for it again."
+        cabinet.with { mut c => c.write(home, folder, path, text, if was is .None { "made" } else { "changed" }, at, a.who) }
+    }
+    if !done { return stuck }
+    // You have just looked at it.
+    let _ = cabinet.with { mut c => c.looked([path]) }
+    ""
+}
+
+/// Saves the changes that wait, and throws out the copies that nobody needs any more.
+priv fn save_asks(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
+    let news: Option<(str, Vec<u64>)> = state.with { mut s =>
+        if !s.asks_new { return .None }
+        s.asks_new = false
+        .Some((std.json.encode<Vec<Ask>>(s.asks), copies_to_keep(s.asks)))
+    }
+    let (text, keep) = news ?? return ()
+    let _ = save(std.path.join(dir, ".office/asks.json"), text)
+    let inside: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(std.path.join(dir, ".office/asks"))
+    for e in inside ?? [] {
+        let id: Option<u64> = try std.num.parse_u64(e.name)
+        if id is .Some(n) { if !keep.contains(n) { let _: Option<()> = try std.sys.Fs.remove(ask_file(dir, n)) } }
+    }
+}
+
+/// Works out where the figures in an answer stand, and in the files that came with it.
+priv fn trace_back(state: std.sync.Mutex<State>, dir: str, job: Job, mut a: Answer, plan: Plan, at: u64) needs { std.sys.Fs } {
+    let whole = std.sys.Fs.resolve(plan.folder) ?? ""
+    for i in 0..a.sources.len() { if a.sources[i].kind == "file" { a.sources[i].name = known_as(plan.folder, whole, a.sources[i].name) } }
+    for i in 0..a.heard.len() { if a.heard[i].kind == "file" { a.heard[i].name = known_as(plan.folder, whole, a.heard[i].name) } }
+    let who = match job.kind { .Handoff | .WrapUp | .Check => "team", .Turn | .Notes => "room", _ => "you" }
+    let told: Vec<Heard> = [Heard { kind: who, text: if job.kind.in_meeting() { job.text.clone() } else { job.first.clone() } }]
+    let (folder, before) = state.with { mut s =>
+        let before: Vec<Heard> = []
+        for c in s.chats { if c.who == job.who { for l in c.lines { if l.who != job.who { before.push(Heard { kind: if l.who == "you" { "you" } else { "team" }, text: l.text.clone() }) } } } }
+        (s.folder(), before)
+    }
+    for h in before { told.push(h.clone()) }
+    told.push(Heard { kind: "office", text: plan.briefing.clone() })
+    let list = std.path.join(dir, ".office/seen/${job.who}.tsv")
+    let text: Option<str> = try std.sys.Fs.read_text(list)
+    let (known, full) = known_from(text ?? "")
+    let year = std.num.max(std.time.civil_from_days(std.num.min(at / DAY_MS, 1_000_000).to_i64()).year, 0).to_u64()
+    a.figures = trace(a.text, "", a.heard, told, known, year)
+    for d in a.files {
+        if !(d.act is "made" | "changed" | "asks") || !(ending(d.path) is "md" | "txt" | "csv" | "tsv" | "html" | "htm") { continue }
+        let from = if d.ask != 0 { ask_file(dir, d.ask) } else { "$folder/${d.path}" }
+        let words: Option<str> = try std.sys.Fs.read_text(from)
+        let inside = words ?? continue
+        if inside.len() > 400_000 { continue }
+        for f in trace(inside, d.path, a.heard, told, known, year) { if f.kind.is_empty() && a.figures.len() < 120 { a.figures.push(f.clone()) } }
+    }
+    let fresh = learn(a.heard, mut known)
+    if fresh.len() == 0 { return }
+    if full {
+        // The oldest half makes room.
+        let lines: Vec<str> = []
+        for l in (text ?? "").split("\n") { if !l.is_empty() { lines.push(l.clone()) } }
+        for l in fresh { lines.push(l.clone()) }
+        let _ = save(list, "${std.text.join(lines.slice(lines.len() / 2, lines.len()), "\n")}\n")
+    } else { let _: Option<()> = try append_text(list, "${std.text.join(fresh, "\n")}\n") }
+}
+
+/// The name of a file that an AI opened, from the shared folder. Of a file elsewhere only the last part.
+priv fn known_as(folder: str, whole: str, path: str) -> str {
+    let out = seen_from(folder, whole, path)
+    if out.is_empty() { file_name(path) } else { out }
 }
 
 /// Saves the list of files if it has changed, and shows it.
@@ -932,6 +1112,7 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
         s.plan = now.plan.clone()
         s.calendar = now.calendar.clone()
         s.past = now.past.clone()
+        s.asks = now.asks.clone()
         s.notes = now.notes.clone()
         let books: Vec<Book> = []
         for b in now.books { books.push(Book { who: b.who.clone(), notes: b.notes.clone() }) }
@@ -941,6 +1122,8 @@ priv fn reopen(state: std.sync.Mutex<State>, dir: str) needs { std.sys.Fs } {
         if now.next > s.next { s.next = now.next }
         s.tell("\"kind\":\"team\"")
     }
+    // A reset takes these away as a whole.
+    for d in [".office/asks", ".office/seen"] { let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, d)) }
 }
 
 /// Clears the desk of one person and files why. They can be hired back.
@@ -976,6 +1159,10 @@ priv fn append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.I
 priv fn locked_office(dir: str, place: str) -> std.sync.Mutex<State> needs { std.sys.Fs, std.sys.Random } {
     let s = open_office(dir)
     s.place = place.clone()
+    // Nobody is at work yet, so the desks that are not needed any more can go.
+    let desks: Vec<str> = []
+    for c in s.team { if asks_first(c, s.settings) { desks.push(c.id.clone()) } }
+    clear_desks(dir, desks)
     // Without random numbers there is no address, and so no file to see.
     let bytes: Option<Vec<u8>> = try std.sys.Random.bytes(16)
     for b in bytes ?? [] { s.ticket = "${s.ticket}${b.to_u32() + 100}" }
@@ -984,7 +1171,7 @@ priv fn locked_office(dir: str, place: str) -> std.sync.Mutex<State> needs { std
 
 /// Reads the office folder. Missing or damaged files leave the office with less, never closed.
 priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
-    for sub in ["team", "skills", "bench", "shared", "company/sops", ".office/chats", ".office/notebooks", ".office/cabinet", ".office/empty", ".office/briefings"] {
+    for sub in ["team", "skills", "bench", "shared", "company/sops", ".office/chats", ".office/notebooks", ".office/cabinet", ".office/empty", ".office/briefings", ".office/asks", ".office/desks", ".office/seen"] {
         let _: Option<()> = try std.sys.Fs.make_dir_all(std.path.join(dir, sub))
     }
     keep_first_day(dir)
@@ -1046,6 +1233,9 @@ priv fn open_office(dir: str) -> State needs { std.sys.Fs } {
     let pages: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/calendar.json"))
     s.calendar = load_calendar(pages ?? "{}")
     for r in s.calendar.jobs { if r.id > s.next { s.next = r.id } }
+    let asks: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/asks.json"))
+    let waiting: Option<Vec<Ask>> = try std.json.decode<Vec<Ask>>(asks ?? "[]")
+    s.asks = waiting ?? []
     let notes: Option<str> = try std.sys.Fs.read_text(std.path.join(dir, ".office/chats/notes.md"))
     s.notes = if notes is .Some(text) { text.clone() } else { notes_in(s.chats) }
     s.raise_hands()

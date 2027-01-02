@@ -17,6 +17,7 @@ import { Decor } from './decorate.js';
 import { newsCard } from './open.js';
 import { namesDialog, officeName } from './names.js';
 import { cabinetDialog, deskDialog, deskPapers, nameOf } from './files.js';
+import { asksDialog, waiting } from './change.js';
 import { droppedFiles, ready, MOST } from './hand.js';
 import { jobDialog, steps, did } from './job.js';
 import { calendarDialog, repeatDialog, dueCard, tellTime } from './calendar.js';
@@ -209,6 +210,11 @@ function hear(e) {
     desks();
     steps(app);
     document.dispatchEvent(new CustomEvent('papers'));
+  } else if (e.kind === 'asks') {
+    s.asks = e.asks;
+    card();
+    chat.planned();
+    document.dispatchEvent(new CustomEvent('asks'));
   } else if (e.kind === 'account') {
     s.account = e.account;
     document.dispatchEvent(new CustomEvent('account'));
@@ -345,7 +351,7 @@ function knock(id) {
   if (localStorage.getItem('knock') !== 'yes' || !('Notification' in window) || Notification.permission !== 'granted' || document.hasFocus()) return;
   const p = app.person(id), st = p && app.status(id), last = app.state.chats[id]?.at(-1)?.text ?? '';
   if (id !== 'all' && !p) return;
-  const title = !p ? 'The meeting is over' : st.doing === DOING.asks ? `${p.name} needs your answer` : st.doing === DOING.stuck ? `${p.name} needs a look` : `${p.name} has an answer`;
+  const title = !p ? 'The meeting is over' : waiting(app, id).length ? `${p.name} wants to change a file` : st.doing === DOING.asks ? `${p.name} needs your answer` : st.doing === DOING.stuck ? `${p.name} needs a look` : `${p.name} has an answer`;
   const n = new Notification(title, { body: p ? headOf((st.doing === DOING.asks && questionIn(last, app.state.settings.boss)) || last) : 'The notes are ready to read.', tag: id, icon: 'icon.svg' });
   n.onclick = () => { window.focus(); if (!$('dialog').open) chat.show(id); n.close(); };
 }
@@ -500,7 +506,7 @@ function label(now) {
       else if (st.doing === DOING.thinking) text = '…';
       else if (!crowd && p.id === newest) text = headOf(done.text);
       else if (st.doing === DOING.ready) text = '!';
-      else if (st.doing === DOING.asks) text = 'I need your answer';
+      else if (st.doing === DOING.asks) text = waiting(app, p.id).length ? 'May I change this?' : 'I need your answer';
       else if (st.doing === DOING.stuck) text = '?';
     }
     if (t.text !== text) { t.text = text; t.say.textContent = text; t.say.hidden = !text; }
@@ -751,6 +757,7 @@ function go(what) {
   if (what === 'kanban') planDialog(app, 'board');
   if (what === 'run') { planDialog(app, 'board'); if (!app.state.run?.on) document.querySelector('#dialog .rungo').click(); }
   if (what === 'calendar') calendarDialog(app);
+  if (what === 'asks') asksDialog(app);
   if (what === 'screens') screensDialog(app);
   if (what === 'settings') settings();
   if (what === 'names') namesDialog(app);

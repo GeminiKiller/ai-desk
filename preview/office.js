@@ -6,9 +6,9 @@
   // See preview/account.js. Until it is here, and where there is no account, this browser keeps the office alone.
   let account = null;
   const KEY = 'ai-desk-preview-1', OLD = 'deskmates-preview-1', LIMIT = 3, DAY = 864e5;
-  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes', 'notebooks', 'calendar'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], decor: ['decor'], settings: ['settings'] };
+  const PARTS = { chats: ['chats', 'plan', 'shelf', 'notes', 'notebooks', 'calendar', 'asks'], team: ['team', 'bench', 'skills'], company: ['about', 'sops', 'company'], decor: ['decor'], settings: ['settings'] };
   const WORDS = { chats: 'chats, notebooks and calendar', team: 'team and skills', company: 'handbook', decor: 'decoration and pets', settings: 'settings and notice' };
-  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', notebooks: {}, calendar: { zone: [], jobs: [] }, about: '', sops: [], company: '', decor: { set: false }, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false, resume: false } });
+  const fresh = () => ({ chats: {}, plan: [], shelf: [], notes: '', notebooks: {}, asks: [], calendar: { zone: [], jobs: [] }, about: '', sops: [], company: '', decor: { set: false }, settings: { brain: 'auto', command: '', folder: '', boss: '', welcomed: false, notice: '', limit: 0, desks: 'groups', auto: false, resume: false, ask: true } });
   const MAX_ROUNDS = 3, SCRIPTED = 'This was practice mode', inRoom = (kind) => kind === 'standup' || kind === 'turn' || kind === 'notes';
   const IDLE = 0, THINKING = 1, TALKING = 3, READY = 4, STUCK = 5, ASKS = 6;
   const system = /Win/.test(navigator.userAgent) ? 'windows' : /Mac/.test(navigator.userAgent) ? 'mac' : 'linux';
@@ -21,7 +21,7 @@
   const goesBy = (p, word) => p.id === word || [p.name, ...(p.was ?? [])].some((n) => n.toLowerCase() === word);
 
   // What is kept in this browser between visits.
-  const put = () => { try { localStorage.setItem(KEY, JSON.stringify({ run: s.run, settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, calendar: s.calendar, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next, marks: account?.marks() })); } catch { /* private window, or full */ } };
+  const put = () => { try { localStorage.setItem(KEY, JSON.stringify({ run: s.run, settings: s.settings, team: s.team, bench: s.bench, skills: s.skills, about: s.about, sops: s.sops, company: s.company, decor: s.decor, calendar: s.calendar, chats: s.chats, plan: s.plan, shelf: s.shelf, notes: s.notes, notebooks: s.notebooks, asks: s.asks, papers: s.papers?.map((p) => ({ ...p, all: p.all.filter((v) => v.text !== undefined) })).filter((p) => p.all.length), log: s.log, spent: s.spent, undo: s.undo, next, marks: account?.marks() })); } catch { /* private window, or full */ } };
   const keep = () => { put(); account?.changed(); };
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD)); } catch { return null; } };
 
@@ -104,7 +104,7 @@
   const brain = (p) => (p.brain === 'practice' ? 'practice' : using());
   const status = (id) => (s.status[id] ??= { doing: IDLE, draft: '', step: '', steps: [], room: false, todo: 0 });
 
-  const papers = window.makePapers({ get s() { return s; }, id: number, record }, { tell, keep, person, status });
+  const papers = window.makePapers({ get s() { return s; }, id: number, record, decided: (who) => { if (!waits(who)) handDown(who); } }, { tell, keep, person, status });
 
   const interns = window.makeInterns({ get s() { return s; } }, { person });
 
@@ -114,7 +114,7 @@
   });
 
   const view = () => ({
-    ...s, papers: papers.cards(), notebooks: papers.books(), ticket: 'preview', shelf: undefined, notes: undefined, bin: undefined, past: s.shelf.map(({ lines, ...p }) => ({ ...p, lines: lines.length })), meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, account: window.claude?.use ? account.where : '', system, folder: '', office: '', using: using(), signing_in: false,
+    ...s, asks: papers.askCards(), papers: papers.cards(), notebooks: papers.books(), ticket: 'preview', shelf: undefined, notes: undefined, bin: undefined, past: s.shelf.map(({ lines, ...p }) => ({ ...p, lines: lines.length })), meeting: meetingView(), undo: s.undo && { at: s.undo.at, parts: s.undo.parts }, seq, preview: true, account: window.claude?.use ? account.where : '', system, folder: '', office: '', using: using(), signing_in: false,
     tools: { claude: sample ? 'here' : '', claude_ready: !!sample, claude_note: 'Uses your own Claude account. It asks you once.', codex: '', chatgpt: '', chatgpt_ready: false, looked },
     brains: Object.fromEntries(s.team.map((p) => [p.id, brain(p)])),
   });
@@ -141,7 +141,7 @@
   const turnTo = (t, state) => { if (t.state !== state) Object.assign(t, { state, moved: Date.now() }); };
   const mark = (id, state) => { const t = s.plan.find((x) => x.id === id); if (t && t.state !== state) { turnTo(t, state); tellPlan(); } };
   const askedAbout = (who) => s.plan.findLast((t) => t.who === who && t.state === 'asks')?.id ?? 0;
-  const waits = (who) => { const l = s.chats[who]?.at(-1); return !!askedAbout(who) || (l?.who === who && l.kind === 'say' && !!questionIn(l.text)); };
+  const waits = (who) => { const l = s.chats[who]?.at(-1); return !!askedAbout(who) || papers.hasAsk(who) || (l?.who === who && l.kind === 'say' && !!questionIn(l.text)); };
   const handDown = (who) => { if (status(who).doing === ASKS) doing(who, IDLE); };
   const putDown = (who) => { let some = false; for (const t of s.plan) if (t.state === 'doing' && (!who || t.who === who)) { turnTo(t, 'todo'); some = true; } if (some) tellPlan(); };
   const firstWords = (text) => { const t = text.replace(/\s+/g, ' ').trim(); return t.length > 90 ? `${t.slice(0, 90).replace(/\s\S*$/, '')} ...` : t; };
@@ -396,6 +396,8 @@
     if (st.room !== inRoom(job.kind)) { st.room = !st.room; st.doing = IDLE; }
     doing(job.who, THINKING);
     if (job.kind === 'turn' || job.kind === 'notes') job.text = meetingWords(job);
+    job.told = job.text;
+    if (!inRoom(job.kind) && job.kind !== 'check') job.text = papers.decided(job.who, todoOf(job)) + job.text;
     team.counted(todoOf(job));
     if (costs(job.who)) { s.spent = [...s.spent, Date.now()].filter((t) => t > Date.now() - DAY); tell({ kind: 'spent', spent: s.spent }); keep(); }
     const show = (raw) => {
@@ -442,8 +444,10 @@
     const options = { onText: (t) => show(t.text ?? ''), signal, cache: false };
     if (p.web && search) options.webSearch = true;
     const got = await sample(ask, options);
-    const links = (got.sources ?? []).filter((x) => /^https?:\/\//.test(x.url)).slice(0, 6);
-    return links.length ? `${got.text}\n\n**Found at**\n${links.map((x) => `- [${(x.title || x.url).replace(/[[\]]/g, '')}](${x.url})`).join('\n')}` : got.text;
+    // The page hears which websites came up, but not what was on them.
+    const links = (got.sources ?? []).filter((x) => /^https?:\/\//.test(x.url)).slice(0, 10).map(({ title = '', url }) => ({ title, url }));
+    job.from = { sources: links.length ? [{ kind: 'web', name: '', links, blind: true }] : [], told: [['office', '', briefing(p, { ...job, text: '' })], ['you', '', past]] };
+    return got.text;
   }
 
   // Who they are and how the office works. The same words as office/prompt.blood, without the files.
@@ -476,6 +480,18 @@
     ];
   }
 
+  // Where the figures in an answer stand. Of the files, those count that the AI was shown.
+  function traced(job, p, text, files, shown) {
+    if (!job.from || !text) return {};
+    const kind = job.kind === 'handoff' || job.kind === 'wrap' || job.kind === 'check' ? 'team' : inRoom(job.kind) ? 'room' : 'you';
+    const told = [...shown.map(([path, words]) => ['file', path, words]), [kind, '', job.told], ...job.from.told];
+    const figures = trace.trace(text, told);
+    for (const f of files) if (/\.(md|txt|csv|html?)$/i.test(f.path)) figures.push(...trace.trace(f.body, told, f.path).filter((x) => !x.kind));
+    const used = shown.filter(([path]) => job.told.toLowerCase().includes(path.toLowerCase()) || (job.from.script && files.some((f) => f.path === path)) || figures.some((f) => f.kind === 'file' && f.name === path)).map(([name]) => ({ kind: 'file', name, links: [], blind: false }));
+    return { traced: true, sources: [...used, ...job.from.sources], figures: figures.slice(0, 80) };
+  }
+  const trace = window.makeTrace();
+
   const EXAMPLE = 'example-page.html';
   const examplePage = (p) => `<!doctype html>
 <meta charset="utf-8">
@@ -502,10 +518,12 @@
     else if (job.kind === 'check') text = team.script(job);
     else if (job.wrong) text = `Thanks for telling me. An AI would do it again now, the way you want it. I can only show you what comes after that: a lesson for next time, if you say yes to it.\n\nThis is practice mode: I'm following a script, not thinking.\n\n@lesson: ${job.wrong.replace(/\s+/g, ' ')}`;
     else if (job.kind === 'ask' && !small && !papers.cards().some((d) => d.path === EXAMPLE)) text += `\n\nI put an example page on my desk, so you can see how finished work arrives.\n\n@file: ${EXAMPLE}\n\`\`\`\n${examplePage(p)}\n\`\`\``;
+    else if (job.kind === 'ask' && !small && s.settings.ask !== false && !s.asks.length) text += `\n\nI changed one line on the example page, so you can see how a change waits for your yes. I also made up a number: 4,200 visitors. It stands in nothing I opened or was told, so it gets a mark.\n\n@file: ${EXAMPLE}\n\`\`\`\n${papers.textOf(EXAMPLE).replace('A page can also do things:', 'Press the button to see that a page can do things too:')}\n\`\`\``;
     await wait(900);
     let so = '';
     const cut = text.search(/^@file:/m), [spoken, rest] = cut < 0 ? [text, ''] : [text.slice(0, cut), text.slice(cut)];
     for (const word of spoken.split(/(?<= )/)) { if (signal.aborted) break; so += word; show(so); await wait(45); }
+    job.from = { sources: [], told: [['office', '', briefing(p, { ...job, text: '' })]], script: true };
     return signal.aborted ? so : so + rest;
   }
 
@@ -542,11 +560,15 @@
     if (job.kind === 'check' && text && !trouble) text = team.plainVerdict(text);
     const asked = inRoom(job.kind) ? { text, wish: '' } : interns.wishIn(text), wants = job.kind !== 'handoff' && job.kind !== 'check' && !trouble && !stopped && interns.mayAsk(p) ? asked.wish : '';
     text = asked.text;
-    const got = inRoom(job.kind) ? { text, files: [], noted: [] } : papers.take(job.who, text);
+    // What they saw before they wrote: their own new file proves nothing.
+    const shown = papers.near(p, job.told ?? '');
+    const got = inRoom(job.kind) ? { text, files: [], noted: [] } : papers.take(job.who, text, todoOf(job));
+    const from = traced(job, p, got.text, got.files, shown);
+    got.files = got.files.map(({ body: _, ...f }) => f);
     const lesson = got.lesson && !trouble && !stopped && job.kind !== 'handoff' ? papers.suggest(job.who, got.lesson) : 0;
     text = got.text || (lesson || wants ? 'Noted.' : got.files.length ? `It is ready: ${got.files.map((f) => `\`${f.path}\``).join(', ')}` : '');
-    if (job.kind === 'handoff') job.files = got.files;
-    if (text) say(chat, job.who, kind === 'pass' ? 'Nothing to add.' : text, kind, job.kind === 'handoff' ? {} : { files: got.files, noted: got.noted, ...(lesson ? { lesson, learned: got.lesson } : {}), ...(wants ? { wants } : {}) });
+    if (job.kind === 'handoff') Object.assign(job, { files: got.files, traces: from });
+    if (text) say(chat, job.who, kind === 'pass' ? 'Nothing to add.' : text, kind, job.kind === 'handoff' ? {} : { ...from, files: got.files, noted: got.noted, ...(lesson ? { lesson, learned: got.lesson } : {}), ...(wants ? { wants } : {}) });
     if (trouble) say(chat, job.who, trouble, 'trouble');
     if (stopped && !text) say(chat, job.who, 'Stopped.', 'trouble');
     let given = [];
@@ -574,7 +596,7 @@
     // While teammates work on it, the job is not finished.
     let quiet = false;
     if (own && job.round && (!given.length || trouble)) { if (stopped) mark(job.round, 'todo'); else if (trouble) team.failed(job.round, trouble); else if (asks) mark(job.round, 'asks'); else quiet = team.handIn(job.round, p); }
-    doing(job.who, more ? THINKING : trouble ? STUCK : asks && !given.length ? ASKS : stopped ? IDLE : askedAbout(job.who) || (!own && waits(job.who)) ? ASKS : own && !quiet ? READY : IDLE);
+    doing(job.who, more ? THINKING : trouble ? STUCK : asks && !given.length ? ASKS : stopped ? IDLE : askedAbout(job.who) || papers.hasAsk(job.who) || (!own && waits(job.who)) ? ASKS : own && !quiet ? READY : IDLE);
   }
 
   // The meeting room, as in office/meeting.blood.
@@ -737,7 +759,7 @@
   function answered(job, name, answer) {
     const r = job.round;
     if (!rounds.includes(r)) return;
-    say(r.owner, job.who, answer, 'team', { files: job.files ?? [] });
+    say(r.owner, job.who, answer, 'team', { files: job.files ?? [], ...job.traces });
     tell({ kind: 'visit', who: job.who, to: r.owner });
     const small = person(job.who)?.mentor === r.owner;
     if (small) r.small = true;

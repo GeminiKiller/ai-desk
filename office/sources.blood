@@ -1,0 +1,451 @@
+/// Where an answer comes from: what somebody opened and looked up for it, and which of its figures
+/// and links stand in that.
+///
+/// This goes by what the AI program reports about its own steps, never by what the answer says about
+/// itself. It shows where they looked. Whether they understood it right is another matter.
+namespace office
+
+/// A page that a search on the web came up with.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Link { pub title: str = "", pub url: str = "" }
+
+/// Something that was opened, looked up or run for an answer.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Source {
+    /// `file`, `look` for a search through the files, `web` for a search on the web, `page` or `ran`.
+    pub kind: str,
+    /// The file, what was looked for, the address of the page, or the command.
+    pub name: str,
+    pub links: Vec<Link> = [],
+    /// The office cannot read what was in it: it is a picture, or the AI program does not pass it on.
+    pub blind: bool = false,
+}
+
+/// A figure in an answer, and where it stands. Or a link that no search came up with.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Figure {
+    /// As it is written in the answer.
+    pub text: str,
+    /// The kind and name of its [[Source]]. `you`, `team`, `room` or `office` if they were told. Nothing
+    /// if it stands nowhere.
+    pub kind: str = "",
+    pub name: str = "",
+    /// They opened it for an earlier answer.
+    pub before: bool = false,
+    /// The file that it is in, or nothing for the answer itself.
+    pub at: str = "",
+}
+
+/// What the AI got to read, and where from.
+@derive(std.Eq, std.Show)
+pub struct Heard { pub kind: str, pub name: str = "", pub text: str }
+
+/// The most text that is kept of one answer, and the most sources, links of a search and figures
+/// that go with it.
+pub const MAX_HEARD: u64 = 3_000_000
+pub const MAX_SOURCES: u64 = 40
+pub const MAX_LINKS: u64 = 10
+priv const MAX_FIGURES: u64 = 80
+/// What somebody remembers of earlier answers.
+priv const MAX_KNOWN: u64 = 20_000
+
+/// Adds a source, or what is new about one that is there already.
+pub fn add_source(mut all: Vec<Source>, s: Source) {
+    for i in 0..all.len() {
+        if all[i].kind != s.kind || all[i].name != s.name { continue }
+        for l in s.links { if all[i].links.len() < MAX_LINKS && !all[i].links.contains(l) { all[i].links.push(l.clone()) } }
+        if !s.blind { all[i].blind = false }
+        return
+    }
+    if all.len() < MAX_SOURCES { all.push(s.clone()) }
+}
+
+/// A number in a text: from where to where, and what it may mean. `1.250` can be two things.
+priv struct Mark { from: u64, to: u64, means: Vec<str> }
+
+priv fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+priv fn letter(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+priv fn at_or(b: [u8], i: u64) -> u8 { if i < b.len() { b[i] } else { 32 } }
+
+/// How long the space between three digits is that starts at `i`, as in `12 000` with a hard space, or 0.
+priv fn thin(b: [u8], i: u64) -> u64 {
+    let n: u64 = if at_or(b, i) == 194 && at_or(b, i + 1) == 160 { 2 } else if at_or(b, i) == 226 && at_or(b, i + 1) == 128 && (at_or(b, i + 2) == 175 || at_or(b, i + 2) == 137) { 3 } else if at_or(b, i) == 39 { 1 } else { return 0 }
+    if digit(at_or(b, i + n)) && digit(at_or(b, i + n + 1)) && digit(at_or(b, i + n + 2)) && !digit(at_or(b, i + n + 3)) { n } else { 0 }
+}
+
+priv fn numbers_in(b: [u8]) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let i: u64 = 0
+    while i < b.len() {
+        if !digit(b[i]) { i += 1; continue }
+        let from = i
+        while i < b.len() {
+            if digit(b[i]) { i += 1; continue }
+            if (b[i] == 44 || b[i] == 46) && digit(at_or(b, i + 1)) { i += 1; continue }
+            let gap = thin(b, i)
+            if gap == 0 { break }
+            i += gap
+        }
+        out.push(Mark { from, to: i, means: meanings(b[from..i]) })
+    }
+    out
+}
+
+/// `1,250.00` as `1250`, and `6,50` as `6.5`.
+priv fn meanings(raw: [u8]) -> Vec<str> {
+    let all = std.bytes.Bytes.new()
+    for c in raw { if digit(c) || c == 44 || c == 46 { all.push_byte(c) } }
+    let b = all.view_of()
+    let marks: Vec<u64> = []
+    let kinds: u64 = 0
+    for i in 0..b.len() { if !digit(b[i]) { if marks.len() > 0 && b[marks[marks.len() - 1]] != b[i] { kinds = 2 }; marks.push(i) } }
+    if marks.len() == 0 { return [plain_number(b, b.len())] }
+    let last = marks[marks.len() - 1]
+    let behind = b.len() - last - 1
+    if kinds == 2 { return [plain_number(b, last)] }
+    if marks.len() == 1 {
+        // `12,000` is never twelve. `1.250` may be 1250 or one and a quarter.
+        if behind == 3 && last <= 3 && !(b[0] == 48) {
+            let many = plain_number(b, b.len())
+            return if b[last + 1] == 48 && b[last + 2] == 48 && b[last + 3] == 48 { [many] } else { [many, plain_number(b, last)] }
+        }
+        return [plain_number(b, last)]
+    }
+    // Several of the same: thousands, or something like a version or a date.
+    for i in 0..marks.len() {
+        let end = if i + 1 < marks.len() { marks[i + 1] } else { b.len() }
+        if end - marks[i] != 4 { return [b.to_str() ?? ""] }
+    }
+    [plain_number(b, b.len())]
+}
+
+/// The digits with a point at `cut`, without the noughts that say nothing.
+priv fn plain_number(b: [u8], cut: u64) -> str {
+    let whole = std.bytes.Bytes.new()
+    let rest = std.bytes.Bytes.new()
+    for i in 0..b.len() {
+        if !digit(b[i]) { continue }
+        if i < cut { if whole.len() > 0 || b[i] != 48 { whole.push_byte(b[i]) } } else { rest.push_byte(b[i]) }
+    }
+    let n = rest.len()
+    while n > 0 && rest.view_of()[n - 1] == 48 { n -= 1 }
+    let front = if whole.len() == 0 { "0" } else { whole.to_str() ?? "" }
+    if n == 0 { front } else { "$front.${rest.view_of()[0..n].to_str() ?? ""}" }
+}
+
+/// Puts spaces over `from..to`, so that everything else stays where it is.
+priv fn blank(mut b: Vec<u8>, from: u64, to: u64) { for i in from..std.num.min(to, b.len()) { if b[i] != 10 { b[i] = 32 } } }
+
+priv fn starts_at(b: [u8], i: u64, word: str) -> bool {
+    let w = std.bytes.of_str(word)
+    if i + w.len() > b.len() { return false }
+    for k in 0..w.len() { let c = b[i + k]; if (if c >= 65 && c <= 90 { c + 32 } else { c }) != w[k] { return false } }
+    true
+}
+
+/// Where a link that starts at `i` ends.
+priv fn link_end(b: [u8], i: u64) -> u64 {
+    let j = i
+    // A space, or one of " ' ( ) * < > [ ] ` { | }
+    while j < b.len() && b[j] > 32 && !(b[j] == 34 || b[j] == 39 || b[j] == 40 || b[j] == 41 || b[j] == 42 || b[j] == 60 || b[j] == 62 || b[j] == 91 || b[j] == 93 || b[j] == 96 || b[j] == 123 || b[j] == 124 || b[j] == 125) { j += 1 }
+    while j > i && (b[j - 1] == 46 || b[j - 1] == 44 || b[j - 1] == 58 || b[j - 1] == 59 || b[j - 1] == 33 || b[j - 1] == 63) { j -= 1 }
+    j
+}
+
+/// The links in a text, as they stand there.
+priv fn links_in(b: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == 104 && (starts_at(b, i, "http://") || starts_at(b, i, "https://")) {
+            let end = link_end(b, i)
+            let link = std.text.from_utf8_lossy(b[i..end])
+            if link.len() > 10 { out.push(link) }
+            i = std.num.max(end, i + 1)
+        } else { i += 1 }
+    }
+    out
+}
+
+/// One address as another would write it: without the beginning that says nothing and the place on the page.
+pub fn same_page(link: str) -> str {
+    let out = link.clone()
+    for lead in ["https://", "http://"] { if std.text.ascii_lower_str(out).starts_with(lead) { out = out[lead.len()..out.len()].clone() } }
+    if std.text.ascii_lower_str(out).starts_with("www.") { out = out[4..out.len()].clone() }
+    let mark = out.find("#") ?? out.len()
+    out = out[0..mark].clone()
+    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    let cut = out.find("/") ?? out.len()
+    "${std.text.ascii_lower_str(out[0..cut].clone())}${out[cut..out.len()]}"
+}
+
+/// A reply with spaces over what is no statement: code, the names of files and the links themselves.
+priv fn without_code(text: str) -> Vec<u8> {
+    let b = std.bytes.of_str(text).clone()
+    let fenced = false
+    let from: u64 = 0
+    while from < b.len() {
+        let to = from
+        while to < b.len() && b[to] != 10 { to += 1 }
+        let first = from
+        while first < to && (b[first] == 32 || b[first] == 9) { first += 1 }
+        let fence = starts_at(b, first, "```")
+        if fence { fenced = !fenced }
+        if fence || fenced { blank(mut b, from, to) } else {
+            let i = from
+            while i < to {
+                if b[i] == 96 {
+                    let j = i + 1
+                    while j < to && b[j] != 96 { j += 1 }
+                    if j < to { blank(mut b, i, j + 1); i = j }
+                } else if starts_at(b, i, "http://") || starts_at(b, i, "https://") || starts_at(b, i, "www.") {
+                    let end = link_end(b, i)
+                    blank(mut b, i, end)
+                    i = std.num.max(end, i + 1)
+                    continue
+                }
+                i += 1
+            }
+        }
+        from = to + 1
+    }
+    b
+}
+
+/// A web page with spaces over everything that nobody reads.
+priv fn without_tags(text: str) -> Vec<u8> {
+    let b = std.bytes.of_str(text).clone()
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] != 60 { i += 1; continue }
+        let end = i
+        let shut = if starts_at(b, i, "<style") { "</style" } else if starts_at(b, i, "<script") { "</script" } else if starts_at(b, i, "<svg") { "</svg" } else if starts_at(b, i, "<!--") { "-->" } else { ">" }
+        while end < b.len() && !starts_at(b, end, shut) { end += 1 }
+        while end < b.len() && b[end] != 62 { end += 1 }
+        blank(mut b, i, end + 1)
+        i = end + 1
+    }
+    b
+}
+
+/// The word before `i`, in small letters.
+priv fn word_before(b: [u8], i: u64) -> str {
+    let end = i
+    while end > 0 && b[end - 1] == 32 { end -= 1 }
+    let from = end
+    while from > 0 && letter(b[from - 1]) { from -= 1 }
+    if end == i { "" } else { std.text.ascii_lower_str(b[from..end].to_str() ?? "") }
+}
+
+/// Whether a date like `2026-03-12` starts at `i`.
+priv fn is_date(b: [u8], i: u64) -> bool {
+    for k in 0..10 { if (if k == 4 || k == 7 { at_or(b, i + k) != 45 } else { !digit(at_or(b, i + k)) }) { return false } }
+    true
+}
+
+/// Whether a number says something that can be true or false. The number of a step, a time of day and
+/// "3 ideas" do not.
+priv fn is_claim(b: [u8], m: Mark, year: u64) -> bool {
+    let before = if m.from == 0 { 32u8 } else { b[m.from - 1] }
+    let two = if m.from < 2 { 32u8 } else { b[m.from - 2] }
+    let after = at_or(b, m.to)
+    // Q3, GPT-4, #12 and @4.
+    if letter(before) || before == 95 || before == 35 || before == 64 { return false }
+    if (before == 45 || before == 46 || before == 47) && letter(two) { return false }
+    // 14:00, 24/7, 12/03/2026 and 2026-03-12.
+    if (before == 58 && digit(two)) || (after == 58 && digit(at_or(b, m.to + 1))) { return false }
+    if (before == 47 && digit(two)) || (after == 47 && digit(at_or(b, m.to + 1))) { return false }
+    if is_date(b, m.from) || (m.from >= 5 && is_date(b, m.from - 5)) || (m.from >= 8 && is_date(b, m.from - 8)) { return false }
+    // 1st, 2nd, 3rd, 4th and 3D.
+    if starts_at(b, m.to, "st") || starts_at(b, m.to, "nd") || starts_at(b, m.to, "rd") || starts_at(b, m.to, "th") || (starts_at(b, m.to, "d") && !letter(at_or(b, m.to + 1))) { return false }
+    // 1. and 2) at the start of a line.
+    if (after == 46 || after == 41) && at_or(b, m.to + 1) <= 32 {
+        let i = m.from
+        while i > 0 && (b[i - 1] == 32 || b[i - 1] == 9 || b[i - 1] == 42 || b[i - 1] == 62 || b[i - 1] == 35 || b[i - 1] == 45) { i -= 1 }
+        if i == 0 || b[i - 1] == 10 { return false }
+    }
+    if word_before(b, m.from) is "slide" | "step" | "day" | "week" | "part" | "version" | "option" | "chapter" | "lesson" | "page" | "question" | "round" | "level" | "no" | "number" { return false }
+    let n: Option<u64> = try std.num.parse_u64(m.means[0])
+    let small = m.means.len() == 1 && (if n is .Some(x) { x <= 12 || x + 1 == year || x == year || x == year + 1 } else { false })
+    if !small { return true }
+    // $5, 5% and 5 percent count, however small.
+    let money = before == 36 || (before == 163 && two == 194) || (before == 165 && two == 194) || (before == 172 && two == 130)
+    let share = after == 37 || (after == 32 && (at_or(b, m.to + 1) == 37 || starts_at(b, m.to + 1, "percent")))
+    money || share
+}
+
+/// Takes the figures out of `text` and looks for each of them in what was read and what was said.
+/// What was opened for this answer counts before what they were told, and that before what they opened
+/// earlier. `known` holds the latter: a figure or a link, and the kind and name of where it stood.
+pub fn trace(text: str, at: str, heard: Vec<Heard>, told: Vec<Heard>, known: Map<str, (str, str)>, year: u64) -> Vec<Figure> {
+    let page = ending(at) is "html" | "htm"
+    let b = if page { without_tags(text) } else { without_code(text) }
+    let out: Vec<Figure> = []
+    let want = Map.new<str, u64>()
+    for m in numbers_in(b) {
+        if !is_claim(b, m, year) { continue }
+        let same: Option<u64> = .None
+        for k in m.means { if want.lookup(k) is .Some(i) { same = .Some(i) } }
+        if same is .None {
+            if out.len() >= MAX_FIGURES { continue }
+            same = .Some(out.len())
+            out.push(Figure { text: std.text.from_utf8_lossy(b[m.from..m.to]), at: at.clone() })
+        }
+        if same is .Some(i) { for k in m.means { if !want.contains(k) { want.insert(k.clone(), i) } } }
+    }
+    let all = heard.clone()
+    for h in told { all.push(h.clone()) }
+    for h in all {
+        if want.len() == 0 { break }
+        for m in numbers_in(std.bytes.of_str(h.text)) {
+            for k in m.means {
+                let i = want.lookup(k) ?? continue
+                if out[i].kind.is_empty() { out[i].kind = h.kind.clone(); out[i].name = h.name.clone() }
+            }
+        }
+    }
+    for m in numbers_in(b) {
+        for k in m.means {
+            let i = want.lookup(k) ?? continue
+            if !out[i].kind.is_empty() { continue }
+            if known.lookup(k) is .Some((kind, name)) { out[i].kind = kind.clone(); out[i].name = name.clone(); out[i].before = true }
+        }
+    }
+    if page { return out }
+    // Links that did not come up anywhere.
+    let links = links_in(std.bytes.of_str(text))
+    if links.len() == 0 { return out }
+    let seen = Set.new<str>()
+    for h in all { for l in links_in(std.bytes.of_str(h.text)) { let _ = seen.insert(same_page(l)) } }
+    for l in links {
+        let bare = same_page(l)
+        if seen.contains(bare) || known.contains(bare) { continue }
+        let _ = seen.insert(bare)
+        if out.len() < MAX_FIGURES { out.push(Figure { text: l.clone(), at: at.clone() }) }
+    }
+    out
+}
+
+/// What stands in the things that were read, for the answers after this one.
+pub fn learn(heard: Vec<Heard>, mut known: Map<str, (str, str)>) -> Vec<str> {
+    let fresh: Vec<str> = []
+    for h in heard {
+        let keys: Vec<str> = []
+        for l in links_in(std.bytes.of_str(h.text)) { keys.push(same_page(l)) }
+        for m in numbers_in(std.bytes.of_str(h.text)) { for k in m.means { keys.push(k.clone()) } }
+        for k in keys {
+            if fresh.len() >= MAX_KNOWN / 2 { return fresh }
+            if k.len() < 2 || k.len() > 300 || known.contains(k) { continue }
+            known.insert(k.clone(), (h.kind.clone(), h.name.clone()))
+            fresh.push("$k\t${h.kind}\t${h.name.replace("\t", " ").replace("\n", " ")}")
+        }
+    }
+    fresh
+}
+
+/// Reads what [[learn]] wrote down, and says whether it has become too much.
+pub fn known_from(text: str) -> (Map<str, (str, str)>, bool) {
+    let out = Map.new<str, (str, str)>()
+    let n: u64 = 0
+    for line in text.split("\n") {
+        let parts: Vec<str> = []
+        for p in line.split("\t") { parts.push(p.clone()) }
+        if parts.len() != 3 { continue }
+        n += 1
+        out.insert(parts[0].clone(), (parts[1].clone(), parts[2].clone()))
+    }
+    (out, n > MAX_KNOWN)
+}
+
+/// The figures that stand nowhere, for a colleague who checks the work.
+pub fn loose(figures: Vec<Figure>) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in figures { if f.kind.is_empty() && !out.contains(f.text) && out.len() < 20 { out.push(f.text.clone()) } }
+    out
+}
+
+/// What a program printed for the AI, without the numbers of the lines that it puts in front.
+pub fn without_lines(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let b = std.bytes.of_str(text)
+    let i: u64 = 0
+    let fresh = true
+    while i < b.len() {
+        if fresh {
+            let j = i
+            while j < b.len() && b[j] == 32 { j += 1 }
+            let k = j
+            while k < b.len() && digit(b[k]) { k += 1 }
+            // `12`, and a tab or an arrow.
+            if k > j && at_or(b, k) == 9 { i = k + 1 } else if k > j && at_or(b, k) == 226 && at_or(b, k + 1) == 134 { i = k + 3 }
+            fresh = false
+            continue
+        }
+        if b[i] == 10 { fresh = true }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// What a search through files found, without the file and the line in front: `menu.md:12:Soup 4.50`.
+pub fn without_places(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let b = std.bytes.of_str(line)
+        let from: u64 = 0
+        for i in 0..b.len() {
+            if b[i] != 58 && b[i] != 45 || !digit(at_or(b, i + 1)) { continue }
+            let j = i + 1
+            while digit(at_or(b, j)) { j += 1 }
+            if j < b.len() && b[j] == b[i] { from = j + 1; break }
+        }
+        out.push(std.text.from_utf8_lossy(b[from..b.len()]))
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn found(figures: Vec<Figure>, text: str) -> str {
+    for f in figures { if f.text == text { return if f.kind.is_empty() { "nowhere" } else { "${f.kind} ${f.name}".trim().clone() } } }
+    "no claim"
+}
+
+test "a figure is found however it is written, and what stands nowhere says so" {
+    let heard: Vec<Heard> = [Heard { kind: "file", name: "prices.txt", text: "Rye loaf 6.50\nSourdough 7,20\nRent 12,000\nStaff 1.250" }]
+    let told: Vec<Heard> = [Heard { kind: "you", text: "We want 20% off, and 6.50 stays." }]
+    let none = Map.new<str, (str, str)>()
+    let got = trace("Rye is **$6.5**, sourdough 7.20, rent 12'000, staff 1,250 and 20 % off. Together 13.70.", "", heard, told, none, 2026)
+    assert found(got, "6.5") == "file prices.txt" && found(got, "7.20") == "file prices.txt" && found(got, "12'000") == "file prices.txt"
+    assert found(got, "1,250") == "file prices.txt" && found(got, "20") == "you" && found(got, "13.70") == "nowhere"
+    assert loose(got) == ["13.70"]
+}
+
+test "only figures that say something count" {
+    let none = Map.new<str, (str, str)>()
+    let text = "1. Three ideas\n2. Open at 14:00, 24/7\n- **3)** Q3, GPT-4, the 21st, 3D, 2026-03-12 and 12/03/2026\n\nSlide 14: 4 loaves for $$5 in 2026, up 3%, and 40 people. `chmod 644`, see https://a.example/90210\n```\n9999\n```\nSince 1987."
+    let got = trace(text, "", [], [], none, 2026)
+    let words: Vec<str> = []
+    for f in got { words.push(f.text.clone()) }
+    assert words == ["5", "3", "40", "1987", "https://a.example/90210"]
+    let page = trace("<style>p{margin:44px}</style><!-- 77 --><p class=\"w-50\">It costs 88 euros</p>", "a.html", [], [], none, 2026)
+    assert page.len() == 1 && page[0].text == "88" && page[0].at == "a.html"
+}
+
+test "a link counts as known if a search came up with it" {
+    let none = Map.new<str, (str, str)>()
+    let heard: Vec<Heard> = [Heard { kind: "web", name: "water", text: "See https://EN.wikipedia.org/wiki/Water and more" }]
+    let got = trace("[Water](https://en.wikipedia.org/wiki/Water/#Top), and https://made.up/page.", "", heard, [], none, 2026)
+    assert got == [Figure { text: "https://made.up/page" }]
+    assert same_page("HTTPS://www.A.example/B/") == "a.example/B"
+}
+
+test "what was read before still counts" {
+    let known = Map.new<str, (str, str)>()
+    let lines = learn([Heard { kind: "file", name: "a\tb.txt", text: "Rent 12,000 https://a.example/x" }], mut known)
+    assert lines == ["a.example/x\tfile\ta b.txt", "12000\tfile\ta b.txt"]
+    let (again, full) = known_from(std.text.join(lines, "\n"))
+    assert !full && again.len() == 2
+    let got = trace("The rent is 12000, says https://a.example/x", "", [], [], again, 2026)
+    assert got == [Figure { text: "12000", kind: "file", name: "a b.txt", before: true }]
+    assert without_lines("     1\tRye 6.50\n    12\u{2192}Loaf 7\nplain 9") == "Rye 6.50\nLoaf 7\nplain 9"
+}

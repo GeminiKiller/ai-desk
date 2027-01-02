@@ -1,0 +1,348 @@
+/// "Ask me first": a change to a file that is already there waits for your yes.
+///
+/// Whoever may change files works on a desk of their own, a copy of the shared folder in
+/// `.office/desks`. When they have finished, the office compares the two. A new file goes into the
+/// shared folder at once, because nothing is lost by it. What they changed or threw away lies in
+/// `.office/asks` until you decide, and until then the real file stays as it is. So this does not
+/// depend on what an AI promises.
+namespace office
+
+/// A change that waits for your yes, or did.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Ask {
+    /// Its number, and the name of the file with what it would become.
+    pub id: u64,
+    pub who: str,
+    pub path: str,
+    /// `change`, or `gone` if they want to throw the file away.
+    pub act: str = "change",
+    pub at: u64 = 0,
+    /// The version in the filing cabinet that they started from.
+    pub base: u64 = 0,
+    /// `open`, `kept`, `no`, or `old` if they thought again before you decided.
+    pub state: str = "open",
+    pub done: u64 = 0,
+    /// The file has changed in the meantime, so a yes would replace something newer.
+    pub late: bool = false,
+    /// The job on the to-do list that it belongs to, or 0.
+    pub todo: u64 = 0,
+    /// The answer before which they heard what you decided, or 0.
+    pub told: u64 = 0,
+}
+
+/// One file as it was put on a desk. `from` says what of: a version in the cabinet, or a change that waits.
+@derive(std.Json)
+priv struct Laid { path: str, from: str, base: u64, stamp: i64, size: u64 }
+
+/// What has happened on a desk. The numbers are the versions that somebody started from.
+pub struct Traces {
+    pub new: Vec<str>,
+    pub changed: Vec<(str, u64)>,
+    pub gone: Vec<(str, u64)>,
+    /// Files with a change that waited, and that are now as they always were.
+    pub same: Vec<str>,
+}
+
+/// The most that lies on one desk. And how many changes the office remembers, also those with a copy.
+pub const MAX_DESK: u64 = 400_000_000
+priv const MAX_ASKS: u64 = 200
+priv const MAX_ASK_COPIES: u64 = 60
+
+/// Whether changes by `c` wait for you. Nobody can hold back a program that runs by itself, so
+/// whoever may run programs is not held back either.
+pub fn asks_first(c: Coworker, s: Settings) -> bool { s.ask && c.access == "write" }
+
+pub fn desk_of(dir: str, who: str) -> str { std.path.join(dir, ".office/desks/$who") }
+pub fn ask_file(dir: str, id: u64) -> str { std.path.join(dir, ".office/asks/$id") }
+priv fn desk_list(dir: str, who: str) -> str { std.path.join(dir, ".office/desks/$who.json") }
+
+priv fn laid_on(dir: str, who: str) -> Vec<Laid> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(desk_list(dir, who))
+    let list: Option<Vec<Laid>> = try std.json.decode<Vec<Laid>>(text ?? "[]")
+    list ?? []
+}
+
+/// The change by `who` to `path` that waits, if there is one.
+priv fn waiting_for(asks: Vec<Ask>, who: str, path: str) -> Option<Ask> {
+    for a in asks { if a.state == "open" && a.who == who && a.path == path { return .Some(a.clone()) } }
+    .None
+}
+
+priv fn put_file(from: str, to: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let slash: Option<u64> = try to.rfind("/")
+    if slash is .Some(cut) { let _: Option<()> = try std.sys.Fs.make_dir_all(to[0..cut].clone()) }
+    // Many systems do this without really copying, until one of the two changes.
+    let done: Option<u64> = try std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {})
+    if done is .None { return .None }
+    try std.sys.Fs.stat(to)
+}
+
+/// Puts the shared folder on the desk of `who`, with the changes of theirs that still wait. `bases`
+/// are the newest versions in the filing cabinet, which is `drawer`. Returns what did not fit.
+pub fn lay_out(dir: str, who: str, folder: str, drawer: str, bases: Map<str, (u64, u64)>, asks: Vec<Ask>) -> Vec<str> needs { std.sys.Fs } {
+    let desk = desk_of(dir, who)
+    let _: Option<()> = try std.sys.Fs.make_dir_all(desk)
+    let left: Vec<str> = []
+    let inside = files_in(folder) ?? return left
+    let before = Map.new<str, u64>()
+    let old = laid_on(dir, who)
+    for i in 0..old.len() { before.insert(old[i].path.clone(), i) }
+    // Each file, the version they start from, what to put there and the name of that.
+    let want: Vec<(str, u64, str, str)> = []
+    let here = Set.new<str>()
+    let whole: u64 = 0
+    for (path, _) in inside {
+        let mine = waiting_for(asks, who, path)
+        let _ = here.insert(path.clone())
+        if mine is .Some(a) { if a.act == "change" { want.push((path.clone(), a.base, ask_file(dir, a.id), "a${a.id}")) }; continue }
+        let (id, size) = bases.lookup(path) ?? { left.push(path.clone()); continue }
+        whole += size
+        if whole > MAX_DESK { left.push(path.clone()); continue }
+        want.push((path.clone(), id, std.path.join(drawer, "$id"), "$id"))
+    }
+    // You threw it away yourself, and they still have a change to it.
+    for a in asks { if a.state == "open" && a.who == who && a.act == "change" && !here.contains(a.path) { want.push((a.path.clone(), a.base, ask_file(dir, a.id), "a${a.id}")) } }
+    let laid: Vec<Laid> = []
+    let kept = Set.new<str>()
+    for (path, base, source, from) in want {
+        let to = "$desk/$path"
+        let now: Option<std.sys.Stat> = try std.sys.Fs.stat(to)
+        if before.lookup(path) is .Some(i) { if now is .Some(st) { if old[i].from == from && st.kind is .File && st.len == old[i].size && st.modified.ns == old[i].stamp {
+            laid.push(Laid { path: path.clone(), from: from.clone(), base, stamp: old[i].stamp, size: old[i].size })
+            let _ = kept.insert(path.clone())
+            continue
+        } } }
+        let st = put_file(source, to) ?? { left.push(path.clone()); continue }
+        laid.push(Laid { path: path.clone(), from: from.clone(), base, stamp: st.modified.ns, size: st.len })
+        let _ = kept.insert(path.clone())
+    }
+    if inside.len() >= MAX_FILES { left.push("everything beyond the first $MAX_FILES files") }
+    for (path, _) in files_in(desk) ?? [] { if !kept.contains(path) { let _: Option<()> = try std.sys.Fs.remove("$desk/$path") } }
+    let _: Option<()> = try std.sys.write_text(desk_list(dir, who), std.json.encode<Vec<Laid>>(laid))
+    left
+}
+
+/// Compares the desk of `who` with what was put there.
+pub fn look_at_desk(dir: str, who: str, drawer: str) -> Traces needs { std.sys.Fs } {
+    let desk = desk_of(dir, who)
+    let out = Traces { new: [], changed: [], gone: [], same: [] }
+    let inside = files_in(desk) ?? return out
+    let laid = laid_on(dir, who)
+    let at = Map.new<str, u64>()
+    for i in 0..laid.len() { at.insert(laid[i].path.clone(), i) }
+    let here = Set.new<str>()
+    for (path, st) in inside {
+        let _ = here.insert(path.clone())
+        let i = at.lookup(path) ?? { out.new.push(path.clone()); continue }
+        let l = laid[i]
+        if st.modified.ns == l.stamp && st.len == l.size { continue }
+        let now: Option<Vec<u8>> = try std.sys.Fs.read("$desk/$path")
+        let bytes = now ?? continue
+        let waited = l.from.starts_with("a")
+        let first: Option<Vec<u8>> = try std.sys.Fs.read(std.path.join(drawer, "${l.base}"))
+        if first is .Some(b) { if b == bytes { if waited { out.same.push(path.clone()) }; continue } }
+        if waited { let was: Option<Vec<u8>> = try std.sys.Fs.read(std.path.join(dir, ".office/asks/${l.from[1..l.from.len()]}")); if was is .Some(b) { if b == bytes { continue } } }
+        out.changed.push((path.clone(), l.base))
+    }
+    if inside.len() < MAX_FILES { for l in laid { if !here.contains(l.path) { out.gone.push((l.path.clone(), l.base)) } } }
+    out
+}
+
+/// Takes away the desks of people who do not need one any more.
+pub fn clear_desks(dir: str, keep: Vec<str>) needs { std.sys.Fs } {
+    let inside: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(std.path.join(dir, ".office/desks"))
+    for e in inside ?? [] {
+        let who = if e.name.ends_with(".json") { e.name[0..e.name.len() - 5].clone() } else { e.name.clone() }
+        if keep.contains(who) { continue }
+        let path = std.path.join(dir, ".office/desks/${e.name}")
+        let _: Option<()> = if e.kind is .Dir { try std.sys.Fs.remove_tree(path) } else { try std.sys.Fs.remove(path) }
+    }
+}
+
+pub fn State.tell_asks(mut s: State) {
+    s.asks_new = true
+    s.tell("\"kind\":\"asks\",\"asks\":${std.json.encode<Vec<Ask>>(s.asks)}")
+}
+
+/// Writes down a change that waits. It takes the place of an earlier one to the same file.
+pub fn State.add_ask(mut s: State, a: Ask) {
+    s.drop_ask(a.who, a.path)
+    s.asks.push(a.clone())
+    while s.asks.len() > MAX_ASKS {
+        let first: u64 = 0
+        while first < s.asks.len() && s.asks[first].state == "open" { first += 1 }
+        let _: Option<Ask> = try s.asks.remove(if first < s.asks.len() { first } else { 0 })
+    }
+    s.tell_asks()
+}
+
+/// They thought again, so the change that waited counts no more.
+pub fn State.drop_ask(mut s: State, who: str, path: str) {
+    for i in 0..s.asks.len() {
+        if s.asks[i].state != "open" || s.asks[i].who != who || s.asks[i].path != path { continue }
+        s.asks[i].state = "old"
+        s.tell_asks()
+    }
+}
+
+pub fn State.ask(s: State, id: u64) -> Option<Ask> {
+    for a in s.asks { if a.id == id { return .Some(a.clone()) } }
+    .None
+}
+
+/// Whether a change by `who` waits for your yes.
+pub fn State.has_open(s: State, who: str) -> bool {
+    for a in s.asks { if a.who == who && a.state == "open" { return true } }
+    false
+}
+
+/// Notes what you decided. Their hand goes down when nothing else waits.
+pub fn State.close_ask(mut s: State, id: u64, state: str, at: u64) {
+    for i in 0..s.asks.len() {
+        if s.asks[i].id != id { continue }
+        s.asks[i].state = state.clone()
+        s.asks[i].done = at
+        s.asks[i].late = false
+        s.asks[i].told = 0
+        let who = s.asks[i].who.clone()
+        if !s.waits(who) { s.hand_down(who) }
+    }
+    s.tell_asks()
+}
+
+/// The copies that are still worth having: of everything open, and of what you decided last.
+pub fn copies_to_keep(asks: Vec<Ask>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n: u64 = 0
+    for i in 0..asks.len() {
+        let a = asks[asks.len() - 1 - i]
+        if a.state == "open" || (a.state != "old" && n < MAX_ASK_COPIES) { out.push(a.id) }
+        if a.state != "open" { n += 1 }
+    }
+    out
+}
+
+/// What `who` has to hear before they go on: what you did with their changes since the last time.
+/// `job` is the answer that it goes with.
+pub fn State.decided_text(mut s: State, who: str, job: u64) -> str {
+    let kept: Vec<str> = []
+    let no: Vec<str> = []
+    for i in 0..s.asks.len() {
+        if s.asks[i].who != who || s.asks[i].told != 0 || !(s.asks[i].state is "kept" | "no") { continue }
+        s.asks[i].told = job
+        s.asks_new = true
+        if s.asks[i].state == "kept" { kept.push(s.asks[i].path.clone()) } else { no.push(s.asks[i].path.clone()) }
+    }
+    if kept.len() == 0 && no.len() == 0 { return "" }
+    let boss = s.boss_name()
+    let yes = if kept.len() == 0 { "" } else { " $boss said yes to: ${std.text.join(kept, ", ")}." }
+    let not = if no.len() == 0 { "" } else { " $boss said no to: ${std.text.join(no, ", ")}. There the file is as it was before, so do not count on your change." }
+    "(About the changes of yours that were waiting:$yes$not)\n\n"
+}
+
+/// What somebody hears about files that are not on their desk.
+pub fn left_text(left: Vec<str>) -> str {
+    if left.len() == 0 { return "" }
+    let some: Vec<str> = []
+    for i in 0..std.num.min(left.len(), 20) { some.push(left[i].clone()) }
+    "\n\n(Too much or too big for your desk, so you cannot open this from the shared folder: ${std.text.join(some, ", ")}${if left.len() > 20 { " and ${left.len() - 20} more" } else { "" }}. If you need it, say so.)"
+}
+
+/// What a colleague hears who got a file with a change that still waits.
+pub fn waits_text(files: Vec<Doc>, name: str, boss: str) -> str {
+    let out: Vec<str> = []
+    for d in files { if d.act == "asks" { out.push(d.path.clone()) } }
+    if out.len() == 0 { return "" }
+    "\n\n($name changed ${std.text.join(out, ", ")}. That waits for a yes from $boss, so the shared folder still has the old version.)"
+}
+
+priv fn put_text(path: str, text: str) needs { std.sys.Fs } { let _: Option<()> = try std.sys.write_text(path, text) }
+
+/// A small office on a disk that only exists in the test.
+priv fn shelf(mut c: Cabinet) needs { std.sys.Fs } {
+    for d in ["/o/shared/letters", "/o/.office/cabinet", "/o/.office/asks", "/o/.office/desks"] { let _: Option<()> = try std.sys.Fs.make_dir_all(d) }
+    put_text("/o/shared/prices.txt", "Rye 6.50")
+    put_text("/o/shared/letters/hello.md", "Dear all")
+    stock(mut c, 1)
+}
+
+priv fn stock(mut c: Cabinet, at: u64) needs { std.sys.Fs } {
+    for (path, st) in files_in("/o/shared") ?? [] { let _ = c.compare("/o/.office/cabinet", "/o/shared", path, st, Looker { who: "you", sure: true, at }, false) }
+}
+
+priv fn read_back(path: str) -> str needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text ?? "nothing"
+}
+
+test "what somebody changes on their desk leaves the real file alone" {
+    provide { std.sys.MemFs } {
+        let c = Cabinet.new()
+        shelf(mut c)
+        assert lay_out("/o", "pim", "/o/shared", "/o/.office/cabinet", c.bases(), []).len() == 0
+        assert read_back("/o/.office/desks/pim/prices.txt") == "Rye 6.50" && read_back("/o/.office/desks/pim/letters/hello.md") == "Dear all"
+        let t = look_at_desk("/o", "pim", "/o/.office/cabinet")
+        assert t.new.len() == 0 && t.changed.len() == 0 && t.gone.len() == 0
+        put_text("/o/.office/desks/pim/prices.txt", "Rye bread 7.00")
+        put_text("/o/.office/desks/pim/new.md", "Hi")
+        let _: Option<()> = try std.sys.Fs.remove("/o/.office/desks/pim/letters/hello.md")
+        let t = look_at_desk("/o", "pim", "/o/.office/cabinet")
+        let base = c.bases().lookup("prices.txt") ?? (0, 0)
+        assert t.new == ["new.md"] && t.changed == [("prices.txt", base.0)] && t.gone.len() == 1
+        assert read_back("/o/shared/prices.txt") == "Rye 6.50" && read_back("/o/shared/letters/hello.md") == "Dear all"
+    }
+}
+
+test "a change that waits stays on the desk, and the rest follows the shared folder" {
+    provide { std.sys.MemFs } {
+        let c = Cabinet.new()
+        shelf(mut c)
+        let (base, _) = c.bases().lookup("prices.txt") ?? (0, 0)
+        put_text("/o/.office/asks/9", "Rye bread 7.00")
+        let asks: Vec<Ask> = [Ask { id: 9, who: "pim", path: "prices.txt", base }]
+        put_text("/o/shared/letters/hello.md", "Dear friends")
+        stock(mut c, 2)
+        let _ = lay_out("/o", "pim", "/o/shared", "/o/.office/cabinet", c.bases(), asks)
+        assert read_back("/o/.office/desks/pim/prices.txt") == "Rye bread 7.00" && read_back("/o/.office/desks/pim/letters/hello.md") == "Dear friends"
+        assert look_at_desk("/o", "pim", "/o/.office/cabinet").changed.len() == 0
+        // Changed again, and then back to how it was at first.
+        put_text("/o/.office/desks/pim/prices.txt", "Rye bread, now 7.50")
+        assert look_at_desk("/o", "pim", "/o/.office/cabinet").changed == [("prices.txt", base)]
+        put_text("/o/.office/desks/pim/prices.txt", "Rye 6.50")
+        assert look_at_desk("/o", "pim", "/o/.office/cabinet").same == ["prices.txt"]
+        // After a no, and for everybody else, it is the real one again. Odds and ends go.
+        put_text("/o/.office/desks/pim/scrap.txt", "x")
+        let _ = lay_out("/o", "pim", "/o/shared", "/o/.office/cabinet", c.bases(), [])
+        assert read_back("/o/.office/desks/pim/prices.txt") == "Rye 6.50" && read_back("/o/.office/desks/pim/scrap.txt") == "nothing"
+        clear_desks("/o", ["bex"])
+        assert read_back("/o/.office/desks/pim/prices.txt") == "nothing" && read_back("/o/shared/prices.txt") == "Rye 6.50"
+    }
+}
+
+test "a hand stays up until you have decided, and they hear what you said" {
+    let s = State.new("/office")
+    s.team = [Coworker.parse("pim", "---\nname: Pim\nrole: Writer\ndesk: 1\naccess: write\n---\n")]
+    assert asks_first(s.team[0], s.settings)
+    s.add_ask(Ask { id: 1, who: "pim", path: "a.md" })
+    s.add_ask(Ask { id: 2, who: "pim", path: "a.md" })
+    s.add_ask(Ask { id: 3, who: "pim", path: "b.md" })
+    assert s.asks[0].state == "old" && s.has_open("pim") && s.waits("pim")
+    s.set_doing("pim", ASKS, "")
+    s.close_ask(2, "kept", 5)
+    assert s.status[s.slot("pim")].doing == ASKS
+    s.close_ask(3, "no", 6)
+    assert s.status[s.slot("pim")].doing == IDLE && copies_to_keep(s.asks) == [3, 2]
+    let (_, _) = s.take_message("pim", "And now?", false, 7)
+    let (job, _, plan) = s.take() ?? return
+    assert plan.desk && plan.folder.contains("desks") && job.text.contains("said yes to: a.md.") && job.text.contains("said no to: b.md.") && job.text.ends_with("And now?")
+    assert plan.briefing.contains("waits until")
+    let _ = s.settle(job, Answer { text: "Fine.", done: true }, 8)
+    let (_, _) = s.take_message("pim", "Good", false, 9)
+    let (job, _, _) = s.take() ?? return
+    assert job.text == "Good"
+    s.settings.ask = false
+    let _ = s.settle(job, Answer { text: "Fine.", done: true }, 10)
+    let (_, _) = s.take_message("pim", "More", false, 11)
+    let (_, _, plan) = s.take() ?? return
+    assert !plan.desk && !plan.briefing.contains("waits until")
+}

@@ -325,7 +325,7 @@ priv fn State.answer_todo(mut s: State, ids: Vec<u64>, answer: str, at: u64) -> 
 /// Whether `who` still waits for your answer: about a job, or because their last words were a
 /// question for you.
 pub fn State.waits(s: State, who: str) -> bool {
-    if s.asked_about(who) != 0 { return true }
+    if s.asked_about(who) != 0 || s.has_open(who) { return true }
     for c in s.chats {
         if c.who != who || c.lines.len() == 0 { continue }
         let l = c.lines[c.lines.len() - 1]

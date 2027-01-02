@@ -41,7 +41,7 @@ Only `name` is needed. Anything you leave out gets a sensible choice, and looks 
 | --- | --- |
 | `was` | Names they had before. The office fills this in when you change a name, so that the team still understands the old one. |
 | `description` | One sentence. The rest of the team reads it to decide what to pass on. |
-| `access` | `talk` (sees no files), `read` or `write` (the shared folder only), or `full` (can run programs). **Warning:** `full` lets them do nearly anything you can do on this computer, without asking. |
+| `access` | `talk` (sees no files), `read` or `write` (the shared folder only), or `full` (can run programs). With `write`, a change to a file that is already there waits for your yes, unless you switched that off in Settings. **Warning:** `full` lets them do nearly anything you can do on this computer, without asking. |
 | `web` | `yes` lets them search the web. |
 | `skills` | Names of folders in `skills`. |
 | `brain` | `claude`, `chatgpt`, `command` or `practice`, if this person should not use the same AI as the rest. |

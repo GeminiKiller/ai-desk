@@ -9,6 +9,7 @@ import { canHear, voiceDialog } from './voice.js';
 import { LAYOUTS, layoutOf, PLACE, POST } from './world.js';
 import { row } from './setup.js';
 import { resumeTick } from './run.js';
+import { askTick } from './change.js';
 
 export const brainName = (b) => ({ claude: 'Claude', chatgpt: 'ChatGPT', command: 'your own program', practice: 'practice mode' }[b] ?? b);
 
@@ -223,7 +224,7 @@ export function settingsDialog(app) {
   const folder = el('input', { type: 'text', value: s.folder, placeholder: app.state.folder, spellcheck: false });
   const limit = el('input', { type: 'number', min: 0, max: 100000, step: 1, inputMode: 'numeric', value: s.limit || '', placeholder: 'No limit' });
   const used = app.state.spent.filter((t) => t > Date.now() - 864e5).length;
-  const news = el('input', { type: 'checkbox', checked: s.news });
+  const news = el('input', { type: 'checkbox', checked: s.news }), ask = el('input', { type: 'checkbox', checked: s.ask !== false });
   const wrong = el('p', { class: 'wrong', role: 'alert', hidden: true });
   const save = el('button', { type: 'submit', class: 'main' }, 'Save');
   // A new choice of AI has to answer first. One that is only out of answers for now can be saved anyway.
@@ -247,7 +248,7 @@ export function settingsDialog(app) {
     e.preventDefault();
     complain(wrong, '');
     if (!await works()) return;
-    try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), desks: want.desks, limit: Math.max(0, Math.floor(Number(limit.value) || 0)), news: news.checked, welcomed: true }); }
+    try { await app.call('settings', { ...app.state.settings, brain: want.brain, command: want.command.trim(), boss: name.value.trim(), folder: folder.value.trim(), desks: want.desks, limit: Math.max(0, Math.floor(Number(limit.value) || 0)), news: news.checked, ask: ask.checked, welcomed: true }); }
     catch (err) { complain(wrong, err.message); return; }
     shut();
     app.note(said ? `Saved. The AI answered the test question: "${said}"` : 'Saved.');
@@ -261,6 +262,7 @@ export function settingsDialog(app) {
     el('button', { type: 'button', class: 'link', on: { click: () => namesDialog(app) } }, 'Change the names of the office, the co-workers and the pets'),
     !app.state.preview && el('label', { class: 'field' }, el('span', {}, 'Shared folder'), folder, el('small', {}, 'The only folder your co-workers work in, unless you let one of them run programs. Leave it empty to use the one that came with the office.')),
     el('label', { class: 'field' }, el('span', {}, 'Most answers in 24 hours'), limit, el('small', {}, `Keeps the team from using up your AI plan. ${used} so far in the last 24 hours. Practice mode does not count.`)),
+    askTick(app, ask),
     resumeTick(app),
     keeping(app),
     knocking(app),

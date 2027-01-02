@@ -12,6 +12,7 @@ import { sopDialog, sopIn } from './handbook.js';
 import { answerBox, jobStrip } from './plan.js';
 import { screenDialog } from './screens.js';
 import { fileCards, linkFiles, cabinetDialog } from './files.js';
+import { sourceLine } from './sources.js';
 import { proposed, words } from './dates.js';
 import { notebookDialog, lessonCard } from './notebook.js';
 import { wordsIn, droppedFiles } from './hand.js';
@@ -24,6 +25,7 @@ const REACH = {
   talk: 'can only talk, and sees none of your files',
   read: 'can read the shared folder, but not change it',
   write: 'can read and change files in the shared folder',
+  asks: 'can read the shared folder and add files. A change to a file that is already there waits for your yes',
   full: 'can change files and run programs on this computer',
 };
 
@@ -254,7 +256,7 @@ export class Chat {
   #foot() {
     const { app } = this, s = app.state;
     const p = this.person, brain = s.brains[p.id];
-    const parts = s.preview ? [] : [`${p.name} ${REACH[p.access] ?? REACH.read}${p.web ? ', and can search the web' : ''}.`];
+    const parts = s.preview ? [] : [p.access === 'write' && s.settings.ask !== false ? `${p.name} ${REACH.asks}.${p.web ? ` ${p.name} can search the web.` : ''}` : `${p.name} ${REACH[p.access] ?? REACH.read}${p.web ? ', and can search the web' : ''}.`];
     parts.push(brain === 'practice' ? ' Practice mode: these answers are scripted. ' : ` Answers come from ${brainName(brain)} and can be wrong.`);
     if (brain === 'practice') parts.push(el('button', { type: 'button', class: 'link', on: { click: () => app.connect() } }, 'Connect an AI'));
     return parts;
@@ -417,9 +419,10 @@ export class Chat {
     if (l.kind === 'trouble') return el('div', { class: 'msg trouble', title: time }, app.open === 'all' && el('b', {}, from?.name ?? l.who), prose(l.text));
     if (l.kind === 'ask') return el('div', { class: 'msg pass', title: time }, from && app.face(from, 56), el('div', {}, prose(l.text)));
     if (l.kind === 'team') {
+      const answered = (l) => { const text = el('div', {}, prose(l.text)); return el('div', {}, text, fileCards(app, l.files, false, l.text), sourceLine(app, l, text, false)); };
       return el('details', { class: 'msg team', title: time },
         el('summary', {}, from && app.face(from, 56), el('span', {}, el('b', {}, `${from?.name ?? l.who} answered`), el('i', {}, plain(l.text).slice(0, 90)))),
-        el('div', {}, prose(l.text), fileCards(app, l.files, false, l.text)));
+        answered(l));
     }
     if (l.kind === 'pass') return el('p', { class: 'msg aside', title: time }, `${from?.name ?? l.who} has nothing to add.`);
     if (l.kind === 'notes') return this.#notes(l, from, time);
@@ -428,9 +431,9 @@ export class Chat {
     const [saver, kinds] = this.#saver(withoutHandoffs(withoutNotes(room ? this.names(l.text) : l.text), app.state.settings.boss), `Answer from ${from?.name ?? 'a co-worker'}`);
     if (!room) {
       const sop = sopIn(l.text);
-      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), this.#noted(l), l.lesson ? lessonCard(app, l) : null, l.wants && !this.old ? wishCard(app, l) : null, copy, !this.old && el('button', { type: 'button', class: 'take', 'aria-label': `Say what was not right about this answer`, on: { click: () => this.#fix(l) } }, 'Not right?'), sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'), saver, kinds);
+      return el('div', { class: 'msg', title: time }, body, fileCards(app, l.files, false, l.text), sourceLine(app, l, body, !this.old), this.#noted(l), l.lesson ? lessonCard(app, l) : null, l.wants && !this.old ? wishCard(app, l) : null, copy, !this.old && el('button', { type: 'button', class: 'take', 'aria-label': `Say what was not right about this answer`, on: { click: () => this.#fix(l) } }, 'Not right?'), sop && el('button', { type: 'button', class: 'take', on: { click: () => sopDialog(app, sop) } }, 'Put in the handbook'), saver, kinds);
     }
-    return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, fileCards(app, l.files, false, l.text), copy, saver, kinds));
+    return el('div', { class: 'msg from', title: time }, from && app.face(from, 72), el('div', {}, el('b', {}, from?.name ?? l.who), body, fileCards(app, l.files, false, l.text), sourceLine(app, l, body, false), copy, saver, kinds));
   }
 
   // A longer answer can become a file for Word, Excel or PowerPoint.
