@@ -19,6 +19,9 @@ def ask(method, path, body=None):
         raise RuntimeError(json.load(e)["value"]["message"][:300]) from None
 
 
+recording = False
+
+
 def until(what, look, seconds=15):
     """Waits for something to be true, and says if it never was."""
     global bad
@@ -31,6 +34,13 @@ def until(what, look, seconds=15):
         time.sleep(0.2)
     bad += 1
     print("FAULT", what)
+    if recording:
+        try:
+            print("  a window is open:", bool(run("return !!document.querySelector('dialog[open]')")), "| fields:", run("return [...document.querySelectorAll('dialog input, .rename input')].slice(0, 3).map((f) => f.value)"), "| it says:", run("return document.querySelector('dialog .wrong')?.textContent"))
+            print("  the office has:", run("const x = new XMLHttpRequest(); x.open('GET', '/api/state', false); x.send(); const s = JSON.parse(x.responseText); return [s.seq, s.settings.office, s.team.map((p) => p.name).join(' ')]"))
+            print("  seen:", " / ".join(run("return window.seen.slice(-45)")))
+        except Exception as e:
+            print("  ", e)
     return None
 
 
@@ -96,6 +106,14 @@ try:
     run("localStorage.setItem('steps', '{\"hidden\":true}')")
 
     click('#cards [data-id="bex"] button')
+
+    # Once in a while a new name does not arrive. So the page writes down what it gets to see.
+    run("""window.seen = []; const note = (x) => window.seen.push(Math.round(performance.now()) + ' ' + x), ask = window.fetch;
+        for (const what of ['click', 'submit', 'keydown', 'focusin', 'blur']) window.addEventListener(what, (e) => note(what + ' ' + (e.key ?? (e.target.getAttribute?.('aria-label') || e.target.textContent || e.target.nodeName || 'window')).slice(0, 24)), true);
+        window.fetch = (...a) => { const answer = ask(...a); answer.then((r) => note(a[0] + ' ' + r.status), (e) => note(a[0] + ' ' + e)); return answer; };
+        const ear = new EventSource('/api/feed'); ear.onopen = () => note('ear open'); ear.onerror = () => note('ear closed'); ear.onmessage = (m) => { const e = JSON.parse(m.data); if (e.kind !== 'text') note('news ' + e.seq + ' ' + e.kind); };
+        window.addEventListener('unhandledrejection', (e) => note('wrong: ' + e.reason))""")
+    recording = True
 
     # What went wrong once, put back for one click: a menu that closes as soon as the focus is gone.
     # It only says what this browser does, so that we know the clicks below are worth something.
@@ -175,10 +193,6 @@ try:
 
     # The names in one window. Once in a while a name did not arrive right after a file was saved, so
     # this is done several times, and the page writes down what it gets to see.
-    run("""window.seen = []; const note = (x) => window.seen.push(Math.round(performance.now()) + ' ' + x), ask = window.fetch;
-        for (const what of ['click', 'submit', 'keydown', 'focusin', 'blur']) window.addEventListener(what, (e) => note(what + ' ' + (e.key ?? (e.target.getAttribute?.('aria-label') || e.target.textContent || e.target.nodeName || 'window')).slice(0, 24)), true);
-        window.fetch = (...a) => { const answer = ask(...a); answer.then((r) => note(a[0] + ' ' + r.status), (e) => note(a[0] + ' ' + e)); return answer; };
-        window.addEventListener('unhandledrejection', (e) => note('wrong: ' + e.reason))""")
     for turn in range(8):
         name = f"Crumb Bakery {turn}" if turn < 7 else "Crumb Bakery"
         click('#bar [data-do="files"]')
@@ -190,13 +204,16 @@ try:
         run("window.seen.length = 0")
         click("#called")
         write('.names input[aria-label="Name of: The office"]', name)
-        typed = run("return document.querySelector('.names input')?.value ?? 'no window'")
         click("dialog button", "Save the names")
         if not until(f"the office is called {name}", lambda: run("return document.querySelector('#called').textContent") == name):
-            print("  typed:", typed, "| a window is open:", bool(find("dialog[open]")), "| it says:", run("return document.querySelector('dialog .wrong')?.textContent"),
-                  "| the office has:", run("const x = new XMLHttpRequest(); x.open('GET', '/api/state', false); x.send(); return JSON.parse(x.responseText).settings.office"))
-            print("  seen:", " / ".join(run("return window.seen")))
             run("document.querySelector('dialog')?.close()")
+    # The same without typing: what is left is the office, its news and the page.
+    print("names without typing:", ask("POST", session + "/execute/async", {"args": [], "script": """const done = arguments[0];
+        (async () => { let late = 0, lost = [], post = (office) => fetch('/api/names', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Office': '1' }, body: JSON.stringify({ names: [{ id: 'office', name: office }] }) });
+          for (let i = 0; i < 40; i++) { const name = i < 39 ? 'Turn ' + i : 'Crumb Bakery', from = performance.now(); await post(name);
+            while (document.querySelector('#called').textContent !== name && performance.now() - from < 2000) await new Promise((r) => setTimeout(r, 5));
+            const took = performance.now() - from; if (took >= 2000) lost.push(i); else late = Math.max(late, took); }
+          done('the slowest ' + Math.round(late) + ' ms, lost: ' + (lost.join(' ') || 'none')); })().catch((e) => done(String(e)));"""}))
     print("feeds opened again:", ask("POST", session + "/execute/async", {"script": "const done = arguments[0]; import('/app.js').then((m) => done(m.app.reopened), (e) => done(String(e)))", "args": []}))
 
     # What is along the bottom.

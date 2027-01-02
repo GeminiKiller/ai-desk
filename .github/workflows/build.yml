@@ -57,6 +57,9 @@ jobs:
           blood build office.main -o ai-desk --release --target "${{ matrix.target }}"
       - name: Try it out
         run: install/smoke.sh ./ai-desk
+      - name: Look whether all news arrives
+        if: matrix.kind != 'windows-x64'
+        run: python3 tests/feed.py ./ai-desk
       # Safari handles a click on a button differently from the others, so it has to be the real one.
       - name: Click through the office in Safari
         if: matrix.kind == 'mac'
